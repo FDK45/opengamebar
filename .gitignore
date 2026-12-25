@@ -1,0 +1,5 @@
+/target
+/config*.json
+/config.*.tmp
+/undo.json
+*.ppm

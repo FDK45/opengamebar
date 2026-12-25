@@ -1,0 +1,19 @@
+//! OpenGameBar: Game Bar mit Tastenkuerzeln, Mixer, Overlay und Zu-laut-Erkennung.
+pub mod cli;
+pub mod config;
+pub mod cs2_music;
+pub mod effort;
+pub mod engine;
+pub mod filter;
+pub mod games;
+pub mod gsi;
+pub mod i18n;
+pub mod keys;
+pub mod options;
+pub mod overlay;
+pub mod platform;
+pub mod rules;
+pub mod teamspeak;
+pub mod ui;
+pub mod voice;
+pub mod widgets;

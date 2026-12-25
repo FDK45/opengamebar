@@ -1,0 +1,671 @@
+//! Einstellungen und Tastenkuerzel. Reine Daten, ohne Windows.
+use crate::effort::Sound;
+use crate::i18n::tr;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub const CTRL: u8 = 1;
+pub const ALT: u8 = 2;
+pub const SHIFT: u8 = 4;
+pub const WIN: u8 = 8;
+pub const VOLUME_DOWN: u32 = 0xAE;
+pub const VOLUME_UP: u32 = 0xAF;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Action {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    PlayPause,
+    Next,
+    Previous,
+    AutoMix,
+    LoudWarning,
+    NoiseFilter,
+    Overlay,
+    Panel,
+    Screenshot,
+    Record,
+}
+
+impl Action {
+    pub const ALL: [Action; 13] = [
+        Action::VolumeUp,
+        Action::VolumeDown,
+        Action::Mute,
+        Action::PlayPause,
+        Action::Next,
+        Action::Previous,
+        Action::AutoMix,
+        Action::LoudWarning,
+        Action::NoiseFilter,
+        Action::Overlay,
+        Action::Panel,
+        Action::Screenshot,
+        Action::Record,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Action::VolumeUp => tr("Volume up", "Lauter"),
+            Action::VolumeDown => tr("Volume down", "Leiser"),
+            Action::Mute => tr("Mute on/off", "Stumm an/aus"),
+            Action::PlayPause => tr("Play / pause", "Wiedergabe / Pause"),
+            Action::Next => tr("Next track", "Nächster Titel"),
+            Action::Previous => tr("Previous track", "Voriger Titel"),
+            Action::AutoMix => tr("Mix rules on/off", "Mix-Regeln an/aus"),
+            Action::LoudWarning => tr("Loudness warning on/off", "Lautstärke-Warnung an/aus"),
+            Action::NoiseFilter => tr("Noise filter on/off", "Rauschfilter an/aus"),
+            Action::Overlay => tr("Overlay on/off", "Overlay an/aus"),
+            Action::Panel => tr("Open/hide OpenGameBar", "OpenGameBar öffnen/ausblenden"),
+            Action::Screenshot => "Screenshot",
+            Action::Record => tr("Start/stop recording", "Aufnahme starten/stoppen"),
+        }
+    }
+
+    pub fn has_app(self) -> bool {
+        matches!(self, Action::VolumeUp | Action::VolumeDown | Action::Mute)
+    }
+
+    pub fn has_step(self) -> bool {
+        matches!(self, Action::VolumeUp | Action::VolumeDown)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Binding {
+    pub enabled: bool,
+    pub mods: u8,
+    pub key: u32,
+    pub action: Action,
+    /// Programmname ohne .exe, leer = Programm im Vordergrund
+    pub app: String,
+    /// Prozentpunkte
+    pub step: u8,
+    pub only_in_game: bool,
+}
+
+impl Binding {
+    pub fn new(mods: u8, key: u32, action: Action, app: &str, step: u8, only_in_game: bool) -> Self {
+        Binding { enabled: true, mods, key, action, app: app.into(), step, only_in_game }
+    }
+}
+
+/// Passendes Kuerzel: exakte Zusatztasten gewinnen. Im Spiel stoeren zusaetzlich
+/// gehaltenes Strg/Umschalt (Ducken, Gehen) nicht.
+pub fn find(bindings: &[Binding], key: u32, mods: u8, in_game: bool) -> Option<&Binding> {
+    bindings
+        .iter()
+        .filter(|b| b.enabled && b.key == key && (in_game || !b.only_in_game))
+        .filter(|b| b.mods == mods || (in_game && b.mods & !mods == 0 && (mods & !b.mods) & !(CTRL | SHIFT) == 0))
+        .max_by_key(|b| b.mods.count_ones())
+}
+
+/// Index eines anderen Kuerzels mit derselben Kombination.
+pub fn conflict(bindings: &[Binding], candidate: &Binding, own: Option<usize>) -> Option<usize> {
+    bindings.iter().enumerate().find(|(i, b)| Some(*i) != own && b.key == candidate.key && b.mods == candidate.mods).map(|(i, _)| i)
+}
+
+/// Steht in einer Regel fuer das Spiel, das gerade laeuft
+pub const GAME: &str = "game";
+
+/// Ausloeser einer Mix-Regel
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum When {
+    /// Man spielt gerade aktiv, zum Beispiel lebt man in der Runde
+    Playing,
+    /// Im Voice-Chat spricht jemand
+    SomeoneTalks,
+    /// Man spricht selbst
+    ITalk,
+}
+
+impl When {
+    pub const ALL: [When; 3] = [When::Playing, When::SomeoneTalks, When::ITalk];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            When::Playing => tr("I am playing a round", "ich in der Runde lebe"),
+            When::SomeoneTalks => tr("someone talks in voice chat", "jemand im Voice-Chat spricht"),
+            When::ITalk => tr("I am talking", "ich spreche"),
+        }
+    }
+}
+
+/// Einschraenkung einer Mix-Regel
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Only {
+    Anytime,
+    InGame,
+    WhilePlaying,
+}
+
+impl Only {
+    pub const ALL: [Only; 3] = [Only::Anytime, Only::InGame, Only::WhilePlaying];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Only::Anytime => tr("at any time", "jederzeit"),
+            Only::InGame => tr("only in a game", "nur im Spiel"),
+            Only::WhilePlaying => tr("only during a round", "nur in der Runde"),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Rule {
+    pub enabled: bool,
+    pub when: When,
+    /// Programm oder `GAME`
+    pub app: String,
+    /// Lautstaerke in Prozent der normalen; 0 = anhalten (nur Spotify)
+    pub percent: u8,
+    pub only: Only,
+}
+
+impl Rule {
+    pub fn new(when: When, app: &str, percent: u8, only: Only) -> Self {
+        Rule { enabled: false, when, app: app.into(), percent, only }
+    }
+}
+
+/// Fertige Regelsaetze. Das Spiel selbst bleibt immer laut: Schritte und Schuesse sind wichtiger.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Preset {
+    Standard,
+    Focus,
+    Relaxed,
+    Friends,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 4] = [Preset::Standard, Preset::Focus, Preset::Relaxed, Preset::Friends];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Standard => "Standard",
+            Preset::Focus => tr("Focus", "Fokus"),
+            Preset::Relaxed => tr("Relaxed", "Entspannt"),
+            Preset::Friends => tr("With friends", "Mit Freunden"),
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            Preset::Standard => tr("Music gets quieter in the round and when someone talks", "Musik wird leiser in der Runde und wenn jemand spricht"),
+            Preset::Focus => tr("Music pauses while you are alive", "Musik pausiert, solange du lebst"),
+            Preset::Relaxed => tr("Music only gets a bit quieter in the round", "Musik wird in der Runde nur etwas leiser"),
+            Preset::Friends => tr("Music gets quieter whenever anyone talks, you included", "Musik wird leiser, sobald jemand spricht, auch du selbst"),
+        }
+    }
+
+    pub fn rules(self) -> Vec<Rule> {
+        let music = |when, percent| Rule { enabled: true, ..Rule::new(when, "spotify", percent, Only::Anytime) };
+        match self {
+            Preset::Standard => vec![music(When::Playing, 40), music(When::SomeoneTalks, 40)],
+            Preset::Focus => vec![music(When::Playing, 0), music(When::SomeoneTalks, 40)],
+            Preset::Relaxed => vec![music(When::Playing, 65)],
+            Preset::Friends => vec![music(When::SomeoneTalks, 30), music(When::ITalk, 30)],
+        }
+    }
+}
+
+/// Wann ein Baustein des Overlays zu sehen ist
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Show {
+    Off,
+    Events,
+    Always,
+}
+
+/// Bausteine des Overlays
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Part {
+    Loud,
+    MicMuted,
+    Volume,
+    Music,
+    TeamSpeak,
+    Discord,
+    Recording,
+    Performance,
+    Notices,
+}
+
+impl Part {
+    pub const ALL: [Part; 9] = [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::TeamSpeak, Part::Discord, Part::Recording, Part::Performance, Part::Notices];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Loud => tr("Too loud", "Zu laut"),
+            Part::MicMuted => tr("Mic muted and why", "Mikro stumm und warum"),
+            Part::Volume => tr("Volume", "Lautstärke"),
+            Part::Music => tr("Music", "Musik"),
+            Part::TeamSpeak => "TeamSpeak",
+            Part::Discord => "Discord",
+            Part::Recording => tr("Recording", "Aufnahme"),
+            Part::Performance => tr("Performance", "Leistung"),
+            Part::Notices => tr("Notices", "Hinweise"),
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
+            Part::MicMuted => tr("Which voice chats OpenGameBar muted", "Welche Voice-Chats OpenGameBar stummgeschaltet hat"),
+            Part::Volume => tr("On events: after a change. Always: Spotify", "Bei Ereignissen: nach einer Änderung. Immer: Spotify"),
+            Part::Music => tr("Title and artist", "Titel und Künstler"),
+            Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),
+            Part::Discord => tr("Whether Discord uses your mic or is muted", "Ob Discord dein Mikro benutzt oder stumm ist"),
+            Part::Recording => tr("Running time", "Laufende Zeit"),
+            Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
+            Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
+        }
+    }
+
+    /// Ergibt "bei Ereignissen" einen Unterschied zu "immer"?
+    pub fn has_events(self) -> bool {
+        self != Part::Performance
+    }
+
+    /// Bausteine, die es nur bei einem Ereignis gibt
+    pub fn has_always(self) -> bool {
+        matches!(self, Part::Volume | Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Item {
+    pub part: Part,
+    pub show: Show,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Config {
+    /// Aufbau der Datei, fuer spaetere Umstellungen
+    pub version: u32,
+    pub bindings: Vec<Binding>,
+    /// Sprachtaste in CS2; ein gehaltener Zustand, deshalb kein normales Kuerzel
+    pub voice: u32,
+    /// Hauptschalter fuer alle Mix-Regeln
+    pub auto_mix: bool,
+    /// Spiel gleich gut hoerbar halten, waehrend jemand spricht
+    pub balance: bool,
+    /// Regeln fuer alle Spiele
+    pub rules: Vec<Rule>,
+    /// Spiele, fuer die stattdessen eigene Regeln gelten
+    pub game_rules: BTreeMap<String, Vec<Rule>>,
+    /// Musikkits in CS2 stumm, solange Spotify laeuft
+    pub cs2_kits_off: bool,
+    /// Lautstaerken der Musikkits, wie der Nutzer sie hatte
+    pub cs2_kits_saved: BTreeMap<String, String>,
+    /// Programme, die als Spiel gelten (Prozessnamen)
+    pub games: Vec<String>,
+    /// Spiele selbst erkennen
+    pub detect_games: bool,
+    /// Vom Nutzer als "kein Spiel" festgelegt
+    pub not_games: Vec<String>,
+    /// Programme, deren Mikrofon beim Sprechen im Spiel stumm wird (Namen wie aus `voice_app`)
+    pub mute_apps: Vec<String>,
+    pub mute_on_claude: bool,
+    /// Rauschfilter fuers Mikrofon ueber ein virtuelles Mikrofon
+    pub noise_filter: bool,
+    /// Name des Mikrofons; leer = Standard des Systems
+    pub microphone: String,
+    pub warn_loud: bool,
+    pub warn_beep: bool,
+    pub flash: bool,
+    pub flash_strength: f32,
+    pub voice_profile: Option<Sound>,
+    /// 0 = normale Stimme, 1 = gemessene laute Stimme
+    pub loud_limit: f32,
+    /// Sekunden bis zur vollen Warnung
+    pub loud_growth: f32,
+    pub overlay: bool,
+    /// Reihenfolge von oben nach unten
+    pub overlay_items: Vec<Item>,
+    /// 0-5: oben links/mitte/rechts, unten links/mitte/rechts
+    pub overlay_anchor: u8,
+    pub overlay_margin: f32,
+    pub overlay_scale: f32,
+    pub overlay_opacity: f32,
+    /// API-Schluessel fuer TeamSpeak 3 (ClientQuery)
+    pub teamspeak_key: String,
+    pub language: String,
+    pub theme: String,
+    pub close_to_tray: bool,
+    pub gsi_token: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        // Das Lautstaerkerad braucht einen Tastatur-Hook. Der soll nicht ungefragt laufen.
+        let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, "spotify", 5, false) };
+        Config {
+            version: 1,
+            bindings: vec![
+                wheel(VOLUME_UP, Action::VolumeUp),
+                wheel(VOLUME_DOWN, Action::VolumeDown),
+                Binding::new(0, 0x21, Action::VolumeUp, "spotify", 10, true),
+                Binding::new(0, 0x22, Action::VolumeDown, "spotify", 10, true),
+                Binding::new(0, 0x23, Action::AutoMix, "", 5, true),
+                Binding::new(ALT, 0x47, Action::Panel, "", 5, false),
+                Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false),
+                Binding::new(ALT, 0x79, Action::Record, "", 5, false),
+            ],
+            voice: 0x56,
+            auto_mix: true,
+            balance: false,
+            rules: Preset::Standard.rules(),
+            game_rules: BTreeMap::new(),
+            cs2_kits_off: false,
+            cs2_kits_saved: BTreeMap::new(),
+            games: crate::games::ALL.iter().map(|g| g.process.into()).collect(),
+            detect_games: true,
+            not_games: Vec::new(),
+            mute_apps: Vec::new(),
+            mute_on_claude: false,
+            noise_filter: false,
+            microphone: String::new(),
+            warn_loud: false,
+            warn_beep: false,
+            flash: true,
+            flash_strength: 0.7,
+            voice_profile: None,
+            loud_limit: 1.0,
+            loud_growth: 8.0,
+            overlay: true,
+            overlay_items: Part::ALL.map(|part| Item { part, show: if matches!(part, Part::Discord | Part::Performance) { Show::Off } else { Show::Events } }).into(),
+            overlay_anchor: 0,
+            overlay_margin: 24.0,
+            overlay_scale: 1.0,
+            overlay_opacity: 0.85,
+            teamspeak_key: String::new(),
+            language: "auto".into(),
+            theme: "auto".into(),
+            close_to_tray: true,
+            gsi_token: String::new(),
+        }
+    }
+}
+
+impl Config {
+    /// Uebernimmt jedes gueltige Feld einzeln; ein kaputtes Feld kostet nicht die ganze Datei.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let Value::Object(given) = serde_json::from_str(text).ok()? else { return None };
+        let mut merged = serde_json::to_value(Config::default()).ok()?;
+        for (key, value) in given {
+            if merged.get(&key).is_some() {
+                let previous = std::mem::replace(&mut merged[&key], value);
+                if serde_json::from_value::<Config>(merged.clone()).is_err() {
+                    merged[&key] = previous;
+                }
+            }
+        }
+        let mut config: Config = serde_json::from_value(merged).ok()?;
+        config.clamp();
+        Some(config)
+    }
+
+    pub fn clamp(&mut self) {
+        for b in &mut self.bindings {
+            b.step = b.step.clamp(1, 50);
+            b.app = b.app.trim().trim_end_matches(".exe").to_lowercase();
+        }
+        // ein Spiel selbst darf nie stumm werden, sonst hoert einen das Team nicht
+        let games = std::mem::take(&mut self.games);
+        self.games = games.iter().map(|g| voice_app(g)).filter(|g| !g.is_empty()).collect();
+        self.mute_apps = std::mem::take(&mut self.mute_apps).iter().map(|a| voice_app(a)).filter(|a| can_mute(a) && !self.games.contains(a)).collect();
+        self.mute_apps.sort();
+        self.mute_apps.dedup();
+        self.flash_strength = self.flash_strength.clamp(0.2, 1.0);
+        self.loud_limit = self.loud_limit.clamp(0.4, 1.5);
+        for r in self.rules.iter_mut().chain(self.game_rules.values_mut().flatten()) {
+            r.app = voice_app(&r.app);
+            // nur Spotify laesst sich gezielt anhalten; alles andere wird stattdessen sehr leise
+            r.percent = if r.percent == 0 && r.app == "spotify" { 0 } else { r.percent.clamp(5, 100) };
+        }
+        self.not_games = std::mem::take(&mut self.not_games).iter().map(|g| voice_app(g)).filter(|g| !g.is_empty() && !self.games.contains(g)).collect();
+        self.not_games.sort();
+        self.not_games.dedup();
+        self.games.sort();
+        self.games.dedup();
+        self.loud_growth = self.loud_growth.clamp(2.0, 30.0);
+        // jeder Baustein genau einmal, auch nach einem Update mit neuen
+        let mut items: Vec<Item> = Vec::new();
+        for item in self.overlay_items.drain(..).chain(Config::default().overlay_items) {
+            if !items.iter().any(|i| i.part == item.part) {
+                items.push(item);
+            }
+        }
+        for item in &mut items {
+            match item.show {
+                Show::Always if !item.part.has_always() => item.show = Show::Events,
+                Show::Events if !item.part.has_events() => item.show = Show::Always,
+                _ => {}
+            }
+        }
+        self.overlay_items = items;
+        self.overlay_anchor = self.overlay_anchor.min(5);
+        self.overlay_margin = self.overlay_margin.clamp(0.0, 300.0);
+        self.overlay_scale = self.overlay_scale.clamp(0.7, 1.6);
+        self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
+        // ohne Messung wuerde die Warnung nur raten
+        self.warn_loud &= self.voice_profile.is_some();
+    }
+
+    /// Die Regeln, die gerade gelten: eigene des Spiels oder die allgemeinen
+    pub fn rules_for(&self, game: Option<&str>) -> &[Rule] {
+        game.and_then(|g| self.game_rules.get(g)).unwrap_or(&self.rules)
+    }
+
+    pub fn set_game(&mut self, app: &str, is_game: bool) {
+        let app = voice_app(app);
+        self.games.retain(|g| *g != app);
+        self.not_games.retain(|g| *g != app);
+        if is_game { &mut self.games } else { &mut self.not_games }.push(app);
+    }
+
+    /// Braucht irgendeine aktive Regel diesen Ausloeser?
+    pub fn needs(&self, when: When) -> bool {
+        self.balance && when != When::Playing || self.auto_mix && self.rules.iter().chain(self.game_rules.values().flatten()).any(|r| r.enabled && r.when == when)
+    }
+
+    pub fn load() -> Self {
+        let path = file("config.json");
+        let mut config = match std::fs::read_to_string(&path) {
+            Ok(text) => Config::from_json(&text).unwrap_or_else(|| {
+                let _ = std::fs::copy(&path, file("config.broken.json"));
+                Config::default()
+            }),
+            // beim ersten Start nur Spiele anbieten, die es hier auch gibt
+            Err(_) => {
+                let mut fresh = Config::default();
+                fresh.games.retain(|name| crate::games::ALL.iter().any(|g| g.process == name && (g.installed)()));
+                fresh
+            }
+        };
+        if config.gsi_token.is_empty() {
+            config.gsi_token = random_token();
+            let _ = config.save();
+        }
+        config
+    }
+
+    /// Erst vollstaendig schreiben, dann ersetzen.
+    pub fn save(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(folder())?;
+        // je Prozess eine eigene Zwischendatei, damit App und ogb sich nicht stoeren
+        let temporary = file(&format!("config.{}.tmp", std::process::id()));
+        std::fs::write(&temporary, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(temporary, file("config.json"))
+    }
+}
+
+fn random_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    // RandomState wird vom Betriebssystem zufaellig geseedet
+    (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
+}
+
+/// Uebernimmt, was jemand anderes (z. B. ogb) seit `base` in der Datei geaendert hat,
+/// und behaelt ansonsten den eigenen Stand.
+pub fn merge(base: &Config, ours: &Config, theirs: &Config) -> Config {
+    let value = |c: &Config| serde_json::to_value(c).unwrap_or_default();
+    let (base, mut merged, theirs) = (value(base), value(ours), value(theirs));
+    if let Value::Object(fields) = theirs {
+        for (key, new) in fields {
+            if base.get(&key) != Some(&new) {
+                merged[&key] = new;
+            }
+        }
+    }
+    serde_json::from_value(merged).unwrap_or_else(|_| ours.clone())
+}
+
+/// Ordner fuer Einstellungen: unter Windows neben dem Programm, sonst nach XDG.
+pub fn folder() -> PathBuf {
+    if let Some(path) = std::env::var_os("OPENGAMEBAR_DIR") {
+        return path.into();
+    }
+    if cfg!(windows) {
+        return std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    base.unwrap_or_default().join("opengamebar")
+}
+
+pub fn file(name: &str) -> PathBuf {
+    folder().join(name)
+}
+
+/// Einheitlicher Name eines Voice-Programms: seine Varianten zaehlen als eines.
+pub fn voice_app(process: &str) -> String {
+    let name = process.trim().to_lowercase();
+    match name.trim_end_matches(".exe") {
+        "discordcanary" | "discordptb" | "discorddevelopment" => "discord".into(),
+        "ts3client_win64" | "ts3client_win32" | "ts3client_linux_amd64" | "ts3client" => "teamspeak".into(),
+        other => other.into(),
+    }
+}
+
+pub fn can_mute(app: &str) -> bool {
+    !matches!(app, "" | "game" | "cs2" | "claude" | "opengamebar")
+}
+
+pub fn app_label(app: &str) -> String {
+    match app {
+        "" => tr("App in front", "Programm im Vordergrund").into(),
+        "ts3client_win64" | "ts3client_win32" | "teamspeak" => "TeamSpeak".into(),
+        GAME => tr("the game", "das Spiel").into(),
+        "cs2" => "Counter-Strike 2".into(),
+        _ => {
+            let mut chars = app.chars();
+            chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exakte_kombination_gewinnt() {
+        let list = vec![Binding::new(0, 0x77, Action::PlayPause, "", 5, false), Binding::new(CTRL, 0x77, Action::Next, "", 5, false)];
+        assert_eq!(find(&list, 0x77, CTRL, true).unwrap().action, Action::Next);
+        assert_eq!(find(&list, 0x77, 0, false).unwrap().action, Action::PlayPause);
+        assert!(find(&list, 0x77, ALT, true).is_none());
+    }
+
+    #[test]
+    fn ducken_stoert_nur_ausserhalb_des_spiels() {
+        let list = vec![Binding::new(0, 0x77, Action::PlayPause, "", 5, false)];
+        assert!(find(&list, 0x77, CTRL, true).is_some());
+        assert!(find(&list, 0x77, CTRL, false).is_none());
+    }
+
+    #[test]
+    fn nur_in_game_und_abgeschaltet() {
+        let mut list = vec![Binding::new(0, 0x21, Action::VolumeUp, "spotify", 5, true)];
+        assert!(find(&list, 0x21, 0, false).is_none());
+        assert!(find(&list, 0x21, 0, true).is_some());
+        list[0].enabled = false;
+        assert!(find(&list, 0x21, 0, true).is_none());
+    }
+
+    #[test]
+    fn doppelte_belegung() {
+        let list = Config::default().bindings;
+        assert_eq!(conflict(&list, &list[1].clone(), None), Some(1));
+        assert_eq!(conflict(&list, &list[1].clone(), Some(1)), None);
+    }
+
+    #[test]
+    fn ein_kaputtes_feld_kostet_nicht_alles() {
+        let config = Config::from_json(r#"{"voice": 66, "loud_limit": "kaputt", "unbekannt": 1, "mute_apps": ["discord"]}"#).unwrap();
+        assert_eq!((config.voice, config.loud_limit, config.mute_apps.len()), (66, 1.0, 1));
+        assert!(Config::from_json("{abgeschnitten").is_none());
+    }
+
+    #[test]
+    fn overlay_bausteine_sind_vollstaendig_und_einmalig() {
+        let text = r#"{"overlay_items": [{"part":"Music","show":"Always"},{"part":"Music","show":"Off"},{"part":"Performance","show":"Events"},{"part":"Loud","show":"Always"}]}"#;
+        let items = Config::from_json(text).unwrap().overlay_items;
+        assert_eq!(items.len(), Part::ALL.len());
+        assert_eq!(items[0], Item { part: Part::Music, show: Show::Always });
+        assert_eq!(items[1], Item { part: Part::Performance, show: Show::Always });
+        assert_eq!(items[2], Item { part: Part::Loud, show: Show::Events });
+    }
+
+    #[test]
+    fn jedes_voice_programm_aber_nie_das_spiel() {
+        let config = Config::from_json(r#"{"mute_apps": ["ts3client_win64", "TeamSpeak", "Mumble.exe", "cs2", "valorant", ""], "games": ["VALORANT.exe"]}"#).unwrap();
+        assert_eq!(config.mute_apps, ["mumble", "teamspeak"]);
+    }
+
+    #[test]
+    fn presets_lassen_das_spiel_laut_und_ausnahmen_gelten_je_spiel() {
+        for p in Preset::ALL {
+            assert!(p.rules().iter().all(|r| r.app == "spotify" && r.enabled), "{p:?}");
+            let mut c = Config { rules: p.rules(), ..Config::default() };
+            c.clamp();
+            assert_eq!(c.rules, p.rules());
+        }
+        let mut c = Config::default();
+        c.game_rules.insert("cs2".into(), Preset::Friends.rules());
+        assert_eq!(c.rules_for(Some("cs2")), Preset::Friends.rules());
+        assert_eq!(c.rules_for(Some("dota2")), Preset::Standard.rules());
+        assert_eq!(c.rules_for(None), Preset::Standard.rules());
+        assert!(c.needs(When::ITalk) && !Config::default().needs(When::ITalk));
+    }
+
+    #[test]
+    fn hook_laeuft_nicht_ungefragt() {
+        assert!(Config::default().bindings.iter().all(|b| !b.enabled || !matches!(b.key, VOLUME_DOWN | VOLUME_UP)));
+    }
+
+    #[test]
+    fn fremde_und_eigene_aenderungen_bleiben_beide() {
+        let base = Config::default();
+        let (mut ours, mut theirs) = (base.clone(), base.clone());
+        ours.voice = 66;
+        ours.overlay_anchor = 4;
+        theirs.overlay_anchor = 2;
+        theirs.mute_apps = vec!["steam".into()];
+        let merged = merge(&base, &ours, &theirs);
+        assert_eq!((merged.voice, merged.overlay_anchor, merged.mute_apps.len()), (66, 2, 1));
+    }
+
+    #[test]
+    fn werte_werden_begrenzt() {
+        let mut config = Config::default();
+        config.bindings[0].step = 200;
+        config.overlay_anchor = 99;
+        config.warn_loud = true;
+        let config = Config::from_json(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert_eq!((config.bindings[0].step, config.overlay_anchor, config.warn_loud), (50, 5, false));
+    }
+}

@@ -1,0 +1,136 @@
+# OpenGameBar for agents
+
+This file is for AI agents: how to set OpenGameBar up for a user, and what to keep in mind when changing its code.
+
+OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, music control, shortcuts, screenshots, recording, performance values, an in-game overlay, and rules that react to the game (Counter-Strike 2).
+
+## Configure it with `ogb`
+
+`ogb` (`ogb.exe` on Windows) sits next to the app. It prints JSON to stdout. Errors go to stderr as `{"error": "..."}` with exit code 1 and say what is allowed. A running app picks up changes within a second. Never edit `config.json` by hand.
+
+| Command | Purpose |
+|---|---|
+| `ogb check` | What is ready, what is missing, and who has to do it (`agent` or `user`). Start and finish here. |
+| `ogb options [key]` | Every setting with meaning, allowed values and default |
+| `ogb get [key]` | Current values; secrets show only `(set)` |
+| `ogb set <key> <value> [<key> <value>]` | Change settings, all or nothing |
+| `ogb reset <key>` | Back to the default |
+| `ogb apps` | Programs that have sound right now, for `--app` |
+| `ogb bind list` | Shortcuts |
+| `ogb bind add <keys> <action> [--app <name>] [--step <1-50>] [--only-in-game] [--replace]` | New shortcut |
+| `ogb bind remove\|enable\|disable <keys>` | Change a shortcut |
+| `ogb mute list`, `ogb mute add\|remove <app>` | Voice chats muted while the user talks in game |
+| `ogb rule [--game <process>] list` | Mix rules for all games, or for one game |
+| `ogb rule [--game <process>] preset <Standard\|Focus\|Relaxed\|Friends>` | Replace the rules with a ready-made set |
+| `ogb rule [--game <process>] add <when> <app> <percent\|pause> [--only InGame\|WhilePlaying]` | New rule |
+| `ogb rule [--game <process>] remove\|enable\|disable <number>` | Change a rule |
+| `ogb rule --game <process> reset` | Use the general rules for this game again |
+| `ogb game list`, `ogb game add\|remove <process>` | Programs that count as a game |
+| `ogb game report <process> <playing\|idle>` | Tell the running app what a game is doing |
+| `ogb overlay list` | Overlay parts, top to bottom |
+| `ogb overlay set <part> <off\|events\|always>` | When a part is shown |
+| `ogb overlay move <part> <position>` | Order, starting at 1 |
+| `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
+
+### Settings
+
+| Key | Values | Meaning |
+|---|---|---|
+| `auto_mix` | on, off | Master switch for the mix rules |
+| `balance` | on, off | Keep the game as audible as before while anyone talks (at most 6 dB) |
+| `rules` | `ogb rule` | Mix rules for all games |
+| `game_rules` | `ogb rule --game` | Games with their own rules instead |
+| `games` | `ogb game` | Programs that count as a game; found games are added by themselves |
+| `detect_games` | on, off | Recognise games: the list Windows keeps, launcher folders, or full screen with a busy graphics card |
+| `not_games` | `ogb game remove` | Never a game |
+| `cs2_kits_off` | on, off | Mute CS2 music kits while Spotify runs; needs the launch option `+exec opengamebar_music` once |
+| `voice` | a key | The key the user holds to talk in the game |
+| `mute_apps` | `ogb mute` | Voice chats muted while that key is held |
+| `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: the user installs VB-CABLE. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
+| `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
+| `mute_on_claude` | on, off | Mute them also while the Claude app uses the microphone |
+| `warn_loud` | on, off | Too-loud warning; needs a calibrated voice |
+| `loud_limit` | 0.4 to 1.5 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier |
+| `loud_growth` | 2 to 30 | Seconds until the glow fills the screen |
+| `flash` | on, off | The red glow |
+| `flash_strength` | 0.2 to 1 | How opaque the glow may get |
+| `warn_beep` | on, off | Extra beep |
+| `overlay` | on, off | The overlay as a whole |
+| `overlay_items` | `ogb overlay` | Parts, when they show, and their order |
+| `overlay_anchor` | top-left, top-center, top-right, bottom-left, bottom-center, bottom-right | Position |
+| `overlay_margin` | 0 to 300 | Distance from the edge |
+| `overlay_scale` | 0.7 to 1.6 | Size |
+| `overlay_opacity` | 0.3 to 1 | Background opacity |
+| `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
+| `language` | auto, en, de | |
+| `theme` | auto, light, dark | |
+| `close_to_tray` | on, off | Windows: keep running when the window closes |
+| `bindings` | `ogb bind` | Shortcuts |
+| `voice_profile`, `cs2_kits_saved`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
+
+Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Panel` (open or hide the window), `Screenshot`, `Record`.
+
+Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
+
+Rule triggers: `Playing` (the player is alive or otherwise active), `SomeoneTalks` (sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk`. The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. Only `spotify` can be paused.
+
+Presets, from the player's view: `Standard` music quieter in the round and when someone talks (default). `Focus` music pauses while alive. `Relaxed` music slightly quieter in the round. `Friends` music quieter whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
+
+Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; combine as `Ctrl+Alt+F8`. Fn is handled inside the keyboard and never reaches the computer. If a user wants Fn combinations, they assign F13 to F24 in their keyboard software and you bind that key.
+
+### Walk a user through it
+
+1. Run `ogb check` and `ogb get`.
+2. Ask only what you cannot find out, in one short message and in their words:
+   - Should music pause during a round, or just get quieter? The same for every game?
+   - Which key do you hold to talk in the game? Which voice chat should not hear you then?
+   - Would you like a warning when you get too loud for your room?
+   - What should the overlay show, and in which corner?
+3. Say what you are about to change, then change it. Ask before `connect-cs2` (it writes a file into the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
+4. Run `ogb check` again and give the user the steps marked `user`.
+
+Only the user can: calibrate their voice (app > Voice, about 8 seconds of talking), copy the TeamSpeak key, restart CS2, and turn on autostart (app > Settings). Do not ask them to paste the TeamSpeak key into the chat; they can type it into the app under Overlay.
+
+Example: "Quieter music while I play, and Discord should not hear my callouts":
+
+```
+ogb rule preset Standard
+ogb set voice V
+ogb mute add discord
+ogb connect-cs2
+ogb check
+```
+
+### Be honest about anti-cheat
+
+OpenGameBar does not inject into games, read game memory or send input to a game. It uses Game State Integration, ordinary windows and Windows' own audio and key-state functions. Shortcuts on the volume wheel additionally need a low-level keyboard hook, which is installed only while such a shortcut is enabled. Nobody but the anti-cheat vendors can promise how VAC, FACEIT or others judge a program, so do not promise it either.
+
+## Other games
+
+Rules never mention a particular game. They only know "a game is in front" and "the player is active". There are three ways to feed that, from easy to thorough:
+
+1. Nothing: most games are recognised by themselves. If not, `ogb game add <process>`. While the game is in front, it counts as playing.
+2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
+3. Teach the app the game's own format: add an entry to `ALL` in `src/games.rs` with a `parse` function that turns the game's JSON into "active or not", plus tests. CS2 (`src/gsi.rs`) is the example.
+
+## Change the code
+
+- Keep this file current. Whoever changes a setting, command, action, overlay part or behaviour updates AGENTS.md in the same commit. A test fails if a name is missing here.
+- Write the test first. Decisions live in plain functions without the operating system (`rules.rs`, `config.rs`, `overlay::place`, `voice.rs`) so that they can be tested.
+- Never inject into a game, read its memory or send input to it.
+- Mute and volume changes must be undoable after a crash: record them in `undo.json` before applying them, and never undo a mute the user made.
+- Every visible text goes through `tr("English", "Deutsch")`.
+- Look: neutral greys, one accent colour for active things, no gradients, small radii, text in plain words.
+
+| Path | Content |
+|---|---|
+| `src/engine.rs` | Background loop: events, rules, muting, music, warning |
+| `src/platform/` | Windows, Linux and a stub for everything else behind one interface |
+| `src/ui.rs`, `src/overlay.rs`, `src/widgets.rs` | Window, overlay and warning, look |
+| `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
+| `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
+| `src/filter.rs` | Noise filter and virtual microphone |
+| `src/voice.rs`, `src/effort.rs` | Hearing the voice; model that rates how loud it sounds |
+| `training/` | How that model was trained and tested |
+
+Check before committing: `cargo test`, `cargo clippy --all-targets -- -D warnings`. `cargo run --features shots` saves a picture of every page into the settings folder and quits; set `OPENGAMEBAR_DIR` to a scratch folder first.

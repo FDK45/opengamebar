@@ -1,0 +1,400 @@
+//! ogb: alles einstellen, was die App einstellen kann. Ausgabe immer JSON.
+use crate::config::{Action, Binding, Config, Item, Only, Part, Preset, Rule, Show, When, app_label, can_mute, conflict, file, voice_app};
+use crate::keys::{chord_name, parse_chord};
+use crate::options::{self, OPTIONS};
+use crate::{gsi, i18n, platform};
+use serde_json::{Value, json};
+
+const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit code 1.
+  options [key]                     every setting with meaning, allowed values and default
+  get [key]                         current values
+  set <key> <value> [<key> <value>] change settings; all or nothing
+  reset <key>                       back to the default
+  bind list
+  bind add <keys> <action> [--app <name>] [--step <1-50>] [--only-in-game] [--replace]
+  bind remove|enable|disable <keys>
+  rule [--game <process>] list      general rules, or those of one game
+  rule preset <Standard|Focus|Relaxed|Friends>
+  rule add <Playing|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
+  rule remove|enable|disable <number from rule list>
+  rule --game <process> reset       use the general rules for this game again
+  game list
+  game add|remove <process>         programs that count as a game (found automatically; remove = never)
+  game report <process> <playing|idle>  tell the running app what a game is doing (repeat every 20 s)
+  mute list                         voice chats muted while talking in game
+  mute add|remove <app>             discord, teamspeak, mumble, steam or any other
+  overlay list
+  overlay set <part> <off|events|always>
+  overlay move <part> <position from 1>
+  apps                              programs that have sound right now, for --app
+  connect-cs2                       write the official Game State Integration file for CS2
+  check                             what is ready, what is missing and what to do next
+A running OpenGameBar picks up changes within a second. See AGENTS.md.";
+
+/// Liest einen Aufzaehlungswert ohne Ruecksicht auf Gross- und Kleinschreibung.
+fn pick<T: std::fmt::Debug + Copy>(text: &str, all: &[T]) -> Result<T, String> {
+    let names: Vec<String> = all.iter().map(|v| format!("{v:?}")).collect();
+    let plain = text.replace(['-', '_', ' '], "");
+    names.iter().position(|n| n.eq_ignore_ascii_case(&plain)).map(|i| all[i]).ok_or_else(|| format!("unknown value \"{text}\"; use {}", names.join(", ")))
+}
+
+fn binding(b: &Binding) -> Value {
+    let mut value = json!({ "keys": chord_name(b.mods, b.key), "action": b.action, "enabled": b.enabled, "only_in_game": b.only_in_game });
+    if b.action.has_app() {
+        value["app"] = json!(if b.app.is_empty() { "(app in front)" } else { &b.app });
+    }
+    if b.action.has_step() {
+        value["step"] = json!(b.step);
+    }
+    value
+}
+
+fn bind(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
+    match arguments {
+        ["list"] => return Ok(json!(config.bindings.iter().map(binding).collect::<Vec<_>>())),
+        ["add", keys, action, rest @ ..] => {
+            let (mods, key) = parse_chord(keys)?;
+            let mut new = Binding::new(mods, key, pick(action, &Action::ALL)?, "", 5, false);
+            let mut replace = false;
+            let mut rest = rest.iter();
+            while let Some(flag) = rest.next() {
+                let mut next = || rest.next().ok_or(format!("{flag} needs a value"));
+                match *flag {
+                    "--app" => new.app = next()?.to_string(),
+                    "--step" => new.step = next()?.parse().ok().filter(|s| (1..=50).contains(s)).ok_or("--step: use 1 to 50")?,
+                    "--only-in-game" => new.only_in_game = true,
+                    "--replace" => replace = true,
+                    other => return Err(format!("unknown flag {other}; use --app, --step, --only-in-game, --replace")),
+                }
+            }
+            if new.action.has_app() && !rest_has_app(arguments) {
+                return Err("this action needs --app, for example --app spotify (or --app \"\" for the app in front)".into());
+            }
+            if let Some(i) = conflict(&config.bindings, &new, None) {
+                if !replace {
+                    return Err(format!("{} is already used for {:?}; add --replace to overwrite it", chord_name(mods, key), config.bindings[i].action));
+                }
+                config.bindings.remove(i);
+            }
+            config.bindings.push(new);
+        }
+        [verb @ ("remove" | "enable" | "disable"), keys] => {
+            let (mods, key) = parse_chord(keys)?;
+            let i = config.bindings.iter().position(|b| (b.mods, b.key) == (mods, key)).ok_or_else(|| format!("no shortcut uses {}; see `bind list`", chord_name(mods, key)))?;
+            if *verb == "remove" {
+                config.bindings.remove(i);
+            } else {
+                config.bindings[i].enabled = *verb == "enable";
+            }
+        }
+        _ => return Err("use bind list, add, remove, enable or disable; see `help`".into()),
+    }
+    config.clamp();
+    Ok(json!(config.bindings.iter().map(binding).collect::<Vec<_>>()))
+}
+
+fn rest_has_app(arguments: &[&str]) -> bool {
+    arguments.contains(&"--app")
+}
+
+fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
+    let (game, arguments) = match arguments {
+        ["--game", game, rest @ ..] => (Some(voice_app(game)), rest),
+        all => (None, all),
+    };
+    match (&game, arguments) {
+        (Some(game), ["reset"]) => {
+            config.game_rules.remove(game);
+        }
+        (None, ["reset"]) => config.rules = Preset::Standard.rules(),
+        // eine Ausnahme beginnt als Kopie der allgemeinen Regeln
+        (Some(game), [verb, ..]) if *verb != "list" => {
+            let mut own = config.rules_for(Some(game)).to_vec();
+            change_rules(&mut own, arguments)?;
+            config.game_rules.insert(game.clone(), own);
+            if !config.games.contains(game) {
+                config.games.push(game.clone());
+            }
+        }
+        (Some(_), _) => {}
+        (None, _) => change_rules(&mut config.rules, arguments)?,
+    }
+    config.clamp();
+    let show = |(i, r): (usize, &Rule)| json!({ "number": i + 1, "enabled": r.enabled, "when": r.when, "app": r.app, "volume": if r.percent == 0 { json!("pause") } else { json!(r.percent) }, "only": r.only });
+    let own = game.as_ref().is_some_and(|g| config.game_rules.contains_key(g));
+    Ok(json!({
+        "auto_mix": config.auto_mix,
+        "applies_to": if own { json!(game) } else { json!("all games without their own rules") },
+        "rules": config.rules_for(game.as_deref()).iter().enumerate().map(show).collect::<Vec<_>>(),
+        "games_with_own_rules": config.game_rules.keys().collect::<Vec<_>>(),
+    }))
+}
+
+fn change_rules(rules: &mut Vec<Rule>, arguments: &[&str]) -> Result<(), String> {
+    match arguments {
+        ["list"] => {}
+        ["preset", name] => *rules = pick(name, &Preset::ALL)?.rules(),
+        ["add", when, app, percent, rest @ ..] => {
+            let only = match rest {
+                [] => Only::Anytime,
+                ["--only", only] => pick(only, &Only::ALL)?,
+                _ => return Err("use --only InGame or --only WhilePlaying".into()),
+            };
+            let app = voice_app(app);
+            let percent = match percent.trim_end_matches('%') {
+                "pause" if app == "spotify" => 0,
+                "pause" => return Err("only spotify can be paused; give a percentage from 5 to 100".into()),
+                text => text.parse().ok().filter(|p| (5..=100).contains(p)).ok_or("percent: use 5 to 100, or pause for spotify")?,
+            };
+            if app.is_empty() {
+                return Err("name a program, for example spotify, discord or game (the game that is running)".into());
+            }
+            rules.push(Rule { enabled: true, ..Rule::new(pick(when, &When::ALL)?, &app, percent, only) });
+        }
+        [verb @ ("remove" | "enable" | "disable"), number] => {
+            let count = rules.len();
+            let i = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).ok_or("give a number from `rule list`")? - 1;
+            if *verb == "remove" {
+                rules.remove(i);
+            } else {
+                rules[i].enabled = *verb == "enable";
+            }
+        }
+        _ => return Err("use rule list, preset, add, remove, enable, disable or reset; see `help`".into()),
+    }
+    Ok(())
+}
+
+fn game(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
+    match arguments {
+        ["list"] => {}
+        [verb @ ("add" | "remove"), name] => config.set_game(name, *verb == "add"),
+        ["report", name, state @ ("playing" | "idle")] => {
+            gsi::send(&config.gsi_token, name, *state == "playing").map_err(|e| format!("the app did not accept the report; is it running? ({e})"))?;
+            return Ok(json!({ "reported": state, "valid_seconds": 25 }));
+        }
+        _ => return Err("use game list, add, remove or report <process> <playing|idle>".into()),
+    }
+    config.clamp();
+    Ok(json!({ "games": config.games, "never": config.not_games }))
+}
+
+fn overlay(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
+    match arguments {
+        ["list"] => {}
+        ["set", part, show] => {
+            let part = pick(part, &Part::ALL)?;
+            let show = pick(show, &[Show::Off, Show::Events, Show::Always])?;
+            if show == Show::Always && !part.has_always() || show == Show::Events && !part.has_events() {
+                return Err(format!("{part:?} supports only off and {}", if part.has_events() { "events" } else { "always" }));
+            }
+            config.overlay_items.iter_mut().filter(|i| i.part == part).for_each(|i| i.show = show);
+        }
+        ["move", part, position] => {
+            let part = pick(part, &Part::ALL)?;
+            let count = config.overlay_items.len();
+            let to = position.parse::<usize>().ok().filter(|p| (1..=count).contains(p)).ok_or(format!("position: use 1 to {count}"))?;
+            let from = config.overlay_items.iter().position(|i| i.part == part).ok_or("part is missing")?;
+            let item: Item = config.overlay_items.remove(from);
+            config.overlay_items.insert(to - 1, item);
+        }
+        _ => return Err("use overlay list, set or move; see `help`".into()),
+    }
+    Ok(json!(config.overlay_items))
+}
+
+fn check(config: &Config) -> Value {
+    let mut todo = Vec::new();
+    let mut need = |who: &str, what: String| todo.push(json!({ "who": who, "what": what }));
+    let cs2 = gsi::installed(&config.gsi_token);
+    let playing = |r: &Rule| r.enabled && (r.when == When::Playing || r.only == Only::WhilePlaying);
+    if config.auto_mix && config.rules_for(Some("cs2")).iter().any(playing) && config.games.iter().any(|g| g == "cs2") && !cs2 {
+        need("agent", "a rule depends on the round but CS2 is not connected: run `connect-cs2`, then ask the user to restart CS2".into());
+    }
+    if config.voice_profile.is_none() {
+        need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (8 seconds of normal talking)".into());
+    }
+    if config.noise_filter {
+        need("user", format!("choose \"{}\" as the microphone in every voice chat and game; on Windows, VB-CABLE must be installed", crate::filter::OUTPUT_NAME));
+    }
+    let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::TeamSpeak && i.show != Show::Off);
+    if config.overlay && teamspeak && config.teamspeak_key.is_empty() {
+        need("user", "to see TeamSpeak in the overlay, enter the ClientQuery API key in OpenGameBar > Overlay".into());
+    }
+    let hook = config.bindings.iter().any(|b| b.enabled && matches!(b.key, crate::config::VOLUME_DOWN | crate::config::VOLUME_UP));
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "settings_file": file("config.json"),
+        "app_running": platform::is_running(),
+        "platform_supported": platform::SUPPORTED,
+        "cs2_connected": cs2,
+        "voice_calibrated": config.voice_profile.is_some(),
+        "volume_wheel_hook": hook,
+        "todo": todo,
+    })
+}
+
+pub fn run(arguments: &[String]) -> Result<Value, String> {
+    i18n::set("en");
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let base = Config::load();
+    let mut config = base.clone();
+    let result = execute(&mut config, &arguments)?;
+    if config != base {
+        // was die App inzwischen gespeichert hat, bleibt erhalten
+        crate::config::merge(&base, &Config::load(), &config).save().map_err(|e| format!("could not save settings: {e}"))?;
+    }
+    Ok(result)
+}
+
+fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
+    match arguments {
+        [] | ["help" | "--help" | "-h"] => Ok(json!({ "help": HELP.lines().collect::<Vec<_>>() })),
+        ["options"] => Ok(json!(OPTIONS.iter().map(options::describe).collect::<Vec<_>>())),
+        ["options", key] => options::find(key).map(options::describe),
+        ["get"] => {
+            let mut all: serde_json::Map<String, Value> = OPTIONS.iter().map(|o| (o.key.to_string(), options::read(config, o))).collect();
+            all.insert("bindings".into(), json!(config.bindings.iter().map(binding).collect::<Vec<_>>()));
+            Ok(Value::Object(all))
+        }
+        ["get", key] => options::find(key).map(|o| json!({ *key: options::read(config, o) })),
+        ["set", pairs @ ..] if !pairs.is_empty() && pairs.len() % 2 == 0 => {
+            let mut done = serde_json::Map::new();
+            for pair in pairs.chunks(2) {
+                let option = options::find(pair[0])?;
+                options::write(config, option, pair[1])?;
+                done.insert(pair[0].into(), options::read(config, option));
+            }
+            Ok(Value::Object(done))
+        }
+        ["set", ..] => Err("use set <key> <value>".into()),
+        ["reset", key @ ("gsi_token" | "version")] => Err(format!("{key} is managed by OpenGameBar")),
+        ["reset", key] => {
+            let option = options::find(key)?;
+            let mut all = serde_json::to_value(&*config).map_err(|e| e.to_string())?;
+            all[option.key] = serde_json::to_value(Config::default()).map_err(|e| e.to_string())?[option.key].clone();
+            *config = serde_json::from_value(all).map_err(|e| e.to_string())?;
+            config.clamp();
+            Ok(json!({ *key: options::read(config, option) }))
+        }
+        ["bind", rest @ ..] => bind(config, rest),
+        ["rule", rest @ ..] => rules(config, rest),
+        ["game", rest @ ..] => game(config, rest),
+        ["mute", "list"] => Ok(json!(config.mute_apps)),
+        ["mute", verb @ ("add" | "remove"), app] => {
+            let app = voice_app(app);
+            if !can_mute(&app) {
+                return Err(format!("\"{app}\" cannot be muted; name a voice chat such as discord"));
+            }
+            config.mute_apps.retain(|a| *a != app);
+            if *verb == "add" {
+                config.mute_apps.push(app);
+            }
+            config.clamp();
+            Ok(json!(config.mute_apps))
+        }
+        ["mute", ..] => Err("use mute list, mute add <app> or mute remove <app>".into()),
+        ["overlay", rest @ ..] => overlay(config, rest),
+        ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
+        ["check"] => Ok(check(config)),
+        ["apps"] => {
+            platform::init_thread();
+            let mut names: Vec<String> = platform::sessions(false).into_iter().map(|s| s.app).filter(|a| !a.is_empty()).collect();
+            names.sort();
+            names.dedup();
+            Ok(json!(names.iter().map(|n| json!({ "app": n, "name": app_label(n) })).collect::<Vec<_>>()))
+        }
+        [other, ..] => Err(format!("unknown command \"{other}\"; run `ogb help`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn go(config: &mut Config, line: &[&str]) -> Result<Value, String> {
+        i18n::set("en");
+        execute(config, line)
+    }
+
+    #[test]
+    fn kuerzel_anlegen_ersetzen_entfernen() {
+        let mut c = Config::default();
+        assert!(go(&mut c, &["bind", "add", "F8", "VolumeUp"]).unwrap_err().contains("--app"));
+        go(&mut c, &["bind", "add", "Ctrl+F8", "volume-up", "--app", "Discord.exe", "--step", "3"]).unwrap();
+        let b = c.bindings.last().unwrap().clone();
+        assert_eq!((b.app.as_str(), b.step, b.action), ("discord", 3, Action::VolumeUp));
+        assert!(go(&mut c, &["bind", "add", "Ctrl+F8", "Mute", "--app", ""]).unwrap_err().contains("--replace"));
+        go(&mut c, &["bind", "add", "Ctrl+F8", "PlayPause", "--replace"]).unwrap();
+        go(&mut c, &["bind", "disable", "Ctrl+F8"]).unwrap();
+        assert!(!c.bindings.last().unwrap().enabled);
+        go(&mut c, &["bind", "remove", "ctrl+f8"]).unwrap();
+        assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn overlay_bausteine() {
+        let mut c = Config::default();
+        go(&mut c, &["overlay", "set", "teamspeak", "always"]).unwrap();
+        go(&mut c, &["overlay", "move", "TeamSpeak", "1"]).unwrap();
+        assert_eq!(c.overlay_items[0], Item { part: Part::TeamSpeak, show: Show::Always });
+        assert!(go(&mut c, &["overlay", "move", "Music", "99"]).is_err());
+        assert!(go(&mut c, &["overlay", "set", "Loud", "always"]).is_err());
+    }
+
+    #[test]
+    fn setzen_lesen_zuruecksetzen() {
+        let mut c = Config::default();
+        assert_eq!(go(&mut c, &["set", "voice", "Mouse 4", "overlay_scale", "1.5"]).unwrap()["voice"], "Mouse 4");
+        assert_eq!((c.voice, c.overlay_scale), (5, 1.5));
+        go(&mut c, &["reset", "voice"]).unwrap();
+        assert_eq!(c.voice, 0x56);
+        assert!(go(&mut c, &["set", "voice"]).is_err());
+        assert!(go(&mut c, &["quatsch"]).is_err());
+        assert_eq!(go(&mut c, &["get"]).unwrap().as_object().unwrap().len(), OPTIONS.len());
+    }
+
+    #[test]
+    fn mix_regeln_und_spiele() {
+        let mut c = Config::default();
+        go(&mut c, &["rule", "add", "someone-talks", "game", "60%", "--only", "WhilePlaying"]).unwrap();
+        let r = c.rules.last().unwrap().clone();
+        assert_eq!((r.enabled, r.when, r.app.as_str(), r.percent, r.only), (true, When::SomeoneTalks, "game", 60, Only::WhilePlaying));
+        go(&mut c, &["rule", "add", "Playing", "spotify", "pause"]).unwrap();
+        assert!(go(&mut c, &["rule", "add", "Playing", "discord", "pause"]).is_err());
+        assert!(go(&mut c, &["rule", "add", "Playing", "discord", "0"]).is_err());
+        go(&mut c, &["rule", "disable", "4"]).unwrap();
+        go(&mut c, &["rule", "remove", "3"]).unwrap();
+        assert!(!c.rules[2].enabled && c.rules.len() == 3);
+        // eigene Regeln fuer ein Spiel lassen die allgemeinen in Ruhe
+        go(&mut c, &["rule", "--game", "cs2", "preset", "focus"]).unwrap();
+        assert_eq!((c.rules_for(Some("cs2"))[0].percent, c.rules.len()), (0, 3));
+        assert_eq!(go(&mut c, &["rule", "--game", "cs2", "list"]).unwrap()["applies_to"], "cs2");
+        go(&mut c, &["rule", "--game", "cs2", "reset"]).unwrap();
+        assert!(c.game_rules.is_empty());
+        assert!(go(&mut c, &["rule", "remove", "0"]).is_err());
+        go(&mut c, &["game", "add", "Dota2.exe"]).unwrap();
+        assert_eq!(c.games, ["cs2", "dota2"]);
+        go(&mut c, &["game", "remove", "dota2"]).unwrap();
+        assert_eq!((c.games.len(), c.not_games.join("")), (1, "dota2".into()));
+    }
+
+    #[test]
+    fn stummschalten_mit_jedem_programm() {
+        let mut c = Config::default();
+        go(&mut c, &["mute", "add", "Mumble.exe"]).unwrap();
+        go(&mut c, &["mute", "add", "ts3client_win64"]).unwrap();
+        assert_eq!(c.mute_apps, ["mumble", "teamspeak"]);
+        go(&mut c, &["mute", "remove", "mumble"]).unwrap();
+        assert!(go(&mut c, &["mute", "add", "cs2"]).is_err());
+        assert_eq!(c.mute_apps, ["teamspeak"]);
+    }
+
+    #[test]
+    fn check_nennt_naechste_schritte() {
+        let mut c = Config { gsi_token: "gibt-es-nicht".into(), ..Config::default() };
+        c.rules[0].enabled = true;
+        let text = check(&c).to_string();
+        assert!(text.contains("connect-cs2") && text.contains("calibrate") && text.contains("ClientQuery"));
+    }
+}

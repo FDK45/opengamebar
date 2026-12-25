@@ -1,0 +1,121 @@
+#!/bin/bash
+# Ende-zu-Ende-Test auf einem unsichtbaren Bildschirm. Spotify, Discord und das Spiel sind
+# umbenannte Hilfsprogramme. Aufruf: tests/linux-e2e.sh <Ordner mit opengamebar und ogb> [Teil]
+# Ohne Teil laufen alle Teile gleichzeitig, jeder mit eigenem Bildschirm, Ton und Port.
+set -u
+PARTS=(regeln tasten sprechen absturz filter)
+if [ $# -lt 2 ]; then
+  LOGS=$(mktemp -d); PIDS=(); FAILED=0
+  for i in "${!PARTS[@]}"; do NUMBER=$i bash "$0" "$1" "${PARTS[$i]}" >"$LOGS/$i" 2>&1 & PIDS+=($!); done
+  for i in "${!PIDS[@]}"; do wait "${PIDS[$i]}" || FAILED=1; echo "== ${PARTS[$i]}"; cat "$LOGS/$i"; done
+  rm -rf "$LOGS"; [ $FAILED = 0 ] && echo "ALLES OK"
+  exit $FAILED
+fi
+BIN=$(realpath "$1"); T=$(mktemp -d); FAILED=0; NUMBER=${NUMBER:-0}
+export OPENGAMEBAR_PORT=$((3740 + NUMBER))
+export XDG_RUNTIME_DIR=$T/run HOME=$T/home XDG_CONFIG_HOME=$T/config OPENGAMEBAR_DIR=$T/ogb DISPLAY=:$((60 + NUMBER)) LANG=C.UTF-8
+mkdir -p "$XDG_RUNTIME_DIR" "$HOME" "$XDG_CONFIG_HOME" "$OPENGAMEBAR_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+export PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
+trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$T"' EXIT
+ogb() { "$BIN/ogb" "$@"; }
+check() { # Beschreibung, erwartetes Ergebnis, Kommando
+  local got i
+  for i in $(seq 60); do got=$("${@:3}" 2>&1); [ "$got" = "$2" ] && break; sleep 0.1; done
+  if [ "$got" = "$2" ]; then echo "ok    $1"; else echo "FEHLER $1: erwartet '$2', bekommen '$got'"; FAILED=1; fi
+}
+field() { # sink-inputs|source-outputs, Programm, jq-aehnlicher Ausdruck in Python
+  pactl -f json list "$1" 2>/dev/null | python3 -c "
+import json,sys
+for s in json.load(sys.stdin):
+    if s['properties'].get('application.process.binary')=='$2': print($3); break"
+}
+volume() { field sink-inputs "$1" "max(int(c['value_percent'].strip().strip('%')) for c in s['volume'].values())"; }
+muted() { field source-outputs "$1" "s['mute']"; }
+press() { xdotool keydown "$1"; sleep 0.08; xdotool keyup "$1"; } # so lange wie ein Mensch
+game_front() { # wie beim Spielen: das Fenster der App ist nicht im Weg
+  xdotool search --name '^OpenGameBar$' windowminimize >/dev/null 2>&1; xdotool search --pid $GAME windowactivate >/dev/null 2>&1; sleep 0.2; xdotool getactivewindow getwindowpid; }
+windows() { xwininfo -root -tree | grep -c "OpenGameBar $1"; }
+
+Xvfb $DISPLAY -screen 0 "${SCREEN:-1920x1080x24}" >/dev/null 2>&1 &
+sleep 0.7; openbox >/dev/null 2>&1 &
+pulseaudio --exit-idle-time=-1 -n -L "module-native-protocol-unix" -L "module-null-sink sink_name=out" -L "module-null-source source_name=mic" >/dev/null 2>&1 &
+for i in $(seq 30); do pactl info >/dev/null 2>&1 && break; sleep 0.1; done
+cp "$(realpath "$(which pacat)")" "$T/spotify"; cp "$T/spotify" "$T/discord"; cp "$(which xterm)" "$T/fakegame"
+"$T/spotify" --playback /dev/zero 2>/dev/null & "$T/discord" --record >/dev/null 2>&1 &
+sleep 0.5; pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 80%
+
+ogb game add fakegame >/dev/null; ogb set voice V >/dev/null; ogb mute add discord >/dev/null; ogb rule add Playing game 50 >/dev/null
+"$BIN/opengamebar" 2>"$T/log" &
+APP=$!
+check "App laeuft" true sh -c "'$BIN/ogb' check | grep -c '\"app_running\": true' | sed 's/1/true/'"
+"$BIN/opengamebar"; check "zweiter Start beendet sich" 0 echo $?
+
+case $2 in
+regeln)
+ogb game report dota2 playing >/dev/null; check "Runde laeuft: Musik auf 40 %" 32 volume spotify
+ogb game report dota2 idle >/dev/null; check "Runde vorbei: Musik wie vorher" 80 volume spotify
+check "fremde Meldung wird abgelehnt" 403 curl -s -o /dev/null -w '%{http_code}' -d '{"token":"x","game":"a","playing":true}' http://127.0.0.1:$OPENGAMEBAR_PORT
+ogb game report dota2 playing >/dev/null; check "wieder leiser" 32 volume spotify
+ogb set auto_mix off >/dev/null; check "Regeln aus: sofort normal, ohne Neustart der App" 80 volume spotify
+ogb set auto_mix on >/dev/null; ogb game report dota2 idle >/dev/null; sleep 1
+;;
+tasten)
+press ctrl+alt+F9; ogb bind add Ctrl+F8 VolumeDown --app spotify --step 10 >/dev/null; sleep 2
+press ctrl+F8; check "Kuerzel regelt Spotify" 70 volume spotify
+press F8; sleep 0.3; check "ohne Strg passiert nichts" 70 volume spotify
+ogb bind add Ctrl+F7 VolumeUp --app spotify --step 10 >/dev/null; sleep 1.2; press ctrl+F7; check "und zurueck" 80 volume spotify
+sed -i 's/"loud_limit": [0-9.]*/"loud_limit": "kaputt"/' "$OPENGAMEBAR_DIR/config.json"
+check "kaputtes Feld kostet nur sich selbst" '"Ctrl+F8"' sh -c "'$BIN/ogb' bind list | grep -o '\"Ctrl+F8\"'"
+;;
+sprechen)
+xdotool keydown v; sleep 0.5; check "ohne Spiel im Vordergrund bleibt Discord offen" False muted discord; xdotool keyup v
+"$T/fakegame" 2>/dev/null & GAME=$!; check "Spiel ist vorne" $GAME game_front; sleep 0.5
+xdotool keydown v; check "Sprachtaste im Spiel: Discord stumm" True muted discord
+check "Overlay ist da" 1 windows Overlay
+xdotool keyup v; check "losgelassen: Discord wieder offen" False muted discord
+pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1
+xdotool keydown v; sleep 0.5; xdotool keyup v; sleep 0.6; check "eigene Stummschaltung bleibt" True muted discord
+pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 0
+press alt+F9; check "Bildschirmfoto" 1 sh -c "ls '$HOME'/Pictures/OpenGameBar/*.png 2>/dev/null | wc -l"
+press alt+F10; check "Aufnahme beginnt" 1 sh -c "ls '$HOME'/Videos/OpenGameBar/*.mp4 2>/dev/null | wc -l"; sleep 2; press alt+F10; sleep 1
+check "Aufnahme mit Bild und Ton" "audio video" sh -c "ffprobe -v error -show_entries stream=codec_type -of csv=p=0 '$HOME'/Videos/OpenGameBar/*.mp4 | sort | xargs"
+;;
+absturz)
+"$T/fakegame" 2>/dev/null & GAME=$!; check "Spiel ist vorne" $GAME game_front; sleep 0.5
+ogb game report fakegame playing >/dev/null; check "leiser" 32 volume spotify
+xdotool keydown v; check "stumm" True muted discord
+kill -9 $APP; wait $APP 2>/dev/null; xdotool keyup v; kill $GAME
+check "nach dem Absturz noch stumm" True muted discord
+"$BIN/opengamebar" 2>>"$T/log" & APP=$!
+check "Neustart hebt Stummschaltung auf" False muted discord
+check "Neustart stellt Lautstaerke her" 80 volume spotify
+;;
+filter)
+# nachgestelltes Mikrofon, in das der Test hineinspielt
+pactl load-module module-null-sink sink_name=room >/dev/null
+pactl load-module module-remap-source master=room.monitor source_name=headset >/dev/null; pactl set-default-source headset
+play() { ffmpeg -v error "$@" -ar 48000 -ac 1 -f f32le - | pacat --playback --raw --format=float32le --rate=48000 --channels=1 --device=room --client-name=Test; }
+level() { # Quelle: Lautstaerke in dB ueber 1,5 s
+  timeout 1.5 parec --raw --format=float32le --rate=48000 --channels=1 --latency-msec=20 --device="$1" | python3 -c "
+import sys,array,math
+d=sys.stdin.buffer.read(); a=array.array('f',d[:len(d)//4*4])[9600:]
+print(int(10*math.log10(sum(x*x for x in a)/max(len(a),1)+1e-10)))"
+}
+source_there() { pactl list short sources | grep -c opengamebar_mic; }
+ogb set noise_filter on >/dev/null; check "virtuelles Mikrofon erscheint" 1 source_there
+measure() { # Beschreibung, noetige Daempfung in dB (min max), ffmpeg-Quelle
+  play "${@:4}" & sleep 0.8; level headset >"$T/a" & level opengamebar_mic >"$T/b"; wait $!; local drop=$(($(cat "$T/a") - $(cat "$T/b")))
+  if [ $drop -ge "$2" ] && [ $drop -le "$3" ]; then echo "ok    $1: $drop dB leiser"; else echo "FEHLER $1: $drop dB leiser, erwartet $2 bis $3"; FAILED=1; fi
+}
+measure "Pfeifen" 30 200 -f lavfi -i "sine=1500:duration=3.5"
+sleep 0.5; measure "Luefter" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=3.5"
+[ -f "${SPEECH:-}" ] && sleep 0.5 && measure "Stimme bleibt" -3 3 -i "$SPEECH" -t 3.5
+pactl set-default-source opengamebar_mic; kill -9 $APP; wait $APP 2>/dev/null; "$BIN/opengamebar" 2>>"$T/log" & APP=$!; sleep 2.5
+check "nach Absturz genau ein Mikrofon, nicht mit sich selbst verbunden" 1 source_there
+check "hoert weiter aufs echte Mikrofon" 1 sh -c "pactl -f json list source-outputs | python3 -c \"import json,sys; print(sum(s['properties'].get('application.name')=='OpenGameBar' for s in json.load(sys.stdin)))\""
+ogb set noise_filter off >/dev/null; check "ausgeschaltet: Mikrofon verschwindet" 0 source_there
+;;
+esac
+kill $APP; sleep 0.3
+grep -v -i -E "^$|libEGL|MESA|xkbcommon" "$T/log" | head -20
+exit $FAILED

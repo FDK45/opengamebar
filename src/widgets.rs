@@ -1,0 +1,430 @@
+//! Das Erscheinungsbild: Farben, Schrift, Symbole und wiederkehrende Bausteine.
+//! Regeln: neutrale Grautoene, eine Akzentfarbe fuer Aktives, keine Verlaeufe, kleine Radien.
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin, Painter, Rect, Response, RichText, Role, Sense, Shape, Stroke,
+    StrokeKind, TextStyle, Ui, WidgetInfo, pos2, vec2,
+};
+use std::sync::Arc;
+
+pub struct Palette {
+    pub back: Color32,
+    pub surface: Color32,
+    pub raised: Color32,
+    pub line: Color32,
+    pub text: Color32,
+    pub weak: Color32,
+    pub accent: Color32,
+    pub on_accent: Color32,
+    pub warning: Color32,
+    pub danger: Color32,
+}
+
+const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+pub const DARK: Palette = Palette {
+    back: rgb(0x161617),
+    surface: rgb(0x1F1F21),
+    raised: rgb(0x2B2B2E),
+    line: rgb(0x38383C),
+    text: rgb(0xEDEDEB),
+    weak: rgb(0xA6A6A2),
+    accent: rgb(0xF27A35),
+    on_accent: rgb(0x1C0D04),
+    warning: rgb(0xE8B84A),
+    danger: rgb(0xF0625D),
+};
+
+pub const LIGHT: Palette = Palette {
+    back: rgb(0xF3F3F1),
+    surface: rgb(0xFFFFFF),
+    raised: rgb(0xE9E9E6),
+    line: rgb(0xD6D6D2),
+    text: rgb(0x1B1B1A),
+    weak: rgb(0x5C5C58),
+    accent: rgb(0xBF4A0B),
+    on_accent: rgb(0xFFFFFF),
+    warning: rgb(0x7A5600),
+    danger: rgb(0xBC2B26),
+};
+
+pub fn colors(ui: &Ui) -> &'static Palette {
+    if ui.visuals().dark_mode { &DARK } else { &LIGHT }
+}
+
+const RADIUS: CornerRadius = CornerRadius::same(5);
+
+fn bold_family() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+pub fn bold(text: impl Into<String>, size: f32) -> RichText {
+    RichText::new(text).font(FontId::new(size, bold_family()))
+}
+
+/// Die Systemschrift; fehlt sie, bleibt die eingebaute.
+fn fonts() -> FontDefinitions {
+    const REGULAR: &[&str] = &[
+        "C:/Windows/Fonts/segoeui.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ];
+    const BOLD: &[&str] = &[
+        "C:/Windows/Fonts/seguisb.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ];
+    let mut fonts = FontDefinitions::default();
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    for (paths, name, family) in [(REGULAR, "system", FontFamily::Proportional), (BOLD, "system-bold", bold_family())] {
+        let mut list = fallback.clone();
+        if let Some(data) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
+            fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(data)));
+            list.insert(0, name.into());
+        }
+        fonts.families.insert(family, list);
+    }
+    fonts
+}
+
+pub fn apply_style(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let p = if theme == egui::Theme::Dark { &DARK } else { &LIGHT };
+        ctx.style_mut_of(theme, |style| {
+            let font = |size| FontId::new(size, FontFamily::Proportional);
+            style.text_styles.insert(TextStyle::Heading, font(24.0));
+            style.text_styles.insert(TextStyle::Body, font(14.0));
+            style.text_styles.insert(TextStyle::Button, font(14.0));
+            style.text_styles.insert(TextStyle::Small, font(12.5));
+            style.spacing.item_spacing = vec2(8.0, 8.0);
+            style.spacing.button_padding = vec2(12.0, 5.0);
+            style.spacing.interact_size.y = 30.0;
+            style.spacing.slider_width = 190.0;
+            style.spacing.slider_rail_height = 4.0;
+            style.spacing.combo_width = 180.0;
+            style.spacing.scroll = egui::style::ScrollStyle::thin();
+            let v = &mut style.visuals;
+            v.panel_fill = p.back;
+            v.window_fill = p.surface;
+            v.window_stroke = Stroke::new(1.0, p.line);
+            v.window_corner_radius = CornerRadius::same(8);
+            v.menu_corner_radius = CornerRadius::same(6);
+            v.extreme_bg_color = p.back;
+            v.override_text_color = Some(p.text);
+            v.weak_text_color = Some(p.weak);
+            v.selection.bg_fill = p.accent;
+            v.selection.stroke = Stroke::new(1.0, p.on_accent);
+            v.slider_trailing_fill = true;
+            v.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.5 };
+            for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+                w.corner_radius = RADIUS;
+                w.weak_bg_fill = p.raised;
+                w.bg_fill = p.line;
+                w.bg_stroke = Stroke::NONE;
+                w.fg_stroke = Stroke::new(1.0, p.text);
+                w.expansion = 0.0;
+            }
+            v.widgets.hovered.weak_bg_fill = p.line;
+            v.widgets.active.weak_bg_fill = p.line;
+            // sichtbarer Tastaturfokus
+            v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.weak);
+            v.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
+        });
+    }
+}
+
+// ---------------------------------------------------------------- Symbole
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    Logo,
+    Home,
+    Mixer,
+    Keys,
+    Voice,
+    Rules,
+    Camera,
+    Record,
+    Overlay,
+    Settings,
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Sound,
+    Silent,
+    Up,
+    Down,
+    Edit,
+    Remove,
+    Music,
+}
+
+enum Part {
+    Line(&'static [(f32, f32)]),
+    Fill(&'static [(f32, f32)]),
+    Ring(f32, f32, f32),
+    Disc(f32, f32, f32),
+    Box(f32, f32, f32, f32),
+}
+
+impl Icon {
+    /// Auf einem Raster von 24 x 24
+    fn parts(self) -> &'static [Part] {
+        use Part::*;
+        const SPEAKER: Part = Fill(&[(3.0, 9.5), (6.5, 9.5), (11.0, 5.5), (11.0, 18.5), (6.5, 14.5), (3.0, 14.5)]);
+        match self {
+            Icon::Logo => &[
+                Fill(&[(3.0, 5.0), (21.0, 5.0), (21.0, 8.0), (3.0, 8.0)]),
+                Fill(&[(3.0, 10.5), (14.0, 10.5), (14.0, 13.5), (3.0, 13.5)]),
+                Fill(&[(3.0, 16.0), (18.0, 16.0), (18.0, 19.0), (3.0, 19.0)]),
+            ],
+            Icon::Home => &[Line(&[(3.5, 11.5), (12.0, 4.0), (20.5, 11.5)]), Line(&[(6.0, 10.0), (6.0, 20.0), (18.0, 20.0), (18.0, 10.0)])],
+            Icon::Mixer => &[
+                Line(&[(6.0, 4.0), (6.0, 20.0)]),
+                Line(&[(12.0, 4.0), (12.0, 20.0)]),
+                Line(&[(18.0, 4.0), (18.0, 20.0)]),
+                Disc(6.0, 15.0, 2.6),
+                Disc(12.0, 8.0, 2.6),
+                Disc(18.0, 12.5, 2.6),
+            ],
+            Icon::Keys => &[Box(3.0, 6.5, 18.0, 11.5), Line(&[(8.0, 14.8), (16.0, 14.8)]), Disc(7.0, 10.5, 1.0), Disc(12.0, 10.5, 1.0), Disc(17.0, 10.5, 1.0)],
+            Icon::Voice => &[
+                Line(&[(9.0, 11.0), (9.0, 6.5), (10.0, 4.7), (12.0, 4.0), (14.0, 4.7), (15.0, 6.5), (15.0, 11.0), (14.0, 12.9), (12.0, 13.6), (10.0, 12.9), (9.0, 11.0)]),
+                Line(&[(5.5, 10.5), (6.0, 13.5), (8.5, 16.2), (12.0, 17.0), (15.5, 16.2), (18.0, 13.5), (18.5, 10.5)]),
+                Line(&[(12.0, 17.0), (12.0, 20.5)]),
+            ],
+            // Lautstaerke, die kurz nachgibt
+            Icon::Rules => &[
+                Line(&[(3.5, 4.5), (3.5, 19.5)]),
+                Line(&[(7.75, 7.5), (7.75, 16.5)]),
+                Line(&[(12.0, 10.5), (12.0, 13.5)]),
+                Line(&[(16.25, 7.5), (16.25, 16.5)]),
+                Line(&[(20.5, 4.5), (20.5, 19.5)]),
+            ],
+            Icon::Camera => &[Line(&[(3.0, 8.0), (7.5, 8.0), (9.0, 5.5), (15.0, 5.5), (16.5, 8.0), (21.0, 8.0), (21.0, 19.0), (3.0, 19.0), (3.0, 8.0)]), Ring(12.0, 13.2, 3.4)],
+            Icon::Record => &[Ring(12.0, 12.0, 8.5), Disc(12.0, 12.0, 4.5)],
+            Icon::Overlay => &[Box(3.0, 5.0, 18.0, 14.0), Fill(&[(5.5, 7.5), (12.0, 7.5), (12.0, 12.0), (5.5, 12.0)])],
+            Icon::Settings => &[
+                Line(&[(3.5, 7.0), (12.5, 7.0)]),
+                Line(&[(17.5, 7.0), (20.5, 7.0)]),
+                Ring(15.0, 7.0, 2.5),
+                Line(&[(3.5, 17.0), (6.5, 17.0)]),
+                Line(&[(11.5, 17.0), (20.5, 17.0)]),
+                Ring(9.0, 17.0, 2.5),
+            ],
+            Icon::Play => &[Fill(&[(7.5, 5.0), (19.0, 12.0), (7.5, 19.0)])],
+            Icon::Pause => &[Fill(&[(6.5, 5.5), (10.0, 5.5), (10.0, 18.5), (6.5, 18.5)]), Fill(&[(14.0, 5.5), (17.5, 5.5), (17.5, 18.5), (14.0, 18.5)])],
+            Icon::Next => &[Fill(&[(5.5, 6.0), (15.0, 12.0), (5.5, 18.0)]), Fill(&[(16.0, 6.0), (18.5, 6.0), (18.5, 18.0), (16.0, 18.0)])],
+            Icon::Previous => &[Fill(&[(18.5, 6.0), (18.5, 18.0), (9.0, 12.0)]), Fill(&[(5.5, 6.0), (8.0, 6.0), (8.0, 18.0), (5.5, 18.0)])],
+            Icon::Sound => &[SPEAKER, Line(&[(14.0, 9.0), (15.3, 12.0), (14.0, 15.0)]), Line(&[(17.0, 6.5), (19.3, 12.0), (17.0, 17.5)])],
+            Icon::Silent => &[SPEAKER, Line(&[(14.5, 9.0), (20.5, 15.0)]), Line(&[(20.5, 9.0), (14.5, 15.0)])],
+            Icon::Up => &[Line(&[(6.0, 14.5), (12.0, 8.5), (18.0, 14.5)])],
+            Icon::Down => &[Line(&[(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)])],
+            Icon::Edit => &[Line(&[(5.0, 19.0), (5.8, 15.3), (15.8, 5.3), (18.7, 8.2), (8.7, 18.2), (5.0, 19.0)])],
+            Icon::Remove => &[Line(&[(6.5, 6.5), (17.5, 17.5)]), Line(&[(17.5, 6.5), (6.5, 17.5)])],
+            Icon::Music => &[Ring(7.5, 17.0, 2.6), Ring(16.5, 15.0, 2.6), Line(&[(10.1, 17.0), (10.1, 6.5), (19.1, 4.5), (19.1, 15.0)])],
+        }
+    }
+
+    pub fn paint(self, painter: &Painter, rect: Rect, color: Color32) {
+        let scale = rect.width() / 24.0;
+        let at = |&(x, y): &(f32, f32)| rect.min + vec2(x, y) * scale;
+        let stroke = Stroke::new((1.7 * scale).max(1.2), color);
+        for part in self.parts() {
+            painter.add(match *part {
+                Part::Line(points) => Shape::line(points.iter().map(at).collect(), stroke),
+                Part::Fill(points) => Shape::convex_polygon(points.iter().map(at).collect(), color, Stroke::NONE),
+                Part::Ring(x, y, r) => Shape::circle_stroke(at(&(x, y)), r * scale, stroke),
+                Part::Disc(x, y, r) => Shape::circle_filled(at(&(x, y)), r * scale, color),
+                Part::Box(x, y, w, h) => Shape::rect_stroke(Rect::from_min_size(at(&(x, y)), vec2(w, h) * scale), 2.0 * scale, stroke, StrokeKind::Middle),
+            });
+        }
+    }
+
+    pub fn show(self, ui: &mut Ui, size: f32, color: Color32) {
+        let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+        self.paint(ui.painter(), rect, color);
+    }
+}
+
+// ---------------------------------------------------------------- Bausteine
+
+/// Eine Flaeche mit Ueberschrift; mehrere Zeilen darin trennt `line`.
+pub fn group(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
+    if !title.is_empty() {
+        ui.add_space(6.0);
+        ui.label(bold(title, 15.0));
+    }
+    let p = colors(ui);
+    Frame::new().fill(p.surface).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        content(ui);
+    });
+    ui.add_space(6.0);
+}
+
+pub fn line(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, colors(ui).line.gamma_multiply(0.7));
+}
+
+pub fn hint(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).small().color(colors(ui).weak)).wrap());
+}
+
+/// Beschriftung links, Bedienelement rechts.
+pub fn row(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(38.0);
+        let width = (ui.available_width() - 290.0).max(140.0);
+        ui.allocate_ui_with_layout(vec2(width, 38.0), Layout::top_down(Align::Min).with_main_align(Align::Center), |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            if detail.is_empty() {
+                ui.add_space(9.5); // einzeilig: auf Hoehe des Bedienelements
+            }
+            ui.add(egui::Label::new(label).wrap());
+            if !detail.is_empty() {
+                hint(ui, detail);
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
+    });
+}
+
+fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.expand(2.0), 7.0, Stroke::new(1.5, colors(ui).text), StrokeKind::Outside);
+    }
+}
+
+pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let (rect, mut response) = ui.allocate_exact_size(vec2(38.0, 20.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), *on, label));
+    let p = colors(ui);
+    let t = ui.ctx().animate_bool_with_time(response.id, *on, 0.12);
+    ui.painter().rect_filled(rect, 5.0, p.line.lerp_to_gamma(p.accent, t));
+    let knob = Rect::from_center_size(pos2(egui::lerp((rect.left() + 10.0)..=(rect.right() - 10.0), t), rect.center().y), vec2(14.0, 14.0));
+    ui.painter().rect_filled(knob, 3.0, if *on { p.on_accent } else { p.text });
+    focus_ring(ui, &response, rect);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Mehrere sich ausschliessende Moeglichkeiten nebeneinander.
+pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) {
+    let p = colors(ui);
+    Frame::new().fill(p.back).corner_radius(RADIUS).inner_margin(Margin::same(2)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.spacing_mut().button_padding = vec2(10.0, 3.0);
+        ui.horizontal(|ui| {
+            // am rechten Rand legt egui von rechts nach links aus
+            let mut order: Vec<_> = options.iter().collect();
+            if ui.layout().prefer_right_to_left() {
+                order.reverse();
+            }
+            for (option, name) in order {
+                let selected = value == option;
+                let text = RichText::new(*name).size(13.0).color(if selected { p.text } else { p.weak });
+                let fill = if selected { p.line } else { Color32::TRANSPARENT };
+                let button = ui.add(egui::Button::new(text).fill(fill).min_size(vec2(0.0, 26.0)));
+                button.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, *name));
+                if button.clicked() {
+                    *value = *option;
+                }
+            }
+        });
+    });
+}
+
+pub fn primary(ui: &mut Ui, text: &str) -> Response {
+    let p = colors(ui);
+    ui.add(egui::Button::new(bold(text, 14.0).color(p.back)).fill(p.text))
+}
+
+/// Knopf nur mit Symbol; der Name erscheint beim Darueberfahren und fuer Vorleseprogramme.
+pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, size: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+    let p = colors(ui);
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, p.raised);
+    }
+    let color = if ui.is_enabled() { p.text } else { p.line };
+    icon.paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(size, size) * 0.62), color);
+    focus_ring(ui, &response, rect);
+    response.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Grosse Schaltflaeche auf der Startseite: Symbol, Name, Zustand.
+pub fn tile(ui: &mut Ui, width: f32, icon: Icon, name: &str, state: &str, on: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 76.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, format!("{name}: {state}")));
+    let p = colors(ui);
+    let t = ui.ctx().animate_bool_with_time(response.id, on, 0.12);
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.1);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 6.0, p.surface.lerp_to_gamma(p.raised, hover));
+    let color = p.weak.lerp_to_gamma(p.accent, t);
+    icon.paint(&painter, Rect::from_min_size(rect.min + vec2(14.0, 12.0), vec2(20.0, 20.0)), color);
+    let text = |y: f32, font: FontId, color: Color32, content: &str| {
+        let mut job = egui::text::LayoutJob::simple_singleline(content.into(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width - 26.0);
+        let galley = painter.layout_job(job);
+        painter.galley(rect.min + vec2(14.0, y), galley, color);
+    };
+    text(36.0, FontId::new(14.0, bold_family()), p.text, name);
+    text(54.0, FontId::new(12.5, FontFamily::Proportional), p.weak, state);
+    focus_ring(ui, &response, rect);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Tasten wie auf einer Tastatur.
+pub fn keycaps(ui: &mut Ui, parts: &[String]) {
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for part in parts {
+            Frame::new().fill(p.raised).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(8, 3)).show(ui, |ui| {
+                ui.label(RichText::new(part).size(13.0));
+            });
+        }
+    });
+}
+
+/// Verlauf der letzten 30 Sekunden mit aktuellem Wert.
+pub fn graph(ui: &mut Ui, width: f32, name: &str, values: &[f32]) {
+    let p = colors(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 62.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.text(rect.left_top(), egui::Align2::LEFT_TOP, name, FontId::new(13.0, FontFamily::Proportional), p.weak);
+    let now = values.last().map_or("–".into(), |v| format!("{v:.0} %"));
+    painter.text(rect.right_top(), egui::Align2::RIGHT_TOP, now, FontId::new(14.0, bold_family()), p.text);
+    let area = rect.with_min_y(rect.top() + 26.0);
+    painter.hline(area.x_range(), area.bottom() - 0.5, Stroke::new(1.0, p.line));
+    let step = area.width() / 59.0;
+    let points =
+        values.iter().rev().take(60).enumerate().map(|(i, v)| pos2(area.right() - i as f32 * step, area.bottom() - 1.0 - (area.height() - 3.0) * v.clamp(0.0, 100.0) / 100.0));
+    painter.add(Shape::line(points.collect(), Stroke::new(1.5, p.accent)));
+}
+
+pub fn meter(ui: &mut Ui, value: f32, limit: f32, active: bool) {
+    let p = colors(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
+    // Skala von etwas unter "normal" bis etwas ueber "laut"
+    let x = |v: f32| rect.left() + rect.width() * ((v + 0.3) / 1.6).clamp(0.0, 1.0);
+    let shown = ui.ctx().animate_value_with_time(ui.scope_id().with("meter"), if active { value } else { -0.3 }, 0.12);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, p.back);
+    painter.rect_filled(rect.with_max_x(x(shown)), 3.0, if active && value > limit { p.danger } else { p.accent });
+    painter.vline(x(limit), rect.expand(4.0).y_range(), Stroke::new(2.0, p.text));
+}

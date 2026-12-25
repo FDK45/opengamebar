@@ -1,0 +1,59 @@
+name: Release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  # keeps a pull request open with the next version and changelog; merging it creates the release
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5
+  build:
+    needs: plan
+    if: needs.plan.outputs.created == 'true'
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64 }
+          - { os: ubuntu-24.04, name: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: |
+          folder="OpenGameBar-$TAG-$NAME"
+          mkdir "$folder"
+          cp README.md AGENTS.md LICENSE "$folder"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/{opengamebar,ogb}.exe "$folder"
+            7z a "$folder.zip" "$folder" > /dev/null
+            file="$folder.zip"
+          else
+            cp target/release/{opengamebar,ogb} "$folder"
+            tar czf "$folder.tar.gz" "$folder"
+            file="$folder.tar.gz"
+          fi
+          sha256sum "$file" > "$file.sha256"
+          gh release upload "$TAG" "$file" "$file.sha256"

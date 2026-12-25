@@ -1,0 +1,895 @@
+//! Die Steuerung im Hintergrund: nimmt Ereignisse an und fuehrt sie aus.
+use crate::config::{self, Action, Binding, Config, Part, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, file};
+use crate::filter::{self, Filter};
+use crate::i18n::{self, tr};
+use crate::keys::key_name;
+use crate::platform::{self, Native};
+use crate::rules::{Alarm, Ducked, Hold, Loudness, MicSession, Music, MusicRule, Situation, balance, mix, mute_changes};
+use crate::teamspeak::{self, Link};
+use crate::voice::{self, Block, Detector, Grade, Message};
+use crate::{cs2_music, games, gsi};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+pub enum Event {
+    Key { key: u32, mods: u8, repeat: bool },
+    Captured { key: u32, mods: u8 },
+    Game(games::Report),
+    Run(Binding),
+    SetVolume(String, f32),
+    SetMute(String, bool),
+    SetupCs2,
+    Calibrate,
+    CancelCalibration,
+}
+
+/// Wofuer gerade eine Taste gesucht wird, und das Ergebnis.
+#[derive(Default, Clone, PartialEq)]
+pub enum Capture {
+    #[default]
+    Off,
+    Waiting(Instant),
+    Done(u8, u32),
+}
+
+/// So lange dauert das Einmessen der normalen Stimme
+pub const CALIBRATION: Duration = Duration::from_secs(8);
+
+#[derive(Clone, PartialEq)]
+pub struct Track {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+}
+
+#[derive(Clone)]
+pub struct AppVolume {
+    pub app: String,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+#[derive(Default)]
+pub struct Live {
+    pub apps: Vec<AppVolume>,
+    pub track: Option<Track>,
+    /// letzter Titel- oder Pausenwechsel
+    pub track_event: Option<(Track, Instant)>,
+    pub score: f32,
+    pub speaking: bool,
+    pub loud: bool,
+    /// Staerke der Warnung und ihr Beginn
+    pub alarm: f32,
+    pub alarm_since: Option<Instant>,
+    pub teamspeak: Link,
+    /// Benutzt Discord das Mikrofon, und ist es dabei stumm?
+    pub discord: Option<bool>,
+    /// Programme, die gerade ein Mikrofon offen haben
+    pub mic_apps: Vec<String>,
+    pub muted_apps: Vec<String>,
+    pub mute_reason: String,
+    pub volume_event: Option<(AppVolume, Instant)>,
+    pub toast: Option<(String, Instant)>,
+    /// Zustand des Spiels, wie ihn das Spiel meldet
+    pub alive: Option<bool>,
+    pub situation: Situation,
+    pub kits_error: Option<String>,
+    pub filter: filter::Status,
+    pub cs2_ready: bool,
+    pub port_busy: bool,
+    pub mic_error: Option<String>,
+    /// letzte Stufe der Warnung
+    pub grade: Option<Grade>,
+    pub calibration: Option<Instant>,
+    pub capture: Capture,
+    pub perf: platform::Usage,
+    pub recording: Option<Instant>,
+    pub toggle_panel: bool,
+    pub stopped: bool,
+    pub quit: bool,
+}
+
+pub struct Shared {
+    pub config: Config,
+    pub live: Live,
+}
+
+pub type State = Arc<Mutex<Shared>>;
+
+/// Ein Fehler in einem Thread soll die anderen nicht mitreissen.
+pub fn lock(state: &State) -> MutexGuard<'_, Shared> {
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.live.toast = Some((text.into(), Instant::now()));
+    }
+}
+
+/// Was nach einem Absturz rueckgaengig gemacht werden muss.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
+struct Undo {
+    muted: BTreeSet<String>,
+    volumes: BTreeMap<String, Ducked>,
+}
+
+impl Undo {
+    fn load() -> Self {
+        std::fs::read_to_string(file("undo.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn save(&self) {
+        if *self == Undo::default() {
+            let _ = std::fs::remove_file(file("undo.json"));
+        } else if let Ok(text) = serde_json::to_string(self) {
+            let _ = std::fs::write(file("undo.json"), text);
+        }
+    }
+}
+
+struct Engine {
+    state: State,
+    undo: Undo,
+    media: platform::Media,
+    music: MusicRule,
+    detector: Detector,
+    alarm: Alarm,
+    alarm_at: Instant,
+    beeped: Option<Instant>,
+    /// letzter Schritt und letzter Versuch beim Mischen
+    mixed: Instant,
+    voices: Vec<platform::Session>,
+    voices_at: Instant,
+    someone: Hold,
+    /// Pegel fuer den Ausgleich
+    voice_level: Loudness,
+    game_level: Loudness,
+    game_session: Vec<platform::Session>,
+    stream: Option<cpal::Stream>,
+    retry: (Instant, Duration),
+    messages: (Sender<Message>, Receiver<Message>),
+    last_block: Instant,
+    samples: Vec<Block>,
+    recorder: Option<platform::Recorder>,
+    saving: Option<std::thread::JoinHandle<()>>,
+    /// laufender Filter mit dem Mikrofon, fuer das er gestartet wurde
+    filter: Option<(Filter, String)>,
+    filter_at: Option<Instant>,
+}
+
+impl Engine {
+    fn target(app: &str) -> String {
+        if app.is_empty() { platform::front_app() } else { app.to_string() }
+    }
+
+    /// Wendet `change` auf alle Audiositzungen eines Programms an und meldet das Ergebnis.
+    fn volume(&mut self, app: &str, change: impl Fn(f32, bool) -> (f32, bool)) {
+        let app = Engine::target(app);
+        let mut result = None;
+        for s in platform::sessions(false).into_iter().filter(|s| same(&s.app, &app)) {
+            let (volume, muted) = *result.get_or_insert_with(|| change(s.volume, s.muted));
+            s.set_volume(volume.clamp(0.0, 1.0));
+            s.set_mute(muted);
+        }
+        if let Some((volume, _)) = result {
+            self.user_set(&app, volume.clamp(0.0, 1.0));
+        }
+        let mut shared = lock(&self.state);
+        match result {
+            Some((volume, muted)) => {
+                let value = AppVolume { app, volume: volume.clamp(0.0, 1.0), muted };
+                if let Some(known) = shared.live.apps.iter_mut().find(|a| a.app == value.app) {
+                    *known = value.clone();
+                }
+                shared.live.volume_event = Some((value, Instant::now()));
+            }
+            None => shared.toast(format!("{}: {}", app_label(&app), tr("no sound right now", "gerade kein Ton"))),
+        }
+    }
+
+    fn run(&mut self, b: &Binding) {
+        let step = b.step as f32 / 100.0;
+        match b.action {
+            // Lauter hebt eine Stummschaltung auf, wie bei Windows
+            Action::VolumeUp => self.volume(&b.app, |v, _| (v + step, false)),
+            Action::VolumeDown => self.volume(&b.app, |v, m| (v - step, m)),
+            Action::Mute => self.volume(&b.app, |v, m| (v, !m)),
+            Action::PlayPause => {
+                self.media.toggle();
+                self.music.paused_by_us = false; // ab jetzt gilt die Entscheidung des Nutzers
+            }
+            Action::Next => self.media.next(),
+            Action::Previous => self.media.previous(),
+            Action::AutoMix => {
+                let mut s = lock(&self.state);
+                s.config.auto_mix ^= true;
+                let on = s.config.auto_mix;
+                s.toast(on_off(tr("Mix rules", "Mix-Regeln"), on));
+                platform::beep(if on { 1000 } else { 400 }, 120);
+            }
+            Action::LoudWarning => {
+                let mut s = lock(&self.state);
+                if s.config.voice_profile.is_none() {
+                    s.toast(tr("Calibrate your voice first", "Bitte zuerst die Stimme einmessen"));
+                } else {
+                    s.config.warn_loud ^= true;
+                    let on = s.config.warn_loud;
+                    s.toast(on_off(tr("Loudness warning", "Lautstärke-Warnung"), on));
+                }
+            }
+            Action::NoiseFilter => {
+                let mut s = lock(&self.state);
+                s.config.noise_filter ^= true;
+                let on = s.config.noise_filter;
+                s.toast(on_off(tr("Noise filter", "Rauschfilter"), on));
+            }
+            Action::Overlay => {
+                let mut s = lock(&self.state);
+                s.config.overlay ^= true;
+            }
+            Action::Panel => lock(&self.state).live.toggle_panel = true,
+            Action::Screenshot => {
+                let text = match platform::screenshot() {
+                    Ok(path) => format!("{}: {}", tr("Screenshot saved", "Screenshot gespeichert"), path.display()),
+                    Err(e) => format!("Screenshot: {e}"),
+                };
+                lock(&self.state).toast(text);
+            }
+            Action::Record => self.record(),
+        }
+    }
+
+    fn record(&mut self) {
+        let (since, text) = if let Some(recorder) = self.recorder.take() {
+            // Das Abschliessen der Datei kann dauern, Tasten und Stummschaltung laufen weiter
+            let state = self.state.clone();
+            self.saving = Some(std::thread::spawn(move || {
+                let text = match recorder.stop() {
+                    Ok(path) => format!("{}: {}", tr("Recording saved", "Aufnahme gespeichert"), path.display()),
+                    Err(e) => format!("{}: {e}", tr("Recording failed", "Aufnahme fehlgeschlagen")),
+                };
+                lock(&state).toast(text);
+            }));
+            (None, tr("Saving recording …", "Aufnahme wird gespeichert …").to_string())
+        } else {
+            match platform::Recorder::start() {
+                Ok(recorder) => {
+                    self.recorder = Some(recorder);
+                    (Some(Instant::now()), tr("Recording started", "Aufnahme läuft").into())
+                }
+                Err(e) => (None, format!("{}: {e}", tr("Recording failed", "Aufnahme fehlgeschlagen"))),
+            }
+        };
+        let mut s = lock(&self.state);
+        s.live.recording = since;
+        s.toast(text);
+    }
+
+    /// Bringt die Mikrofone der Voice-Chats in den gewuenschten Zustand.
+    fn mute(&mut self, wanted: &[String]) {
+        if wanted.is_empty() && self.undo.muted.is_empty() {
+            return;
+        }
+        let sessions = platform::sessions(true);
+        let plain: Vec<MicSession> = sessions.iter().map(|s| MicSession { id: s.id.clone(), app: config::voice_app(&s.app), muted: s.muted }).collect();
+        for (i, mute) in mute_changes(&plain, &self.undo.muted, wanted) {
+            if mute {
+                // zuerst merken, damit auch ein Absturz direkt danach reparabel ist
+                self.undo.muted.insert(sessions[i].id.clone());
+                self.undo.save();
+                sessions[i].set_mute(true);
+            } else if sessions[i].set_mute(false) {
+                self.undo.muted.remove(&sessions[i].id);
+                self.undo.save();
+            }
+        }
+        let mut apps: Vec<String> = plain.iter().filter(|s| wanted.contains(&s.app) && self.undo.muted.contains(&s.id)).map(|s| app_label(&s.app)).collect();
+        apps.sort();
+        apps.dedup();
+        lock(&self.state).live.muted_apps = apps;
+    }
+
+    /// Merkt sich, dass der Nutzer selbst geregelt hat, waehrend eine Regel wirkt.
+    fn user_set(&mut self, app: &str, volume: f32) {
+        if let Some(ducked) = self.undo.volumes.get_mut(&config::voice_app(app)) {
+            ducked.user_set(volume);
+            self.undo.save();
+        }
+    }
+
+    /// Spricht im Voice-Chat jemand? Gemessen am Ausschlag des Programms, deshalb mit jedem Client.
+    fn someone_talks(&mut self, config: &Config) -> bool {
+        if !config.needs(When::SomeoneTalks) {
+            self.voices.clear();
+            return false;
+        }
+        const KNOWN: [&str; 6] = ["discord", "teamspeak", "mumble", "ventrilo", "guilded", "zoom"];
+        let now = Instant::now();
+        if self.voices.is_empty() || now.duration_since(self.voices_at) > Duration::from_secs(1) {
+            if now.duration_since(self.voices_at) < Duration::from_millis(500) {
+                return self.someone.update(now, false);
+            }
+            self.voices_at = now;
+            let is_voice = |app: &str| KNOWN.contains(&app) || config.mute_apps.iter().any(|a| a == app);
+            let (game, all) = (lock(&self.state).live.situation.game.clone(), platform::sessions(false));
+            self.game_session = all.iter().filter(|s| game.as_deref().is_some_and(|g| same(&s.app, g))).cloned().collect();
+            self.voices = all.into_iter().filter(|s| is_voice(&config::voice_app(&s.app))).collect();
+        }
+        let teamspeak = matches!(&lock(&self.state).live.teamspeak, Link::Online(s) if !s.talking.is_empty());
+        let peak = self.voices.iter().map(|s| s.peak()).fold(0.0, f32::max);
+        let talking = self.someone.update(now, teamspeak || peak > 0.01);
+        if talking {
+            self.voice_level.update(peak, 0.03);
+        }
+        talking
+    }
+
+    /// Wendet die Mix-Regeln an: pausieren ueber die Mediensteuerung, alles andere ueber die Lautstaerke.
+    fn mix(&mut self, config: &Config, now: &Situation) {
+        let mut wanted = if config.auto_mix { mix(config.rules_for(now.game.as_deref().filter(|_| now.in_game || now.playing)), now) } else { BTreeMap::new() };
+        let pause = wanted.get("spotify") == Some(&0);
+        if pause {
+            wanted.remove("spotify");
+        }
+        if self.music.is_paused() != pause {
+            let playing = self.media.track(true).is_some_and(|t| t.playing);
+            match self.music.update(true, pause, playing) {
+                Some(Music::Pause) => self.media.set_playing(false),
+                Some(Music::Resume) => self.media.set_playing(true),
+                None => {}
+            }
+        }
+
+        let mut wanted: BTreeMap<String, f32> = wanted.into_iter().map(|(app, percent)| (app, percent as f32 / 100.0)).collect();
+        if let (true, true, Some(game)) = (config.balance, now.in_game, &now.game) {
+            let peak = self.game_session.iter().map(|s| s.peak()).fold(0.0, f32::max);
+            if !now.someone_talks && !now.i_talk {
+                self.game_level.update(peak, 0.03); // nur in Ruhe messen, sonst misst man den Ausgleich mit
+            } else {
+                let volume = self.undo.volumes.get(game).map(|d| d.normal).or(self.game_session.first().map(|s| s.volume)).unwrap_or(1.0);
+                let (louder, others) = balance(self.game_level.db(), self.voice_level.db(), now.someone_talks, volume);
+                *wanted.entry(game.clone()).or_insert(1.0) *= louder;
+                if others < 0.99 {
+                    let voices: std::collections::BTreeSet<String> = self.voices.iter().map(|s| config::voice_app(&s.app)).chain(["spotify".to_string()]).collect();
+                    for app in voices {
+                        *wanted.entry(app).or_insert(1.0) *= others;
+                    }
+                }
+            }
+        }
+
+        let elapsed = self.mixed.elapsed();
+        let moving = self.undo.volumes.iter().any(|(app, d)| d.factor != wanted.get(app).copied().unwrap_or(1.0));
+        let new = wanted.keys().any(|app| !self.undo.volumes.contains_key(app));
+        if elapsed < Duration::from_millis(40)
+            || !(moving || (new || !self.undo.volumes.is_empty()) && elapsed > Duration::from_secs(1) || new && elapsed > Duration::from_millis(200))
+        {
+            return;
+        }
+        self.mixed = Instant::now();
+        let sessions = platform::sessions(false);
+        for app in wanted.keys() {
+            if let Some(s) = sessions.iter().find(|s| same(&s.app, app)) {
+                self.undo.volumes.entry(app.clone()).or_insert(Ducked { normal: s.volume, factor: 1.0 });
+            }
+        }
+        let before = self.undo.clone();
+        self.undo.save(); // zuerst merken, dann aendern
+        self.undo.volumes.retain(|app, ducked| {
+            let target = wanted.get(app).copied().unwrap_or(1.0);
+            ducked.step(target, elapsed.as_secs_f32().min(0.1));
+            let mut found = false;
+            for s in sessions.iter().filter(|s| same(&s.app, app)) {
+                // auch neue Sitzungen desselben Programms angleichen
+                found |= (s.volume - ducked.volume()).abs() < 0.004 || s.set_volume(ducked.volume());
+            }
+            !(found && target == 1.0 && ducked.factor == 1.0)
+        });
+        if self.undo != before && self.undo.volumes.values().all(|d| d.factor == 1.0) {
+            self.undo.save();
+        }
+    }
+
+    fn voice(&mut self, config: &Config) {
+        let now = Instant::now();
+        let calibration = lock(&self.state).live.calibration;
+        let needed = config.warn_loud || config.needs(When::ITalk) || calibration.is_some();
+        if !needed {
+            self.stream = None;
+        } else if self.stream.is_none() && now >= self.retry.0 {
+            match voice::listen(&config.microphone, self.messages.0.clone()) {
+                Ok(stream) => {
+                    self.stream = Some(stream);
+                    self.last_block = now;
+                    self.retry.1 = Duration::from_secs(1);
+                    lock(&self.state).live.mic_error = None;
+                }
+                Err(error) => {
+                    self.retry = (now + self.retry.1, (self.retry.1 * 2).min(Duration::from_secs(30)));
+                    lock(&self.state).live.mic_error = Some(error);
+                }
+            }
+        }
+
+        while let Ok(message) = self.messages.1.try_recv() {
+            let Some(block) = message else {
+                self.stream = None; // abgezogen oder Standardgeraet gewechselt: neu oeffnen
+                self.retry.0 = now + Duration::from_millis(500);
+                continue;
+            };
+            self.last_block = now;
+            if calibration.is_some() {
+                self.samples.push(block);
+            } else {
+                self.detector.update(now, &block, config.voice_profile.as_ref(), config.loud_limit);
+            }
+        }
+        // ohne neue Daten darf keine alte Warnung stehen bleiben
+        let silent = now.duration_since(self.last_block) > Duration::from_secs(1);
+        if silent {
+            self.detector = Detector::default();
+        }
+        if silent && self.stream.is_some() && now.duration_since(self.last_block) > Duration::from_secs(4) {
+            self.stream = None;
+            self.retry.0 = now;
+        }
+
+        let excess = self.detector.loud.filter(|_| config.warn_loud && calibration.is_none());
+        let loud = excess.is_some();
+        let mut s = lock(&self.state);
+        s.live.score = self.detector.score;
+        s.live.speaking = !silent && self.detector.speaking();
+        s.live.alarm = self.alarm.update(now.duration_since(self.alarm_at).as_secs_f32(), excess, config.loud_growth);
+        self.alarm_at = now;
+        if s.live.alarm == 0.0 {
+            s.live.alarm_since = None;
+        } else {
+            s.live.alarm_since.get_or_insert(now);
+        }
+        if loud && config.warn_beep && self.beeped.is_none_or(|t| now.duration_since(t) > Duration::from_secs(4)) {
+            self.beeped = Some(now);
+            platform::beep(700, 120);
+        }
+        s.live.loud = loud;
+        if let Some(excess) = excess {
+            s.live.grade = Some(Grade::new(excess));
+        }
+        if calibration.is_none_or(|since| now.duration_since(since) < CALIBRATION) {
+            return;
+        }
+        s.live.calibration = None;
+        match voice::learn(&self.samples) {
+            Some(sound) => {
+                s.config.voice_profile = Some(sound);
+                s.config.warn_loud = true;
+                s.toast(tr("Voice learned", "Stimme eingemessen"));
+            }
+            None => s.toast(tr("Not enough speech heard, please try again", "Zu wenig Stimme gehört, bitte nochmal versuchen")),
+        }
+    }
+
+    /// Startet und beendet den Rauschfilter; nach einem Geraetewechsel von selbst neu.
+    fn filter(&mut self, config: &Config) {
+        if self.filter.as_ref().is_some_and(|(f, input)| !config.noise_filter || f.lost() || *input != config.microphone) {
+            self.filter = None;
+        }
+        let status = if !config.noise_filter {
+            self.filter_at = None;
+            filter::Status::Off
+        } else if self.filter.is_some() {
+            filter::Status::Running
+        } else if self.filter_at.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return;
+        } else {
+            self.filter_at = Some(Instant::now());
+            match Filter::start(&config.microphone) {
+                Ok(f) => {
+                    self.filter = Some((f, config.microphone.clone()));
+                    filter::Status::Running
+                }
+                Err(status) => status,
+            }
+        };
+        lock(&self.state).live.filter = status;
+    }
+
+    /// Alles zurueckstellen, was wir veraendert haben.
+    fn restore(&mut self) {
+        self.mute(&[]);
+        let volumes = std::mem::take(&mut self.undo.volumes);
+        for (app, ducked) in volumes {
+            let mut found = false;
+            for s in platform::sessions(false).iter().filter(|s| same(&s.app, &app)) {
+                found |= s.set_volume(ducked.normal);
+            }
+            if !found {
+                self.undo.volumes.insert(app, ducked); // Programm ist zu, spaeter nachholen
+            }
+        }
+        self.undo.save();
+        if self.music.paused_by_us {
+            self.media.set_playing(true);
+            self.music.paused_by_us = false;
+        }
+        if let Some(saving) = self.saving.take() {
+            let _ = saving.join();
+        }
+        if let Some(recorder) = self.recorder.take() {
+            let _ = recorder.stop();
+        }
+    }
+}
+
+fn file_time() -> Option<std::time::SystemTime> {
+    std::fs::metadata(file("config.json")).and_then(|m| m.modified()).ok()
+}
+
+/// Meinen beide Namen dasselbe Programm?
+fn same(process: &str, app: &str) -> bool {
+    process == app || config::voice_app(process) == app
+}
+
+fn on_off(name: &str, on: bool) -> String {
+    format!("{name}: {}", if on { tr("on", "an") } else { tr("off", "aus") })
+}
+
+fn wants_repeat(b: &Binding) -> bool {
+    b.action.has_step()
+}
+
+/// Fragt nur belegte Tasten ab; bei der Aufnahme eines Kuerzels alle.
+fn watch_keys(state: State, sender: Sender<Event>) {
+    let mut held = [false; 256];
+    let mut next_repeat = [None::<Instant>; 256];
+    loop {
+        let (capturing, keys) = {
+            let mut s = lock(&state);
+            if matches!(s.live.capture, Capture::Waiting(since) if since.elapsed() > Duration::from_secs(10)) {
+                s.live.capture = Capture::Off;
+            }
+            let capturing = matches!(s.live.capture, Capture::Waiting(_));
+            (capturing, s.config.bindings.iter().filter(|b| b.enabled).map(|b| b.key).collect::<BTreeSet<_>>())
+        };
+        let now = Instant::now();
+        for key in 3..255u32 {
+            let modifier = matches!(key, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
+            // das Rad kommt ueber den Hook
+            if modifier || matches!(key, VOLUME_DOWN | VOLUME_UP) || !(capturing || keys.contains(&key)) {
+                continue;
+            }
+            let i = key as usize;
+            let down = platform::key_down(key);
+            let mods = platform::modifiers();
+            if down && !held[i] {
+                next_repeat[i] = Some(now + Duration::from_millis(400));
+                let _ = sender.send(if capturing { Event::Captured { key, mods } } else { Event::Key { key, mods, repeat: false } });
+            } else if down && !capturing && next_repeat[i].is_some_and(|t| now >= t) {
+                next_repeat[i] = Some(now + Duration::from_millis(90));
+                let _ = sender.send(Event::Key { key, mods, repeat: true });
+            }
+            held[i] = down;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Fragt TeamSpeak nur ab, wenn das Overlay es zeigen soll.
+fn watch_teamspeak(state: State) {
+    let mut client: Option<(String, teamspeak::Client)> = None;
+    loop {
+        let (key, wanted) = {
+            let s = lock(&state);
+            let wanted = s.config.overlay && s.config.overlay_items.iter().any(|i| i.part == Part::TeamSpeak && i.show != Show::Off);
+            (s.config.teamspeak_key.clone(), wanted)
+        };
+        if client.as_ref().is_some_and(|(used, _)| *used != key) || !wanted {
+            client = None;
+        }
+        let link = if key.is_empty() || !wanted {
+            Link::NoKey
+        } else {
+            let connected = match client.take() {
+                Some((_, c)) => Ok(c),
+                None => teamspeak::Client::connect(teamspeak::address(), &key),
+            };
+            match connected {
+                Ok(mut c) => match c.read() {
+                    Ok(link) => {
+                        client = Some((key, c));
+                        link
+                    }
+                    Err(_) => Link::NotRunning,
+                },
+                Err(link) => link,
+            }
+        };
+        let pause = if matches!(link, Link::Online(_)) { 300 } else { 3000 };
+        lock(&state).live.teamspeak = link;
+        std::thread::sleep(Duration::from_millis(pause));
+    }
+}
+
+pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
+    platform::init_thread();
+    let token = lock(&state).config.gsi_token.clone();
+    let gsi_sender = sender.clone();
+    let port_busy = gsi::serve(token.clone(), move |report| {
+        let _ = gsi_sender.send(Event::Game(report));
+    })
+    .is_err();
+    {
+        let mut s = lock(&state);
+        s.live.port_busy = port_busy;
+        s.live.cs2_ready = gsi::installed(&token);
+    }
+    let native = sender.clone();
+    platform::start_native(move |Native { key, mods }| {
+        let _ = native.send(Event::Key { key, mods, repeat: false });
+    });
+    let query = state.clone();
+    std::thread::spawn(move || watch_teamspeak(query));
+    let keys = (state.clone(), sender);
+    std::thread::spawn(move || watch_keys(keys.0, keys.1));
+
+    let now = Instant::now();
+    let mut engine = Engine {
+        state: state.clone(),
+        undo: Undo::load(),
+        media: platform::Media::default(),
+        music: MusicRule::default(),
+        detector: Detector::default(),
+        alarm: Alarm::default(),
+        alarm_at: now,
+        beeped: None,
+        mixed: now,
+        voices: Vec::new(),
+        voices_at: now,
+        someone: Hold::default(),
+        voice_level: Loudness::default(),
+        game_level: Loudness::default(),
+        game_session: Vec::new(),
+        stream: None,
+        retry: (now, Duration::from_secs(1)),
+        messages: channel(),
+        last_block: now,
+        samples: Default::default(),
+        recorder: None,
+        saving: None,
+        filter: None,
+        filter_at: None,
+    };
+    // auch nach einem Fehler muessen Mikrofone und Lautstaerke zurueckgestellt werden
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        engine.restore();
+        engine.work(&events);
+    }));
+    engine.restore();
+    let mut s = lock(&state);
+    let _ = s.config.save();
+    s.live.stopped = result.is_err();
+}
+
+impl Engine {
+    fn work(&mut self, events: &Receiver<Event>) {
+        let state = self.state.clone();
+        let mut perf = platform::Perf::new();
+        let mut saved = lock(&state).config.clone();
+        let mut on_disk = saved.clone();
+        let mut file_stamp = file_time();
+        let mut changed_at: Option<Instant> = None;
+        let mut report: Option<(games::Report, Instant)> = None;
+        let mut game: Option<String> = None;
+        // vorderstes Programm, letzte Pruefung, seit wann die Grafikkarte arbeitet
+        let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
+        let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
+        let mut kits_at = Instant::now();
+        let mut claude = false;
+        let mut was_muting = false;
+
+        loop {
+            let first = events.recv_timeout(Duration::from_millis(15)).ok();
+            for event in first.into_iter().chain(events.try_iter()) {
+                match event {
+                    Event::Key { key, mods, repeat } => {
+                        let found = {
+                            let mut s = lock(&state);
+                            if matches!(s.live.capture, Capture::Waiting(_)) {
+                                s.live.capture = Capture::Done(mods, key);
+                                None
+                            } else {
+                                let in_game = s.live.situation.in_game;
+                                config::find(&s.config.bindings, key, mods, in_game).filter(|b| !repeat || wants_repeat(b)).cloned()
+                            }
+                        };
+                        if let Some(binding) = found {
+                            self.run(&binding);
+                        }
+                    }
+                    Event::Captured { key, mods } => {
+                        let mut s = lock(&state);
+                        if matches!(s.live.capture, Capture::Waiting(_)) {
+                            s.live.capture = if key == 0x1B { Capture::Off } else { Capture::Done(mods, key) };
+                        }
+                    }
+                    Event::Game(new) => {
+                        // ohne Aussage (z. B. Chat offen) gilt der letzte Stand weiter
+                        let before = report.take().filter(|(r, _)| r.game == new.game).and_then(|(r, _)| r.playing);
+                        report = Some((games::Report { playing: new.playing.or(before), ..new }, Instant::now()));
+                    }
+                    Event::Run(binding) => self.run(&binding),
+                    Event::SetVolume(app, volume) => {
+                        for s in platform::sessions(false).iter().filter(|s| s.app == app) {
+                            s.set_volume(volume);
+                        }
+                        self.user_set(&app, volume);
+                    }
+                    Event::SetMute(app, muted) => {
+                        for s in platform::sessions(false).iter().filter(|s| s.app == app) {
+                            s.set_mute(muted);
+                        }
+                    }
+                    Event::SetupCs2 => {
+                        let mut s = lock(&state);
+                        let result = gsi::install(&s.config.gsi_token);
+                        s.live.cs2_ready = result.is_ok();
+                        s.toast(match result {
+                            Ok(_) => tr("Connected. Restart CS2 once.", "Verbunden. Starte CS2 einmal neu.").to_string(),
+                            Err(e) => e,
+                        });
+                    }
+                    Event::Calibrate => {
+                        self.samples = Default::default();
+                        lock(&state).live.calibration = Some(Instant::now());
+                    }
+                    Event::CancelCalibration => lock(&state).live.calibration = None,
+                }
+            }
+
+            let (config, capturing, quit) = {
+                let s = lock(&state);
+                (s.config.clone(), matches!(s.live.capture, Capture::Waiting(_)), s.live.quit)
+            };
+            if quit {
+                return;
+            }
+            i18n::set(&config.language);
+            platform::set_wheel(&config.bindings, capturing);
+
+            // Meldungen kommen mindestens alle 10 Sekunden; bleiben sie aus, ist das Spiel zu
+            if report.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(25)) {
+                report = None;
+            }
+            let front = config::voice_app(&platform::front_app());
+            if front != seen.0 {
+                seen = (front.clone(), Instant::now(), None);
+            }
+            // nach einer Sekunde im Vordergrund pruefen, danach gelegentlich auf Vollbild mit Last
+            let unknown = !config.games.contains(&front) && !config.not_games.contains(&front);
+            if config.detect_games && unknown && seen.1.elapsed() > Duration::from_secs(1) {
+                seen.1 = Instant::now();
+                let load = lock(&state).live.perf.gpu.unwrap_or(0.0);
+                seen.2 = if load > 35.0 { seen.2.or(Some(Instant::now())) } else { None };
+                let busy = seen.2.is_some_and(|t| t.elapsed() > Duration::from_secs(8));
+                if games::detect(&platform::front(), busy) {
+                    let mut s = lock(&state);
+                    s.config.set_game(&front, true);
+                    s.toast(format!("{}: {}", tr("Game recognised", "Spiel erkannt"), app_label(&front)));
+                }
+            }
+            let in_game = config.games.contains(&front);
+            let last = report.as_ref().map(|(r, _)| r);
+            // auch nach Alt+Tab ist das zuletzt gesehene Spiel gemeint
+            game = last.map(|r| r.game.clone()).or(in_game.then(|| front.clone())).or(game);
+            let key_held = config.voice != 0 && in_game && platform::key_down(config.voice);
+            let situation = Situation {
+                playing: games::playing(in_game.then_some(front.as_str()), last),
+                game: game.clone(),
+                in_game,
+                someone_talks: self.someone_talks(&config),
+                i_talk: key_held || self.detector.speaking(),
+            };
+            {
+                let mut s = lock(&state);
+                s.live.alive = last.and_then(|r| r.playing);
+                s.live.situation = situation.clone();
+            }
+            self.mix(&config, &situation);
+
+            // Voice-Chats
+            let talking = key_held;
+            let muting = talking || claude;
+            if muting != was_muting || fast.elapsed() >= Duration::from_millis(250) {
+                fast = Instant::now();
+                let mut wanted: Vec<String> = Vec::new();
+                if muting {
+                    wanted = config.mute_apps.clone();
+                    lock(&state).live.mute_reason = if talking {
+                        format!("{} ({})", tr("You are talking in game", "Du sprichst im Spiel"), key_name(config.voice))
+                    } else {
+                        tr("Claude is using your microphone", "Claude benutzt dein Mikrofon").into()
+                    };
+                }
+                self.mute(&wanted);
+                claude = config.mute_on_claude && platform::sessions(true).iter().any(|s| s.app == "claude" && s.active);
+                was_muting = muting;
+            }
+
+            self.voice(&config);
+
+            if slow.elapsed() >= Duration::from_millis(500) {
+                slow = Instant::now();
+                self.filter(&config);
+                let mut apps: Vec<AppVolume> = Vec::new();
+                for s in platform::sessions(false) {
+                    if !matches!(s.app.as_str(), "" | "opengamebar" | "parec") && !apps.iter().any(|a| a.app == s.app) {
+                        apps.push(AppVolume { app: s.app.clone(), volume: s.volume, muted: s.muted });
+                    }
+                }
+                apps.sort_by(|a, b| (a.app != "spotify", &a.app).cmp(&(b.app != "spotify", &b.app)));
+                let mics: Vec<(String, bool, bool)> = platform::sessions(true).iter().map(|s| (config::voice_app(&s.app), s.active, s.muted)).collect();
+                let discord = mics.iter().filter(|(app, active, _)| app == "discord" && *active).map(|m| m.2).reduce(|a, b| a && b);
+                let mut mic_apps: Vec<String> = mics.into_iter().map(|m| m.0).filter(|a| config::can_mute(a) && a != "parec").collect();
+                mic_apps.sort();
+                mic_apps.dedup();
+                let track = self.media.track(false);
+                if (config.cs2_kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
+                    kits_at = Instant::now();
+                    let mut kits = config.cs2_kits_saved.clone();
+                    let result = cs2_music::update(&mut kits, config.cs2_kits_off && apps.iter().any(|a| a.app == "spotify"));
+                    let mut s = lock(&state);
+                    s.live.kits_error = result.err();
+                    if kits != config.cs2_kits_saved {
+                        s.config.cs2_kits_saved = kits;
+                    }
+                }
+                let usage = perf.read();
+                let mut s = lock(&state);
+                s.live.apps = apps;
+                if track != s.live.track {
+                    s.live.track_event = track.clone().map(|t| (t, Instant::now()));
+                }
+                s.live.track = track;
+                s.live.discord = discord;
+                s.live.mic_apps = mic_apps;
+                s.live.perf = usage;
+            }
+
+            // Aenderungen von ogb uebernehmen
+            if slow.elapsed() < Duration::from_millis(20) {
+                let stamp = file_time();
+                if stamp != file_stamp {
+                    file_stamp = stamp;
+                    if let Some(theirs) = std::fs::read_to_string(file("config.json")).ok().and_then(|t| Config::from_json(&t))
+                        && theirs != on_disk
+                    {
+                        let mut s = lock(&state);
+                        s.config = config::merge(&on_disk, &s.config, &theirs);
+                        s.config.clamp();
+                        on_disk = theirs;
+                        continue;
+                    }
+                }
+            }
+
+            // erst speichern, wenn eine Sekunde lang nichts mehr geaendert wurde
+            if config != saved {
+                changed_at = Some(Instant::now());
+                saved = config;
+            }
+            if file_stamp == file_time() && changed_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
+                changed_at = None;
+                match saved.save() {
+                    Ok(()) => {
+                        on_disk = saved.clone();
+                        file_stamp = file_time();
+                    }
+                    Err(e) => lock(&state).toast(format!("{}: {e}", tr("Could not save settings", "Einstellungen nicht gespeichert"))),
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,582 @@
+//! Windows: Audio, Medien, Tasten, Tray, Screenshot, Leistung.
+use super::{ICON_SIZE, Native, Usage, icon};
+use crate::config::{ALT, Binding, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
+use crate::engine::Track;
+use crate::i18n::tr;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use windows::Media::Control::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Diagnostics::Debug::Beep;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Performance::*;
+use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
+
+pub const SUPPORTED: bool = true;
+pub const TRAY: bool = true;
+
+pub fn system_is_german() -> bool {
+    // die unteren 10 Bit sind die Hauptsprache, 0x07 = Deutsch
+    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x07 }
+}
+
+pub fn init_thread() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+/// Pfad des Programms in Kleinbuchstaben, leer wenn nicht lesbar
+fn process_path(pid: u32) -> String {
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let mut buffer = [0u16; 1024];
+        let mut size = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut size);
+        let _ = CloseHandle(handle);
+        if result.is_err() { String::new() } else { String::from_utf16_lossy(&buffer[..size as usize]).to_lowercase() }
+    }
+}
+
+fn process_name(pid: u32) -> String {
+    process_path(pid).rsplit('\\').next().unwrap_or_default().trim_end_matches(".exe").to_string()
+}
+
+pub fn front_app() -> String {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    process_name(pid)
+}
+
+/// Nur Name, Pfad und Fenstergroesse; der Prozess wird nicht gelesen oder veraendert.
+pub fn front() -> crate::games::Front {
+    let window = unsafe { GetForegroundWindow() };
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    let path = process_path(pid);
+    let mut rect = RECT::default();
+    let covers = unsafe { GetWindowRect(window, &mut rect) }.is_ok()
+        && monitor_rect(game_monitor()).is_some_and(|m| rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom);
+    crate::games::Front { app: process_name(pid), listed: known_game(&path), path, fullscreen: covers }
+}
+
+/// Windows merkt sich selbst, welche Programme Spiele sind, egal aus welchem Launcher.
+fn known_game(path: &str) -> bool {
+    let mut root = HKEY::default();
+    if path.is_empty() || unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, w!("System\\GameConfigStore\\Children"), None, KEY_READ, &mut root) }.is_err() {
+        return false;
+    }
+    let mut found = false;
+    for i in 0.. {
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        if unsafe { RegEnumKeyExW(root, i, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) }.is_err() {
+            break;
+        }
+        let mut value = [0u16; 1024];
+        let mut size = size_of_val(&value) as u32;
+        let read = unsafe { RegGetValueW(root, PCWSTR(name.as_ptr()), w!("MatchedExeFullPath"), RRF_RT_REG_SZ, None, Some(value.as_mut_ptr() as *mut _), Some(&mut size)) };
+        if read.is_ok() && String::from_utf16_lossy(&value).trim_end_matches('\0').eq_ignore_ascii_case(path) {
+            found = true;
+            break;
+        }
+    }
+    let _ = unsafe { RegCloseKey(root) };
+    found
+}
+
+fn game_monitor() -> HMONITOR {
+    unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY) }
+}
+
+fn monitor_rect(monitor: HMONITOR) -> Option<RECT> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some(info.rcMonitor)
+}
+
+/// Bildschirm des vordersten Fensters in Pixeln: x, y, Breite, Hoehe
+pub fn game_screen() -> Option<[f32; 4]> {
+    monitor_rect(game_monitor()).map(|r| [r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32])
+}
+
+// ---------------------------------------------------------------- Audio
+
+#[derive(Clone)]
+pub struct Session {
+    /// bleibt ueber Neustarts des Programms gleich
+    pub id: String,
+    pub app: String,
+    pub active: bool,
+    pub muted: bool,
+    pub volume: f32,
+    control: ISimpleAudioVolume,
+    meter: Option<IAudioMeterInformation>,
+}
+
+impl Session {
+    /// Ausschlag gerade eben, 0 bis 1
+    pub fn peak(&self) -> f32 {
+        self.meter.as_ref().and_then(|m| unsafe { m.GetPeakValue() }.ok()).unwrap_or(0.0)
+    }
+
+    pub fn set_volume(&self, volume: f32) -> bool {
+        unsafe { self.control.SetMasterVolume(volume.clamp(0.0, 1.0), std::ptr::null()) }.is_ok()
+    }
+
+    pub fn set_mute(&self, mute: bool) -> bool {
+        unsafe { self.control.SetMute(mute, std::ptr::null()) }.is_ok()
+    }
+}
+
+/// Audiositzungen aller Geraete. Ein fehlerhaftes Geraet verdeckt die anderen nicht.
+pub fn sessions(mic: bool) -> Vec<Session> {
+    let mut found = Vec::new();
+    unsafe {
+        let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return found };
+        let Ok(devices) = enumerator.EnumAudioEndpoints(if mic { eCapture } else { eRender }, DEVICE_STATE_ACTIVE) else { return found };
+        for d in 0..devices.GetCount().unwrap_or(0) {
+            let _ = devices.Item(d).and_then(|device| device_sessions(&device, &mut found));
+        }
+    }
+    found
+}
+
+unsafe fn device_sessions(device: &IMMDevice, found: &mut Vec<Session>) -> windows::core::Result<()> {
+    unsafe {
+        let list = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?.GetSessionEnumerator()?;
+        for i in 0..list.GetCount()? {
+            let read = || -> windows::core::Result<Session> {
+                let session = list.GetSession(i)?;
+                let details: IAudioSessionControl2 = session.cast()?;
+                let control: ISimpleAudioVolume = session.cast()?;
+                let id = details.GetSessionIdentifier()?;
+                let text = id.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(id.0 as *const _));
+                Ok(Session {
+                    id: text,
+                    app: process_name(details.GetProcessId()?),
+                    active: session.GetState()? == AudioSessionStateActive,
+                    muted: control.GetMute()?.as_bool(),
+                    volume: control.GetMasterVolume()?,
+                    meter: session.cast().ok(),
+                    control,
+                })
+            };
+            found.extend(read());
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- Medien
+
+#[derive(Default)]
+pub struct Media {
+    manager: Option<GlobalSystemMediaTransportControlsSessionManager>,
+}
+
+impl Media {
+    /// Spotify, sonst (wenn erlaubt) was Windows gerade als Wiedergabe fuehrt.
+    fn session(&mut self, only_spotify: bool) -> Option<GlobalSystemMediaTransportControlsSession> {
+        if self.manager.is_none() {
+            self.manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?.join().ok();
+        }
+        let manager = self.manager.as_ref()?;
+        let spotify = manager.GetSessions().ok()?.into_iter().find(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string_lossy().to_lowercase().contains("spotify")));
+        if only_spotify { spotify } else { spotify.or_else(|| manager.GetCurrentSession().ok()) }
+    }
+
+    pub fn track(&mut self, only_spotify: bool) -> Option<Track> {
+        let session = self.session(only_spotify)?;
+        let playing = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+        let info = session.TryGetMediaPropertiesAsync().ok().and_then(|o| o.join().ok());
+        let text = |f: fn(&GlobalSystemMediaTransportControlsSessionMediaProperties) -> windows::core::Result<HSTRING>| {
+            info.as_ref().and_then(|i| f(i).ok()).map(|t| t.to_string_lossy()).unwrap_or_default()
+        };
+        Some(Track { title: text(|i| i.Title()), artist: text(|i| i.Artist()), playing })
+    }
+
+    pub fn set_playing(&mut self, play: bool) {
+        if let Some(s) = self.session(true) {
+            let _ = if play { s.TryPlayAsync() } else { s.TryPauseAsync() }.and_then(|o| o.join());
+        }
+    }
+
+    pub fn toggle(&mut self) {
+        let _ = self.session(false).map(|s| s.TryTogglePlayPauseAsync().and_then(|o| o.join()));
+    }
+
+    pub fn next(&mut self) {
+        let _ = self.session(false).map(|s| s.TrySkipNextAsync().and_then(|o| o.join()));
+    }
+
+    pub fn previous(&mut self) {
+        let _ = self.session(false).map(|s| s.TrySkipPreviousAsync().and_then(|o| o.join()));
+    }
+}
+
+// ---------------------------------------------------------------- Leistung
+
+pub struct Perf {
+    times: (u64, u64),
+    gpu: Option<(PDH_HQUERY, PDH_HCOUNTER)>,
+}
+
+#[allow(clippy::new_without_default)]
+impl Perf {
+    pub fn new() -> Self {
+        let mut query = PDH_HQUERY::default();
+        let mut counter = PDH_HCOUNTER::default();
+        let ok = unsafe {
+            PdhOpenQueryW(PCWSTR::null(), 0, &mut query) == 0
+                && PdhAddEnglishCounterW(query, w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"), 0, &mut counter) == 0
+                && PdhCollectQueryData(query) == 0
+        };
+        Perf { times: cpu_times(), gpu: ok.then_some((query, counter)) }
+    }
+
+    pub fn read(&mut self) -> Usage {
+        let now = cpu_times();
+        let (idle, total) = (now.0 - self.times.0, now.1 - self.times.1);
+        self.times = now;
+        let mut memory = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        let _ = unsafe { GlobalMemoryStatusEx(&mut memory) };
+        Usage {
+            cpu: if total > 0 { 100.0 * (1.0 - idle as f32 / total as f32) } else { 0.0 },
+            ram: memory.dwMemoryLoad as f32,
+            gpu: self.gpu.and_then(|(query, counter)| unsafe { gpu_usage(query, counter) }),
+        }
+    }
+}
+
+/// (Leerlauf, gesamt); die Kernelzeit enthaelt den Leerlauf bereits
+fn cpu_times() -> (u64, u64) {
+    let (mut idle, mut kernel, mut user) = Default::default();
+    let _ = unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) };
+    let number = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+    (number(idle), number(kernel) + number(user))
+}
+
+unsafe fn gpu_usage(query: PDH_HQUERY, counter: PDH_HCOUNTER) -> Option<f32> {
+    unsafe {
+        if PdhCollectQueryData(query) != 0 {
+            return None;
+        }
+        let (mut bytes, mut count) = (0, 0);
+        PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
+        // u64, damit die Eintraege richtig ausgerichtet sind; die Namen liegen dahinter
+        let mut buffer = vec![0u64; bytes as usize / 8 + 1];
+        let items = buffer.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+        if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(items)) != 0 {
+            return None;
+        }
+        let list = std::slice::from_raw_parts(items, count as usize);
+        Some((list.iter().map(|i| i.FmtValue.Anonymous.doubleValue).sum::<f64>() as f32).min(100.0))
+    }
+}
+
+// ---------------------------------------------------------------- Dateien
+
+pub fn target_folder(video: bool) -> Result<PathBuf, String> {
+    let base = unsafe {
+        let id = if video { &FOLDERID_Videos } else { &FOLDERID_Pictures };
+        let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(|e| e.to_string())?;
+        let text = path.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(path.0 as *const _));
+        PathBuf::from(text)
+    };
+    let folder = base.join("OpenGameBar");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    Ok(folder)
+}
+
+pub fn file_name(extension: &str) -> String {
+    let t = unsafe { GetLocalTime() };
+    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}.{extension}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+pub fn open_folder(video: bool) {
+    if let Ok(path) = target_folder(video) {
+        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_path()), None, None, SW_SHOWNORMAL) };
+    }
+}
+
+/// Speichert den Bildschirm mit dem Spiel als PNG.
+pub fn screenshot() -> Result<PathBuf, String> {
+    let r = monitor_rect(game_monitor()).ok_or("monitor")?;
+    let (width, height) = (r.right - r.left, r.bottom - r.top);
+    let path = target_folder(false)?.join(file_name("png"));
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let old = SelectObject(memory, bitmap.into());
+        let copied = BitBlt(memory, 0, 0, width, height, Some(screen), r.left, r.top, SRCCOPY);
+        SelectObject(memory, old);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height, // von oben nach unten
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        };
+        let lines = GetDIBits(memory, bitmap, 0, height as u32, Some(pixels.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        copied.map_err(|e| e.to_string())?;
+        if lines != height {
+            return Err("GetDIBits".into());
+        }
+        save_png(&path, &pixels, width as u32, height as u32).map_err(|e| e.to_string())?;
+    }
+    Ok(path)
+}
+
+unsafe fn save_png(path: &std::path::Path, bgra: &[u8], width: u32, height: u32) -> windows::core::Result<()> {
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_ALL)?;
+        let stream = factory.CreateStream()?;
+        stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
+        let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+        let mut frame = None;
+        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+        let frame = frame.ok_or_else(windows::core::Error::empty)?;
+        frame.Initialize(None)?;
+        frame.SetSize(width, height)?;
+        let source = factory.CreateBitmapFromMemory(width, height, &GUID_WICPixelFormat32bppBGR, width * 4, bgra)?;
+        frame.WriteSource(&source, std::ptr::null())?;
+        frame.Commit()?;
+        encoder.Commit()
+    }
+}
+
+// ---------------------------------------------------------------- Tasten, Hook, Tray
+
+pub fn key_down(vk: u32) -> bool {
+    unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+pub fn modifiers() -> u8 {
+    [(0x11, CTRL), (0x12, ALT), (0x10, SHIFT), (0x5B, WIN), (0x5C, WIN)].iter().filter(|(vk, _)| key_down(*vk)).fold(0, |m, (_, bit)| m | bit)
+}
+
+/// Ein Bit je Kombination: untere 16 fuer leiser, obere 16 fuer lauter.
+static WHEEL: AtomicU32 = AtomicU32::new(0);
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static OPEN: AtomicBool = AtomicBool::new(false);
+static QUIT: AtomicBool = AtomicBool::new(false);
+type Callback = Box<dyn Fn(Native) + Send + Sync>;
+static CALLBACK: OnceLock<Callback> = OnceLock::new();
+
+const TRAY_MESSAGE: u32 = WM_APP + 1;
+const SHOW: u32 = WM_APP + 2;
+const HOOK: u32 = WM_APP + 3;
+const CLASS: PCWSTR = w!("OpenGameBarTray");
+
+/// Der Tastatur-Hook laeuft nur, wenn ein Kuerzel das Rad wirklich braucht.
+pub fn set_wheel(bindings: &[Binding], capturing: bool) {
+    let bits =
+        if capturing { u32::MAX } else { bindings.iter().filter(|b| b.enabled && matches!(b.key, VOLUME_DOWN | VOLUME_UP)).fold(0, |bits, b| bits | wheel_bit(b.key, b.mods)) };
+    let before = WHEEL.swap(bits, Ordering::Relaxed);
+    let window = WINDOW.load(Ordering::Relaxed);
+    if (before == 0) != (bits == 0) && window != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(window as *mut _)), HOOK, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn wheel_bit(key: u32, mods: u8) -> u32 {
+    1 << ((mods & 15) as u32 + if key == VOLUME_UP { 16 } else { 0 })
+}
+
+unsafe extern "system" fn keyboard_hook(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(message.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        let key = unsafe { (*(data.0 as *const KBDLLHOOKSTRUCT)).vkCode };
+        if matches!(key, VOLUME_DOWN | VOLUME_UP) {
+            let mods = modifiers();
+            if WHEEL.load(Ordering::Relaxed) & wheel_bit(key, mods) != 0 {
+                if let Some(callback) = CALLBACK.get() {
+                    callback(Native { key, mods });
+                }
+                return LRESULT(1); // Windows regelt dann nicht mit
+            }
+        }
+    }
+    unsafe { CallNextHookEx(None, code, message, data) }
+}
+
+unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    static ACTIVE: AtomicIsize = AtomicIsize::new(0);
+    unsafe {
+        match message {
+            HOOK => {
+                let current = ACTIVE.swap(0, Ordering::Relaxed);
+                if current != 0 {
+                    let _ = UnhookWindowsHookEx(HHOOK(current as *mut _));
+                }
+                if WHEEL.load(Ordering::Relaxed) != 0 {
+                    if let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) {
+                        ACTIVE.store(hook.0 as isize, Ordering::Relaxed);
+                    }
+                }
+            }
+            SHOW => OPEN.store(true, Ordering::Relaxed),
+            TRAY_MESSAGE => match l.0 as u32 {
+                WM_LBUTTONUP => OPEN.store(true, Ordering::Relaxed),
+                WM_RBUTTONUP => {
+                    if let Ok(menu) = CreatePopupMenu() {
+                        let _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(tr("Open OpenGameBar", "OpenGameBar öffnen")));
+                        let _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(tr("Quit", "Beenden")));
+                        let mut point = POINT::default();
+                        let _ = GetCursorPos(&mut point);
+                        let _ = SetForegroundWindow(window); // sonst schliesst das Menue nicht
+                        let choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, window, None);
+                        match choice.0 {
+                            1 => OPEN.store(true, Ordering::Relaxed),
+                            2 => QUIT.store(true, Ordering::Relaxed),
+                            _ => {}
+                        }
+                        let _ = DestroyMenu(menu);
+                    }
+                }
+                _ => {}
+            },
+            _ => return DefWindowProcW(window, message, w, l),
+        }
+    }
+    LRESULT(0)
+}
+
+/// (Fenster zeigen, beenden) seit dem letzten Aufruf
+pub fn take_tray() -> (bool, bool) {
+    (OPEN.swap(false, Ordering::Relaxed), QUIT.swap(false, Ordering::Relaxed))
+}
+
+fn tray_icon(window: HWND) -> NOTIFYICONDATAW {
+    let mut data = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: window, uID: 1, ..Default::default() };
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.uCallbackMessage = TRAY_MESSAGE;
+    for (to, from) in data.szTip.iter_mut().zip("OpenGameBar\0".encode_utf16()) {
+        *to = from;
+    }
+    data
+}
+
+pub fn start_native(callback: impl Fn(Native) + Send + Sync + 'static) {
+    let _ = CALLBACK.set(Box::new(callback));
+    std::thread::spawn(|| unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return };
+        let class = WNDCLASSW { lpfnWndProc: Some(tray_window), hInstance: module.into(), lpszClassName: CLASS, ..Default::default() };
+        RegisterClassW(&class);
+        let Ok(window) = CreateWindowExW(Default::default(), CLASS, w!("OpenGameBar Tray"), Default::default(), 0, 0, 0, 0, None, None, Some(module.into()), None) else {
+            return;
+        };
+        WINDOW.store(window.0 as isize, Ordering::Relaxed);
+        let mut data = tray_icon(window);
+        let bgra: Vec<u8> = icon().chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        let mask = [0u8; ICON_SIZE * ICON_SIZE / 8];
+        data.hIcon = CreateIcon(None, ICON_SIZE as i32, ICON_SIZE as i32, 1, 32, mask.as_ptr(), bgra.as_ptr()).unwrap_or_default();
+        let _ = Shell_NotifyIconW(NIM_ADD, &data);
+        let _ = PostMessageW(Some(window), HOOK, WPARAM(0), LPARAM(0));
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            DispatchMessageW(&message);
+        }
+    });
+}
+
+pub fn remove_tray() {
+    let window = WINDOW.load(Ordering::Relaxed);
+    if window != 0 {
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &tray_icon(HWND(window as *mut _)));
+        }
+    }
+}
+
+/// Beim zweiten Start wird das vorhandene Fenster geholt.
+pub fn first_instance() -> bool {
+    unsafe {
+        let mutex = CreateMutexW(None, false, w!("OpenGameBarApp"));
+        let first = mutex.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS;
+        if !first {
+            if let Ok(window) = FindWindowW(CLASS, None) {
+                let _ = PostMessageW(Some(window), SHOW, WPARAM(0), LPARAM(0));
+            }
+        }
+        first
+    }
+}
+
+/// Laeuft die App schon?
+pub fn is_running() -> bool {
+    unsafe { FindWindowW(CLASS, None) }.is_ok()
+}
+
+/// Der dezente Mica-Hintergrund von Windows 11. false = gibt es hier nicht.
+pub fn glass(title: &str) -> bool {
+    use windows::Win32::Graphics::Dwm::*;
+    unsafe {
+        let Ok(window) = FindWindowW(None, &HSTRING::from(title)) else { return false };
+        let kind = DWMSBT_MAINWINDOW;
+        DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as *const _, size_of_val(&kind) as u32).is_ok()
+    }
+}
+
+// ---------------------------------------------------------------- System
+
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+
+pub fn autostart() -> bool {
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("OpenGameBar"), RRF_RT_REG_SZ, None, None, None) }.is_ok()
+}
+
+pub fn set_autostart(on: bool) {
+    unsafe {
+        if on {
+            let Ok(path) = std::env::current_exe() else { return };
+            let value: Vec<u16> = format!("\"{}\" --tray\0", path.display()).encode_utf16().collect();
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("OpenGameBar"), REG_SZ.0, Some(value.as_ptr() as *const _), value.len() as u32 * 2);
+        } else {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("OpenGameBar"));
+        }
+    }
+}
+
+pub fn steam_path() -> Option<String> {
+    let mut buffer = [0u16; 512];
+    let mut size = size_of_val(&buffer) as u32;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Valve\\Steam"), w!("SteamPath"), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr() as *mut _), Some(&mut size)) }
+        .ok()
+        .ok()?;
+    Some(String::from_utf16_lossy(&buffer).trim_end_matches('\0').to_string())
+}
+
+pub fn beep(frequency: u32, millis: u32) {
+    std::thread::spawn(move || unsafe {
+        let _ = Beep(frequency, millis);
+    });
+}
+
+pub(super) fn capture_monitor() -> (HMONITOR, Option<RECT>) {
+    let monitor = game_monitor();
+    (monitor, monitor_rect(monitor))
+}

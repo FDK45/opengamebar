@@ -326,13 +326,15 @@ pub fn screenshot() -> Result<PathBuf, String> {
         let old = SelectObject(memory, bitmap.into());
         let copied = BitBlt(memory, 0, 0, width, height, Some(screen), r.left, r.top, SRCCOPY);
         SelectObject(memory, old);
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height, // von oben nach unten
-            biPlanes: 1,
-            biBitCount: 32,
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // von oben nach unten
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let lines = GetDIBits(memory, bitmap, 0, height as u32, Some(pixels.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
@@ -432,10 +434,10 @@ unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: 
                 if current != 0 {
                     let _ = UnhookWindowsHookEx(HHOOK(current as *mut _));
                 }
-                if WHEEL.load(Ordering::Relaxed) != 0 {
-                    if let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) {
-                        ACTIVE.store(hook.0 as isize, Ordering::Relaxed);
-                    }
+                if WHEEL.load(Ordering::Relaxed) != 0
+                    && let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0)
+                {
+                    ACTIVE.store(hook.0 as isize, Ordering::Relaxed);
                 }
             }
             SHOW => OPEN.store(true, Ordering::Relaxed),
@@ -513,14 +515,25 @@ pub fn remove_tray() {
 }
 
 /// Beim zweiten Start wird das vorhandene Fenster geholt.
+static INSTANCE: AtomicIsize = AtomicIsize::new(0);
+
+/// Danach darf die naechste App starten, auch bevor dieser Prozess ganz beendet ist.
+pub fn release_instance() {
+    let mutex = INSTANCE.swap(0, Ordering::Relaxed);
+    if mutex != 0 {
+        let _ = unsafe { CloseHandle(HANDLE(mutex as *mut _)) };
+    }
+}
+
 pub fn first_instance() -> bool {
     unsafe {
         let mutex = CreateMutexW(None, false, w!("OpenGameBarApp"));
         let first = mutex.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS;
-        if !first {
-            if let Ok(window) = FindWindowW(CLASS, None) {
-                let _ = PostMessageW(Some(window), SHOW, WPARAM(0), LPARAM(0));
-            }
+        if let Ok(mutex) = mutex {
+            INSTANCE.store(mutex.0 as isize, Ordering::Relaxed);
+        }
+        if !first && let Ok(window) = FindWindowW(CLASS, None) {
+            let _ = PostMessageW(Some(window), SHOW, WPARAM(0), LPARAM(0));
         }
         first
     }

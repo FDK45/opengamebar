@@ -4,8 +4,22 @@ use std::path::Path;
 
 /// Windows- und Linux-Funktionen, die Eingaben erzeugen, umbelegen oder fremde Prozesse oeffnen
 const FORBIDDEN: [&str; 16] = [
-    "SendInput", "keybd_event", "mouse_event", "SetKeyboardState", "BlockInput", "SetCursorPos", "InjectTouchInput", "uinput", "xtest", "fake_input",
-    "ReadProcessMemory", "WriteProcessMemory", "CreateRemoteThread", "VirtualAllocEx", "PROCESS_ALL_ACCESS", "PROCESS_VM_",
+    "SendInput",
+    "keybd_event",
+    "mouse_event",
+    "SetKeyboardState",
+    "BlockInput",
+    "SetCursorPos",
+    "InjectTouchInput",
+    "uinput",
+    "xtest",
+    "fake_input",
+    "ReadProcessMemory",
+    "WriteProcessMemory",
+    "CreateRemoteThread",
+    "VirtualAllocEx",
+    "PROCESS_ALL_ACCESS",
+    "PROCESS_VM_",
 ];
 
 fn sources(folder: &Path, found: &mut Vec<(String, String)>) {

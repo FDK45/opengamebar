@@ -15,5 +15,6 @@ pub mod platform;
 pub mod rules;
 pub mod teamspeak;
 pub mod ui;
+pub mod update;
 pub mod voice;
 pub mod widgets;

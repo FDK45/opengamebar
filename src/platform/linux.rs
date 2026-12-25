@@ -549,6 +549,10 @@ pub fn first_instance() -> bool {
     true
 }
 
+pub fn release_instance() {
+    let _ = std::fs::remove_file(socket());
+}
+
 pub fn is_running() -> bool {
     UnixStream::connect(socket()).is_ok()
 }

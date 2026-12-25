@@ -4,5 +4,7 @@ fn main() -> eframe::Result {
     if !opengamebar::platform::first_instance() {
         return Ok(());
     }
-    opengamebar::ui::run()
+    let result = opengamebar::ui::run();
+    opengamebar::update::restart_if_wanted();
+    result
 }

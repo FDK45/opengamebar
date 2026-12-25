@@ -70,6 +70,7 @@ pub fn system_is_german() -> bool {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).is_some_and(|s| s.starts_with("de"))
 }
 pub fn init_thread() {}
+pub fn release_instance() {}
 pub fn steam_path() -> Option<String> {
     std::env::var("HOME").ok().map(|h| h + "/.local/share/Steam")
 }

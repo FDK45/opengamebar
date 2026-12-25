@@ -251,6 +251,13 @@ fn window(title: &str, rect: Rect) -> ViewportBuilder {
         .with_active(false)
         .with_resizable(false)
         .with_window_type(egui::X11WindowType::Notification)
+        // am Fenstermanager vorbei: das Overlay kann dem Spiel nie den Fokus nehmen (nur X11)
+        .with_override_redirect(true)
+}
+
+/// Auf hohen Bildschirmen waechst das Overlay mit, auch wenn das System nicht vergroessert.
+fn grow(height: f32, dpi: f32) -> f32 {
+    (height / 1200.0 / dpi).clamp(1.0, 2.5)
 }
 
 /// Lage des Overlays in echten Pixeln. Es passt immer ganz auf den Bildschirm.
@@ -288,7 +295,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
         let content = if preview.is_some() { Content::sample(&s.config) } else { Content::new(&s.config, &s.live) };
         (s.config.clone(), content, s.live.alarm_since.filter(|_| s.config.flash).is_some())
     };
-    let glowing = alarm || preview.is_some();
+    let glowing = alarm || preview.is_some() && config.flash;
     let visible = (config.overlay || preview.is_some()) && !content.is_empty();
     if !glowing && !visible {
         return;
@@ -322,8 +329,9 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
     }
 
     if visible {
-        let (pixels, shrink) = place(screen, dpi, &config);
         let mut config = config;
+        config.overlay_scale *= grow(h, dpi);
+        let (pixels, shrink) = place(screen, dpi, &config);
         config.overlay_scale *= shrink;
         let align = [Align::Min, Align::Center, Align::Max][(config.overlay_anchor % 3) as usize];
         let bottom = config.overlay_anchor >= 3;
@@ -338,6 +346,12 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waechst_mit_dem_bildschirm() {
+        assert_eq!([grow(1080.0, 1.0), grow(720.0, 1.0), grow(2160.0, 1.8)], [1.0; 3]);
+        assert!((grow(2160.0, 1.0) - 1.8).abs() < 0.01 && grow(1440.0, 1.0) > 1.15);
+    }
 
     #[test]
     fn overlay_passt_auf_jeden_bildschirm() {

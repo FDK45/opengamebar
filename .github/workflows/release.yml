@@ -4,8 +4,11 @@ on:
     branches: [main]
 permissions:
   contents: read
+# One version for everything: Cargo.toml, set by release-please. The tag, the packages and the
+# updater in the app follow from it. Nothing is published before it passed all checks and a real
+# update from the finished package.
 jobs:
-  # keeps a pull request open with the next version and changelog; merging it creates the release
+  # keeps a pull request open with the next version and changelog; merging it creates a draft release
   plan:
     runs-on: ubuntu-24.04
     permissions:
@@ -18,11 +21,12 @@ jobs:
     steps:
       - id: release
         uses: googleapis/release-please-action@v5
-  build:
+  check:
     needs: plan
     if: needs.plan.outputs.created == 'true'
-    permissions:
-      contents: write
+    uses: ./.github/workflows/check.yml
+  build:
+    needs: [plan, check]
     strategy:
       matrix:
         include:
@@ -33,27 +37,43 @@ jobs:
       run:
         shell: bash
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.plan.outputs.tag }}
       NAME: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev
-      - run: cargo test --locked
       - run: cargo build --locked --release
-      - run: |
+      - name: Pack
+        run: |
           folder="OpenGameBar-$TAG-$NAME"
-          mkdir "$folder"
+          mkdir "$folder" out
           cp README.md AGENTS.md LICENSE "$folder"
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/{opengamebar,ogb}.exe "$folder"
-            7z a "$folder.zip" "$folder" > /dev/null
-            file="$folder.zip"
+            7z a "out/$folder.zip" "$folder" > /dev/null
           else
             cp target/release/{opengamebar,ogb} "$folder"
-            tar czf "$folder.tar.gz" "$folder"
-            file="$folder.tar.gz"
+            tar czf "out/$folder.tar.gz" "$folder"
           fi
-          sha256sum "$file" > "$file.sha256"
-          gh release upload "$TAG" "$file" "$file.sha256"
+      - name: Update an old version with this package
+        run: OPENGAMEBAR_PACKAGE="$(ls -d "$PWD"/out/*)" OPENGAMEBAR_TAG="$TAG" cargo test --locked --release --test update_package
+      - run: cd out && for file in *; do sha256sum "$file" > "$file.sha256"; done
+      - uses: actions/upload-artifact@v7
+        with: { name: "${{ matrix.name }}", path: out, if-no-files-found: error }
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: out, merge-multiple: true }
+      - run: |
+          cd out && sha256sum --check *.sha256 && [ "$(ls | wc -l)" = 4 ]
+          gh release upload "$TAG" * --clobber
+          gh release edit "$TAG" --draft=false

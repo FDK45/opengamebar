@@ -64,6 +64,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
 | `language` | auto, en, de | |
 | `theme` | auto, light, dark | |
+| `auto_update` | on, off | Look for a new version on GitHub every six hours, never during a game |
 | `close_to_tray` | on, off | Windows: keep running when the window closes |
 | `bindings` | `ogb bind` | Shortcuts |
 | `voice_profile`, `cs2_kits_saved`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |

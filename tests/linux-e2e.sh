@@ -48,6 +48,7 @@ ogb game add fakegame >/dev/null; ogb set voice V >/dev/null; ogb mute add disco
 "$BIN/opengamebar" 2>"$T/log" &
 APP=$!
 check "App laeuft" true sh -c "'$BIN/ogb' check | grep -c '\"app_running\": true' | sed 's/1/true/'"
+check "Fenster ist offen" 1 sh -c "xwininfo -name OpenGameBar | grep -c IsViewable"; sleep 0.3
 "$BIN/opengamebar"; check "zweiter Start beendet sich" 0 echo $?
 
 case $2 in

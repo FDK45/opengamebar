@@ -6,6 +6,7 @@ use crate::keys::{chord_parts, key_name};
 use crate::overlay::{self, Content};
 use crate::platform;
 use crate::teamspeak::Link;
+use crate::update::{self, Status};
 use crate::widgets::*;
 use eframe::egui::{self, Align, Frame, Layout, Margin, Rect, RichText, Sense, Ui, ViewportBuilder, ViewportCommand, vec2};
 use std::collections::VecDeque;
@@ -1163,7 +1164,37 @@ impl App {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
         });
-        hint(ui, &format!("OpenGameBar {}", env!("CARGO_PKG_VERSION")));
+        group(ui, tr("Updates", "Updates"), |ui| {
+            row(
+                ui,
+                tr("Update automatically", "Automatisch aktualisieren"),
+                tr("Asks GitHub for a new version, never during a game", "Fragt GitHub nach einer neuen Version, nie im Spiel"),
+                |ui| {
+                    switch(ui, &mut c.auto_update, "Update");
+                },
+            );
+            let detail = match &s.live.update {
+                Status::Idle => String::new(),
+                Status::Checking => tr("Looking for a new version …", "Suche nach neuer Version …").into(),
+                Status::Newest => tr("This is the newest version", "Das ist die neueste Version").into(),
+                Status::Ready(tag) => format!("{tag} {}", tr("is ready", "ist bereit")),
+                Status::Failed(error) => error.clone(),
+            };
+            row(ui, &format!("OpenGameBar {}", update::CURRENT), &detail, |ui| match &s.live.update {
+                Status::Ready(_) => {
+                    if ui.button(tr("Restart now", "Jetzt neu starten")).clicked() {
+                        update::RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
+                        self.quitting = true;
+                        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    }
+                }
+                status => {
+                    if ui.add_enabled(*status != Status::Checking, egui::Button::new(tr("Check now", "Jetzt suchen"))).clicked() {
+                        update::CHECK_NOW.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            });
+        });
     }
 }
 

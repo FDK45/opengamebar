@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit code 1.
   options [key]                     every setting with meaning, allowed values and default
   get [key]                         current values
+  update [check]                    install the newest version for the next start, or only look
+  version                           version of this program
   set <key> <value> [<key> <value>] change settings; all or nothing
   reset <key>                       back to the default
   bind list
@@ -277,6 +279,9 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             config.clamp();
             Ok(json!({ *key: options::read(config, option) }))
         }
+        ["version"] => Ok(json!({ "version": crate::update::CURRENT })),
+        ["update"] => crate::update::install().map(|new| json!({ "version": crate::update::CURRENT, "installed_for_next_start": new })),
+        ["update", "check"] => crate::update::check().map(|new| json!({ "version": crate::update::CURRENT, "newer": new })),
         ["bind", rest @ ..] => bind(config, rest),
         ["rule", rest @ ..] => rules(config, rest),
         ["game", rest @ ..] => game(config, rest),

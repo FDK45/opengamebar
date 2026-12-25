@@ -54,6 +54,7 @@ pub struct AppVolume {
 
 #[derive(Default)]
 pub struct Live {
+    pub update: crate::update::Status,
     pub apps: Vec<AppVolume>,
     pub track: Option<Track>,
     /// letzter Titel- oder Pausenwechsel
@@ -632,6 +633,8 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
     });
     let query = state.clone();
     std::thread::spawn(move || watch_teamspeak(query));
+    let update = state.clone();
+    std::thread::spawn(move || crate::update::watch(update));
     let keys = (state.clone(), sender);
     std::thread::spawn(move || watch_keys(keys.0, keys.1));
 

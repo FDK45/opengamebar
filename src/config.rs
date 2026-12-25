@@ -291,6 +291,8 @@ pub struct Config {
     pub voice: u32,
     /// Hauptschalter fuer alle Mix-Regeln
     pub auto_mix: bool,
+    /// Neue Versionen von selbst laden
+    pub auto_update: bool,
     /// Spiel gleich gut hoerbar halten, waehrend jemand spricht
     pub balance: bool,
     /// Regeln fuer alle Spiele
@@ -357,6 +359,7 @@ impl Default for Config {
             ],
             voice: 0x56,
             auto_mix: true,
+            auto_update: true,
             balance: false,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),

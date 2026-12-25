@@ -1,19 +1,34 @@
 # OpenGameBar
 
-**The open-source game bar that brings everything together in one tool.** App mixer, shortcuts for any key, voice chat, capture, performance and an overlay. For Windows and Linux, written in Rust.
+**Everything around your game, in one open-source tool.**
+
+You want to play, not manage windows. But the music is too loud, Discord hears what was meant for your team, the fan hums into your microphone, and each of these has its own program, its own settings and its own icon next to the clock.
+
+OpenGameBar puts all of it in one place. Set it up once, then control it from any key on any keyboard, without leaving the game. It is free, runs on Windows and Linux, needs no account and shows no ads.
 
 ![Home](docs/home.png)
 
-## What it does
+## Why you will want it
 
-- **Mix rules.** Music gets quieter while you are alive in a round, or when someone talks, and comes back on its own. Pick a preset, change it per game, or write your own rule.
-- **Balance.** Optional: while anyone talks, the game is raised just enough to stay as audible as before.
-- **Mixer and shortcuts.** Volume per app, play, skip, mute, screenshot and recording on any key, combination, mouse button or the wheel. Made for keyboards from any brand.
-- **No double talk.** Hold your in-game voice key and your microphone is muted in Discord, TeamSpeak or any other program you choose.
-- **Noise filter.** Fans, typing, blowing and whistling disappear from your microphone, also in TeamSpeak. It runs on your computer, using the free RNNoise model. Only the microphone passes through it. Windows needs a virtual audio cable such as [VB-CABLE](https://vb-audio.com/Cable/) for this.
-- **Too loud?** The screen edge glows, and the longer you shout, the more it takes over. The louder you are, the faster. It judges how strained your voice *sounds*, not the level, so moving closer to the microphone should not set it off. It makes mistakes: loud laughter counts as loud, and not every shout is caught ([measured results](training/README.md)). Everything stays on your computer.
-- **Overlay.** Shows why your mic is muted, who is talking on TeamSpeak, what is playing and how your PC is doing. You choose what appears, when, and in which order.
-- **Capture and performance.** Screenshots, screen recording with sound, CPU, GPU and memory.
+- **One tool instead of five.** Mixer, shortcuts, microphone, overlay, recording and performance share one window and one look.
+- **Stay in the game.** Any key, mouse button or volume wheel can control any app. The overlay shows what is going on, and only what you choose.
+- **It thinks along.** OpenGameBar knows when you are playing and when someone is talking, and adjusts the sound for you. Afterwards everything is back as it was.
+- **Sound good, stay on good terms.** Your friends hear you instead of your keyboard. And you notice when you get too loud, before your neighbours do.
+- **Yours.** Open source under the MIT licence. Your voice and your settings never leave your computer.
+
+## What is inside
+
+| | |
+|---|---|
+| **Mixer** | Volume for every app, by mouse, key or wheel |
+| **Mix rules** | Volumes that follow the game: pick a preset, change it per game, or write a rule like *when someone talks, Spotify to 40 %* |
+| **Balance** | While someone talks, the game is raised just enough to stay as audible as before |
+| **Shortcuts** | Volume, play, skip, mute, screenshot and recording on any key or combination, for keyboards from any brand |
+| **Noise filter** | Removes fans, typing, blowing and whistling from your microphone, for TeamSpeak, Discord and everything else. Uses the free RNNoise model on your own computer. Windows needs a virtual audio cable such as [VB-CABLE](https://vb-audio.com/Cable/) for this |
+| **No double talk** | Hold your in-game voice key, and Discord or TeamSpeak do not hear you |
+| **Too-loud warning** | The screen edge glows and spreads the longer and louder you shout. It judges how your voice *sounds*, not the level, so moving closer to the microphone should not set it off. It is not perfect: loud laughter counts as loud, and some shouts slip through ([measured results](training/README.md)) |
+| **Overlay** | Who is talking, whether you are muted and why, what is playing, how your PC is doing. You decide what appears, when and where |
+| **Capture** | Screenshots and 60 fps recording with game sound |
 
 ![Mix rules](docs/rules.png)
 
@@ -26,6 +41,8 @@ OpenGameBar never injects into a game, reads its memory or sends input to it. Sh
 ## Install
 
 Download the archive from Releases, unpack it and start `opengamebar`. This is an early version. The Windows program is not signed yet, so Windows may ask before the first start.
+
+OpenGameBar keeps itself up to date: it asks GitHub for a new version, checks it and uses it from the next start on. If anything goes wrong, the old version stays. You can turn this off under Settings.
 
 English and German, light and dark, following your system.
 

@@ -1,4 +1,4 @@
-//! Musikkits in CS2 aus, solange Spotify laeuft.
+//! Musikkits in CS2 aus, solange der Musik-Player laeuft.
 //!
 //! Von aussen laesst sich das nur mit Eingaben ins Spiel sofort umschalten, und die schickt diese
 //! App nie. Stattdessen haelt sie eine kleine Config-Datei aktuell, die CS2 beim Start laedt

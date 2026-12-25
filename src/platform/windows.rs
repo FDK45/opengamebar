@@ -188,18 +188,18 @@ pub struct Media {
 }
 
 impl Media {
-    /// Spotify, sonst (wenn erlaubt) was Windows gerade als Wiedergabe fuehrt.
-    fn session(&mut self, only_spotify: bool) -> Option<GlobalSystemMediaTransportControlsSession> {
+    /// Der eingestellte Player, sonst (wenn erlaubt) was Windows gerade als Wiedergabe fuehrt.
+    fn session(&mut self, player: &str, only: bool) -> Option<GlobalSystemMediaTransportControlsSession> {
         if self.manager.is_none() {
             self.manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?.join().ok();
         }
         let manager = self.manager.as_ref()?;
-        let spotify = manager.GetSessions().ok()?.into_iter().find(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string_lossy().to_lowercase().contains("spotify")));
-        if only_spotify { spotify } else { spotify.or_else(|| manager.GetCurrentSession().ok()) }
+        let found = manager.GetSessions().ok()?.into_iter().find(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string_lossy().to_lowercase().contains(player)));
+        if only { found } else { found.or_else(|| manager.GetCurrentSession().ok()) }
     }
 
-    pub fn track(&mut self, only_spotify: bool) -> Option<Track> {
-        let session = self.session(only_spotify)?;
+    pub fn track(&mut self, player: &str, only: bool) -> Option<Track> {
+        let session = self.session(player, only)?;
         let playing = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
         let info = session.TryGetMediaPropertiesAsync().ok().and_then(|o| o.join().ok());
         let text = |f: fn(&GlobalSystemMediaTransportControlsSessionMediaProperties) -> windows::core::Result<HSTRING>| {
@@ -208,22 +208,22 @@ impl Media {
         Some(Track { title: text(|i| i.Title()), artist: text(|i| i.Artist()), playing })
     }
 
-    pub fn set_playing(&mut self, play: bool) {
-        if let Some(s) = self.session(true) {
+    pub fn set_playing(&mut self, player: &str, play: bool) {
+        if let Some(s) = self.session(player, true) {
             let _ = if play { s.TryPlayAsync() } else { s.TryPauseAsync() }.and_then(|o| o.join());
         }
     }
 
-    pub fn toggle(&mut self) {
-        let _ = self.session(false).map(|s| s.TryTogglePlayPauseAsync().and_then(|o| o.join()));
+    pub fn toggle(&mut self, player: &str) {
+        let _ = self.session(player, false).map(|s| s.TryTogglePlayPauseAsync().and_then(|o| o.join()));
     }
 
-    pub fn next(&mut self) {
-        let _ = self.session(false).map(|s| s.TrySkipNextAsync().and_then(|o| o.join()));
+    pub fn next(&mut self, player: &str) {
+        let _ = self.session(player, false).map(|s| s.TrySkipNextAsync().and_then(|o| o.join()));
     }
 
-    pub fn previous(&mut self) {
-        let _ = self.session(false).map(|s| s.TrySkipPreviousAsync().and_then(|o| o.join()));
+    pub fn previous(&mut self, player: &str) {
+        let _ = self.session(player, false).map(|s| s.TrySkipPreviousAsync().and_then(|o| o.join()));
     }
 }
 

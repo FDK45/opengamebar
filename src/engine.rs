@@ -1,5 +1,5 @@
 //! Die Steuerung im Hintergrund: nimmt Ereignisse an und fuehrt sie aus.
-use crate::config::{self, Action, Binding, Config, Part, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, file};
+use crate::config::{self, Action, Binding, Config, MUSIC, Part, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, file};
 use crate::filter::{self, Filter};
 use crate::i18n::{self, tr};
 use crate::keys::key_name;
@@ -137,6 +137,8 @@ struct Engine {
     undo: Undo,
     media: platform::Media,
     music: MusicRule,
+    /// Programmname des eingestellten Musik-Players
+    player: String,
     detector: Detector,
     alarm: Alarm,
     alarm_at: Instant,
@@ -163,13 +165,17 @@ struct Engine {
 }
 
 impl Engine {
-    fn target(app: &str) -> String {
-        if app.is_empty() { platform::front_app() } else { app.to_string() }
+    fn target(&self, app: &str) -> String {
+        match app {
+            "" => platform::front_app(),
+            MUSIC => self.player.clone(),
+            _ => app.to_string(),
+        }
     }
 
     /// Wendet `change` auf alle Audiositzungen eines Programms an und meldet das Ergebnis.
     fn volume(&mut self, app: &str, change: impl Fn(f32, bool) -> (f32, bool)) {
-        let app = Engine::target(app);
+        let app = self.target(app);
         let mut result = None;
         for s in platform::sessions(false).into_iter().filter(|s| same(&s.app, &app)) {
             let (volume, muted) = *result.get_or_insert_with(|| change(s.volume, s.muted));
@@ -200,11 +206,11 @@ impl Engine {
             Action::VolumeDown => self.volume(&b.app, |v, m| (v - step, m)),
             Action::Mute => self.volume(&b.app, |v, m| (v, !m)),
             Action::PlayPause => {
-                self.media.toggle();
+                self.media.toggle(&self.player);
                 self.music.paused_by_us = false; // ab jetzt gilt die Entscheidung des Nutzers
             }
-            Action::Next => self.media.next(),
-            Action::Previous => self.media.previous(),
+            Action::Next => self.media.next(&self.player),
+            Action::Previous => self.media.previous(&self.player),
             Action::AutoMix => {
                 let mut s = lock(&self.state);
                 s.config.auto_mix ^= true;
@@ -331,16 +337,24 @@ impl Engine {
 
     /// Wendet die Mix-Regeln an: pausieren ueber die Mediensteuerung, alles andere ueber die Lautstaerke.
     fn mix(&mut self, config: &Config, now: &Situation) {
+        if self.player != config.music_player {
+            if std::mem::take(&mut self.music.paused_by_us) {
+                self.media.set_playing(&self.player, true);
+            }
+            self.player = config.music_player.clone();
+        }
         let mut wanted = if config.auto_mix { mix(config.rules_for(now.game.as_deref().filter(|_| now.in_game || now.playing)), now) } else { BTreeMap::new() };
-        let pause = wanted.get("spotify") == Some(&0);
-        if pause {
-            wanted.remove("spotify");
+        let music = wanted.remove(MUSIC);
+        let pause = music == Some(0);
+        if let Some(percent) = music.filter(|_| !pause) {
+            let other = wanted.entry(self.player.clone()).or_insert(100);
+            *other = percent.min(*other);
         }
         if self.music.is_paused() != pause {
-            let playing = self.media.track(true).is_some_and(|t| t.playing);
+            let playing = self.media.track(&self.player, true).is_some_and(|t| t.playing);
             match self.music.update(true, pause, playing) {
-                Some(Music::Pause) => self.media.set_playing(false),
-                Some(Music::Resume) => self.media.set_playing(true),
+                Some(Music::Pause) => self.media.set_playing(&self.player, false),
+                Some(Music::Resume) => self.media.set_playing(&self.player, true),
                 None => {}
             }
         }
@@ -355,7 +369,7 @@ impl Engine {
                 let (louder, others) = balance(self.game_level.db(), self.voice_level.db(), now.someone_talks, volume);
                 *wanted.entry(game.clone()).or_insert(1.0) *= louder;
                 if others < 0.99 {
-                    let voices: std::collections::BTreeSet<String> = self.voices.iter().map(|s| config::voice_app(&s.app)).chain(["spotify".to_string()]).collect();
+                    let voices: std::collections::BTreeSet<String> = self.voices.iter().map(|s| config::voice_app(&s.app)).chain([self.player.clone()]).collect();
                     for app in voices {
                         *wanted.entry(app).or_insert(1.0) *= others;
                     }
@@ -513,7 +527,7 @@ impl Engine {
         }
         self.undo.save();
         if self.music.paused_by_us {
-            self.media.set_playing(true);
+            self.media.set_playing(&self.player, true);
             self.music.paused_by_us = false;
         }
         if let Some(saving) = self.saving.take() {
@@ -644,6 +658,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         undo: Undo::load(),
         media: platform::Media::default(),
         music: MusicRule::default(),
+        player: Config::default().music_player,
         detector: Detector::default(),
         alarm: Alarm::default(),
         alarm_at: now,
@@ -832,17 +847,17 @@ impl Engine {
                         apps.push(AppVolume { app: s.app.clone(), volume: s.volume, muted: s.muted });
                     }
                 }
-                apps.sort_by(|a, b| (a.app != "spotify", &a.app).cmp(&(b.app != "spotify", &b.app)));
+                apps.sort_by(|a, b| (a.app != config.music_player, &a.app).cmp(&(b.app != config.music_player, &b.app)));
                 let mics: Vec<(String, bool, bool)> = platform::sessions(true).iter().map(|s| (config::voice_app(&s.app), s.active, s.muted)).collect();
                 let discord = mics.iter().filter(|(app, active, _)| app == "discord" && *active).map(|m| m.2).reduce(|a, b| a && b);
                 let mut mic_apps: Vec<String> = mics.into_iter().map(|m| m.0).filter(|a| config::can_mute(a) && a != "parec").collect();
                 mic_apps.sort();
                 mic_apps.dedup();
-                let track = self.media.track(false);
+                let track = self.media.track(&config.music_player, false);
                 if (config.cs2_kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
-                    let result = cs2_music::update(&mut kits, config.cs2_kits_off && apps.iter().any(|a| a.app == "spotify"));
+                    let result = cs2_music::update(&mut kits, config.cs2_kits_off && apps.iter().any(|a| a.app == config.music_player));
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();
                     if kits != config.cs2_kits_saved {

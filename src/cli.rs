@@ -1,5 +1,5 @@
 //! ogb: alles einstellen, was die App einstellen kann. Ausgabe immer JSON.
-use crate::config::{Action, Binding, Config, Item, Only, Part, Preset, Rule, Show, When, app_label, can_mute, conflict, file, voice_app};
+use crate::config::{Action, Binding, Config, Item, MUSIC, Only, Part, Preset, Rule, Show, When, app_label, can_mute, conflict, file, voice_app};
 use crate::keys::{chord_name, parse_chord};
 use crate::options::{self, OPTIONS};
 use crate::{gsi, i18n, platform};
@@ -70,7 +70,7 @@ fn bind(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 }
             }
             if new.action.has_app() && !rest_has_app(arguments) {
-                return Err("this action needs --app, for example --app spotify (or --app \"\" for the app in front)".into());
+                return Err("this action needs --app, for example --app music (or --app \"\" for the app in front)".into());
             }
             if let Some(i) = conflict(&config.bindings, &new, None) {
                 if !replace {
@@ -112,14 +112,14 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         // eine Ausnahme beginnt als Kopie der allgemeinen Regeln
         (Some(game), [verb, ..]) if *verb != "list" => {
             let mut own = config.rules_for(Some(game)).to_vec();
-            change_rules(&mut own, arguments)?;
+            change_rules(&mut own, &config.music_player, arguments)?;
             config.game_rules.insert(game.clone(), own);
             if !config.games.contains(game) {
                 config.games.push(game.clone());
             }
         }
         (Some(_), _) => {}
-        (None, _) => change_rules(&mut config.rules, arguments)?,
+        (None, _) => change_rules(&mut config.rules, &config.music_player, arguments)?,
     }
     config.clamp();
     let show = |(i, r): (usize, &Rule)| json!({ "number": i + 1, "enabled": r.enabled, "when": r.when, "app": r.app, "volume": if r.percent == 0 { json!("pause") } else { json!(r.percent) }, "only": r.only });
@@ -132,7 +132,7 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     }))
 }
 
-fn change_rules(rules: &mut Vec<Rule>, arguments: &[&str]) -> Result<(), String> {
+fn change_rules(rules: &mut Vec<Rule>, player: &str, arguments: &[&str]) -> Result<(), String> {
     match arguments {
         ["list"] => {}
         ["preset", name] => *rules = pick(name, &Preset::ALL)?.rules(),
@@ -142,14 +142,14 @@ fn change_rules(rules: &mut Vec<Rule>, arguments: &[&str]) -> Result<(), String>
                 ["--only", only] => pick(only, &Only::ALL)?,
                 _ => return Err("use --only InGame or --only WhilePlaying".into()),
             };
-            let app = voice_app(app);
+            let app = if voice_app(app) == player { MUSIC.into() } else { voice_app(app) };
             let percent = match percent.trim_end_matches('%') {
-                "pause" if app == "spotify" => 0,
-                "pause" => return Err("only spotify can be paused; give a percentage from 5 to 100".into()),
-                text => text.parse().ok().filter(|p| (5..=100).contains(p)).ok_or("percent: use 5 to 100, or pause for spotify")?,
+                "pause" if app == MUSIC => 0,
+                "pause" => return Err("only music can be paused; give a percentage from 5 to 100".into()),
+                text => text.parse().ok().filter(|p| (5..=100).contains(p)).ok_or("percent: use 5 to 100, or pause for music")?,
             };
             if app.is_empty() {
-                return Err("name a program, for example spotify, discord or game (the game that is running)".into());
+                return Err("name a program, for example music, discord or game (the game that is running)".into());
             }
             rules.push(Rule { enabled: true, ..Rule::new(pick(when, &When::ALL)?, &app, percent, only) });
         }

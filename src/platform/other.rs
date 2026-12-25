@@ -33,13 +33,13 @@ pub fn sessions(_mic: bool) -> Vec<Session> {
 #[derive(Default)]
 pub struct Media {}
 impl Media {
-    pub fn track(&mut self, _: bool) -> Option<Track> {
+    pub fn track(&mut self, _: &str, _: bool) -> Option<Track> {
         None
     }
-    pub fn set_playing(&mut self, _: bool) {}
-    pub fn toggle(&mut self) {}
-    pub fn next(&mut self) {}
-    pub fn previous(&mut self) {}
+    pub fn set_playing(&mut self, _: &str, _: bool) {}
+    pub fn toggle(&mut self, _: &str) {}
+    pub fn next(&mut self, _: &str) {}
+    pub fn previous(&mut self, _: &str) {}
 }
 
 pub struct Perf;

@@ -35,9 +35,14 @@ pub const OPTIONS: &[Opt] = &[
         "Keep the game as audible as before while the user or someone in voice chat talks: raises the game by up to 6 dB, or lowers voice chat and music if the game is already at 100 %.",
     ),
     opt(
+        "music_player",
+        Kind::Text,
+        "Process name of the music player, e.g. `spotify` or `vlc`. The app name `music` in rules and shortcuts means this player; it can be paused if the system's media controls know it.",
+    ),
+    opt(
         "rules",
         Kind::Special("Use `rule list`, `rule preset`, `rule add`, `rule remove`, `rule enable` and `rule disable`."),
-        "Mix rules: when something happens, make a program quieter or pause Spotify.",
+        "Mix rules: when something happens, make a program quieter or pause the music.",
     ),
     opt(
         "game_rules",
@@ -47,7 +52,7 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "cs2_kits_off",
         Kind::Switch,
-        "Mute the CS2 music kits while Spotify is running (bomb and 10-second music stay). Works through a config file: the user adds the CS2 launch option `+exec opengamebar_music` once in Steam.",
+        "Mute the CS2 music kits while the music player is running (bomb and 10-second music stay). Works through a config file: the user adds the CS2 launch option `+exec opengamebar_music` once in Steam.",
     ),
     opt("cs2_kits_saved", Kind::Special("Managed by OpenGameBar."), "The music kit volumes the user had before."),
     opt(

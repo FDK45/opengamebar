@@ -106,39 +106,39 @@ const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const OBJECT: &str = "/org/mpris/MediaPlayer2";
 
 impl Media {
-    fn player(&self, only_spotify: bool) -> Option<String> {
+    fn player(&self, player: &str, only: bool) -> Option<String> {
         let list: Value = serde_json::from_str(&output("busctl", &["--user", "--json=short", "list"])?).ok()?;
         let names: Vec<&str> = list.as_array()?.iter().filter_map(|n| n["name"].as_str()).filter(|n| n.starts_with("org.mpris.MediaPlayer2.")).collect();
-        let spotify = names.iter().find(|n| n.contains("spotify"));
-        if only_spotify { spotify } else { spotify.or(names.first()) }.map(|n| n.to_string())
+        let found = names.iter().find(|n| n.contains(player));
+        if only { found } else { found.or(names.first()) }.map(|n| n.to_string())
     }
 
-    pub fn track(&mut self, only_spotify: bool) -> Option<Track> {
-        let player = self.player(only_spotify)?;
+    pub fn track(&mut self, player: &str, only: bool) -> Option<Track> {
+        let player = self.player(player, only)?;
         let text = output("busctl", &["--user", "--json=short", "get-property", &player, OBJECT, PLAYER, "PlaybackStatus", "Metadata"])?;
         parse_track(&text)
     }
 
-    fn call(&self, only_spotify: bool, method: &str) {
-        if let Some(player) = self.player(only_spotify) {
+    fn call(&self, player: &str, only: bool, method: &str) {
+        if let Some(player) = self.player(player, only) {
             output("busctl", &["--user", "call", &player, OBJECT, PLAYER, method]);
         }
     }
 
-    pub fn set_playing(&mut self, play: bool) {
-        self.call(true, if play { "Play" } else { "Pause" });
+    pub fn set_playing(&mut self, player: &str, play: bool) {
+        self.call(player, true, if play { "Play" } else { "Pause" });
     }
 
-    pub fn toggle(&mut self) {
-        self.call(false, "PlayPause");
+    pub fn toggle(&mut self, player: &str) {
+        self.call(player, false, "PlayPause");
     }
 
-    pub fn next(&mut self) {
-        self.call(false, "Next");
+    pub fn next(&mut self, player: &str) {
+        self.call(player, false, "Next");
     }
 
-    pub fn previous(&mut self) {
-        self.call(false, "Previous");
+    pub fn previous(&mut self, player: &str) {
+        self.call(player, false, "Previous");
     }
 }
 

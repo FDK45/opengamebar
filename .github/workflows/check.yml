@@ -24,7 +24,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libasound2-dev xvfb pulseaudio pulseaudio-utils openbox xdotool xterm x11-utils ffmpeg libegl1 libgl1-mesa-dri
+          sudo apt-get install -y -qq libasound2-dev xvfb pulseaudio pulseaudio-utils openbox xdotool xterm x11-utils ffmpeg libegl1 libgl1-mesa-dri libxkbcommon-x11-0
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked

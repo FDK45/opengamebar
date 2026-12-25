@@ -6,7 +6,9 @@ You want to play, not manage windows. But the music is too loud, Discord hears w
 
 OpenGameBar puts all of it in one place. Set it up once, then control it from any key on any keyboard, without leaving the game. It is free, runs on Windows and Linux, needs no account and shows no ads.
 
-![Home](docs/home.png)
+![The overlay at the edge of the screen: muted microphone, music volume, who is talking, system load](docs/overlay.png)
+
+*The overlay, over an example scene.*
 
 ## Why you will want it
 
@@ -15,6 +17,8 @@ OpenGameBar puts all of it in one place. Set it up once, then control it from an
 - **It thinks along.** OpenGameBar knows when you are playing and when someone is talking, and adjusts the sound for you. Afterwards everything is back as it was.
 - **Sound good, stay on good terms.** Your friends hear you instead of your keyboard. And you notice when you get too loud, before your neighbours do.
 - **Yours.** Open source under the MIT licence. Your voice and your settings never leave your computer.
+
+![The main window](docs/home.png)
 
 ## What is inside
 
@@ -29,6 +33,10 @@ OpenGameBar puts all of it in one place. Set it up once, then control it from an
 | **Too-loud warning** | The screen edge glows and spreads the longer and louder you shout. It judges how your voice *sounds*, not the level, so moving closer to the microphone should not set it off. It is not perfect: loud laughter counts as loud, and some shouts slip through ([measured results](training/README.md)) |
 | **Overlay** | Who is talking, whether you are muted and why, what is playing, how your PC is doing. You decide what appears, when and where |
 | **Capture** | Screenshots and 60 fps recording with game sound |
+
+![The too-loud warning glows at the screen edge](docs/too-loud.png)
+
+*Too loud? The glow grows from the edge until you lower your voice.*
 
 ![Mix rules](docs/rules.png)
 
@@ -60,7 +68,7 @@ English and German, light and dark, following your system.
 | Open source | yes | no |
 | Linux | X11, some limits | no |
 
-**Linux limits:** global shortcuts need X11. Who is talking is detected through TeamSpeak only. Screenshots and recording need `ffmpeg`, volume needs `pactl`.
+**Linux limits:** global shortcuts need X11. Who is talking is detected through TeamSpeak only. Screenshots and recording need `ffmpeg`, volume needs `pactl`, the window needs `libxkbcommon-x11`.
 
 ## Control it from a script or an agent
 

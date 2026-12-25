@@ -32,20 +32,50 @@ pub struct Usage {
 
 pub const ICON_SIZE: usize = 32;
 
-/// Das Programmsymbol als RGBA: drei Balken auf dunklem Grund, wie im Fenster.
+/// Das Zeichen: ein Balken, der zugleich ein Gamepad ist. Links, oben, rechts, unten, Radius
+/// auf einem Feld von 32 x 32; orange, dunkel, orange im Wechsel. Dasselbe steht in `docs/logo.svg`.
+pub const MARK: [(f32, f32, f32, f32, f32, [u8; 3]); 6] = [
+    (0.0, 0.0, 32.0, 32.0, 7.0, ORANGE),
+    (3.5, 9.0, 28.5, 23.0, 7.0, INK),
+    (7.0, 14.7, 14.4, 17.3, 0.4, ORANGE),
+    (9.4, 12.3, 12.0, 19.7, 0.4, ORANGE),
+    (17.4, 15.6, 21.0, 19.2, 1.8, ORANGE),
+    (21.6, 12.6, 25.2, 16.2, 1.8, ORANGE),
+];
+const ORANGE: [u8; 3] = [242, 122, 53];
+const INK: [u8; 3] = [31, 31, 33];
+
+/// Das Programmsymbol als RGBA, mit geglaetteten Kanten
 pub fn icon() -> Vec<u8> {
+    let color = |x: f32, y: f32| {
+        MARK.iter().rev().find(|(left, top, right, bottom, r, _)| {
+            let dx = (left + r - x).max(x - (right - r)).max(0.0);
+            let dy = (top + r - y).max(y - (bottom - r)).max(0.0);
+            dx * dx + dy * dy <= r * r
+        })
+    };
     let mut pixels = Vec::with_capacity(ICON_SIZE * ICON_SIZE * 4);
-    for y in 0..ICON_SIZE as i32 {
-        for x in 0..ICON_SIZE as i32 {
-            let corner = |v: i32| (6 - v).max(v - 25).max(0);
-            let inside = corner(x).pow(2) + corner(y).pow(2) <= 36;
-            let slider = [(8, 24), (14, 17), (20, 21)].iter().any(|&(top, right)| (top..top + 4).contains(&y) && (7..=right).contains(&x));
-            pixels.extend(match (inside, slider) {
-                (false, _) => [0, 0, 0, 0],
-                (true, true) => [242, 122, 53, 255],
-                (true, false) => [31, 31, 33, 255],
-            });
+    for i in 0..ICON_SIZE * ICON_SIZE {
+        let hits: Vec<_> = (0..16).filter_map(|k| color((i % ICON_SIZE) as f32 + (k % 4) as f32 / 4.0 + 0.125, (i / ICON_SIZE) as f32 + (k / 4) as f32 / 4.0 + 0.125)).collect();
+        for channel in 0..3 {
+            pixels.push((hits.iter().map(|h| h.5[channel] as usize).sum::<usize>() / hits.len().max(1)) as u8);
         }
+        pixels.push((hits.len() * 255 / 16) as u8);
     }
     pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_is_an_orange_tile_with_round_corners_and_a_dark_gamepad() {
+        let icon = icon();
+        let at = |x: usize, y: usize| &icon[(y * ICON_SIZE + x) * 4..][..4];
+        assert_eq!(at(0, 0)[3], 0);
+        assert_eq!(at(16, 4), [242, 122, 53, 255]);
+        assert_eq!(at(16, 11), [31, 31, 33, 255]);
+        assert_eq!(at(10, 16), [242, 122, 53, 255]);
+    }
 }

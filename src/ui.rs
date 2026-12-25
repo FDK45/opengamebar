@@ -1286,7 +1286,7 @@ impl eframe::App for App {
             |ui| {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    Icon::Logo.show(ui, 22.0, p.accent);
+                    logo(ui, 26.0);
                     ui.label(bold("OpenGameBar", 16.0));
                 });
                 ui.add_space(14.0);

@@ -239,6 +239,10 @@ fn check(config: &Config) -> Value {
 pub fn run(arguments: &[String]) -> Result<Value, String> {
     i18n::set("en");
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    // der Updater fragt so die neue Fassung ab; dabei darf sie keine Einstellungen anfassen
+    if arguments == ["version"] {
+        return Ok(json!({ "version": crate::update::CURRENT }));
+    }
     let base = Config::load();
     let mut config = base.clone();
     let result = execute(&mut config, &arguments)?;
@@ -279,7 +283,6 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             config.clamp();
             Ok(json!({ *key: options::read(config, option) }))
         }
-        ["version"] => Ok(json!({ "version": crate::update::CURRENT })),
         ["update"] => crate::update::install().map(|new| json!({ "version": crate::update::CURRENT, "installed_for_next_start": new })),
         ["update", "check"] => crate::update::check().map(|new| json!({ "version": crate::update::CURRENT, "newer": new })),
         ["bind", rest @ ..] => bind(config, rest),

@@ -20,6 +20,30 @@ The tests in `cargo test` use generated sounds. To check the noise filter and th
 
 `tests/linux-shots.sh <app built with --features shots> <ogb> <folder>` writes the pictures into the folder.
 
+## Code guide
+
+The linter decides, not taste: `cargo fmt` for layout, `cargo clippy` for everything else. Both run on every push, and a single warning fails the check. Run them before you open a pull request.
+
+- **Test first.** A bug fix starts with a test that fails without it. Decisions live in plain functions that need no window, sound card or game, such as `mix` in `src/rules.rs`, so they can be tested.
+- **One place per thing.** Rules in `rules.rs`, settings in `config.rs`, system calls only in `src/platform/`. Every function there exists for Windows, Linux and `other.rs`.
+- **Nothing about one game outside its adapter.** See below.
+- **Leave everything as you found it.** Whoever changes a volume or mutes a microphone stores the old state first, so that a crash can be undone at the next start.
+- **Few dependencies.** Say in the pull request why a new one is worth it. Its licence must fit MIT.
+- **Short comments that say why.** New comments and test names are in English. Older ones are in German; translate them when you touch them.
+- **Every text in English and German**, with `tr("…", "…")`.
+
+## Design guide
+
+The app should look calm and be understood at a glance.
+
+- **Use the building blocks** in `src/widgets.rs`: `group`, `row`, `switch`, `choice`, `tile`, `hint`. Colours come from `colors(ui)`, never as numbers in a page. If a building block is missing, add it there.
+- **One accent colour**, orange, for what is active. Red is for danger and too loud, yellow for muted and warnings, everything else is grey.
+- **Flat surfaces.** No glass look, no gradients, no shadows for decoration, no emoji.
+- **One row, one decision.** Title on the left, control on the right, at most one short sentence below. Say what the user gets, not how it works.
+- **Good defaults first.** Someone who changes nothing should be happy. Rare settings go to the end of a page.
+- **The overlay must not be in the way.** It shows something only when it matters, is read in a glance, never takes the focus or a click, and stays readable on bright and dark scenes. Prefer an icon to a word.
+- **Check your change** in light and dark, English and German, and from 800×600 to 4K. `tests/linux-shots.sh` takes all these pictures. Attach before and after to the pull request.
+
 ## Add a game
 
 Rules, overlay and window never mention a particular game. They only ask: is a game in front, and is the player active? Please keep it that way.

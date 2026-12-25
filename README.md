@@ -1,6 +1,18 @@
+<div align="center">
+
+<img src="docs/logo.svg" alt="" width="88">
+
 # OpenGameBar
 
 **Everything around your game, in one open-source tool.**
+
+[![Check](https://github.com/FDK45/opengamebar/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/FDK45/opengamebar/actions/workflows/check.yml)
+![Windows and Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-1f1f21)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-f27a35)](LICENSE)
+
+[**Download**](https://github.com/FDK45/opengamebar/releases) · [What is inside](#what-is-inside) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+
+</div>
 
 You want to play, not manage windows. But the music is too loud, Discord hears what was meant for your team, the fan hums into your microphone, and each of these has its own program, its own settings and its own icon next to the clock.
 
@@ -80,4 +92,10 @@ ogb rule preset Focus
 ogb bind add F13 VolumeDown --app spotify
 ```
 
-[AGENTS.md](AGENTS.md) explains it all. To help out, see [CONTRIBUTING.md](CONTRIBUTING.md). MIT licence.
+[AGENTS.md](AGENTS.md) explains it all.
+
+## Join in
+
+Ideas, translations, game support and code are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) gets you started, the [roadmap](ROADMAP.md) shows what is next. Not a programmer? Reports about games that are not recognised, or a look at the texts in your language, help just as much.
+
+[MIT licence](LICENSE)

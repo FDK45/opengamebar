@@ -1,0 +1,12 @@
+name: Support a game better
+description: A game is not recognised, or it could tell OpenGameBar more
+labels: [game]
+body:
+  - type: input
+    attributes: { label: Game }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Program name, description: "As in the task manager, for example cs2.exe" }
+  - type: textarea
+    attributes: { label: What is missing?, description: "If the game offers an official interface for its state, please link it. We never read a game's memory." }
+    validations: { required: true }

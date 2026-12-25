@@ -1,0 +1,9 @@
+name: Idea
+description: Suggest a feature or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes: { label: What annoys you while playing?, description: Describe the situation first, the solution second. }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What should OpenGameBar do? }

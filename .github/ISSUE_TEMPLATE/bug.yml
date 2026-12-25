@@ -1,0 +1,17 @@
+name: Something does not work
+description: Tell us what happened
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened?, description: What did you do, what did you expect, and what happened instead? }
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: Output of `ogb check`
+      description: Run it in the folder of OpenGameBar. It contains no passwords, but remove your user name from the paths if you like.
+      render: json
+  - type: input
+    attributes: { label: Version and system, placeholder: "0.1.0, Windows 11" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Game and voice chat, placeholder: "Counter-Strike 2, TeamSpeak 3" }

@@ -105,6 +105,8 @@ ogb check
 
 OpenGameBar does not inject into games, read game memory or send input to a game. It uses Game State Integration, ordinary windows and Windows' own audio and key-state functions. Shortcuts on the volume wheel additionally need a low-level keyboard hook, which is installed only while such a shortcut is enabled. Nobody but the anti-cheat vendors can promise how VAC, FACEIT or others judge a program, so do not promise it either.
 
+Shortcuts only listen. They never press, change or combine a key for the game. Do not add macros, snap tap (SOCD), null binds, rapid fire or remapping of game keys: CS2 servers kick for such input. `tests/fair_play.rs` fails when code that creates input or opens another process appears. The hook swallows nothing but the volume keys.
+
 ## Other games
 
 Rules never mention a particular game. They only know "a game is in front" and "the player is active". There are three ways to feed that, from easy to thorough:

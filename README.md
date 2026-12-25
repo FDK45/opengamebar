@@ -21,7 +21,7 @@
 
 Any game works, with or without a launcher. OpenGameBar recognises most by itself, and you can add or exclude any program with one click. Rules apply while the game is in front. Counter-Strike 2 also reports by itself whether you are alive. Other games can do the same through a [small open interface](AGENTS.md#other-games).
 
-OpenGameBar never injects into a game, reads its memory or sends input to it. The overlay is an ordinary window, so run the game borderless. No tool can promise how an anti-cheat will judge it.
+OpenGameBar never injects into a game, reads its memory or sends input to it. Shortcuts only listen: there are no macros, no snap tap and no remapped game keys. The overlay is an ordinary window, so run the game borderless. No tool can promise how an anti-cheat will judge it.
 
 ## Install
 

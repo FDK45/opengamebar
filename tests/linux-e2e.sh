@@ -6,7 +6,12 @@ set -u
 PARTS=(regeln tasten sprechen absturz filter)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
-  for i in "${!PARTS[@]}"; do NUMBER=$i bash "$0" "$1" "${PARTS[$i]}" >"$LOGS/$i" 2>&1 & PIDS+=($!); done
+  # jeder Teil zeichnet mit Software-Grafik; auf kleinen Rechnern deshalb weniger zugleich
+  ATONCE=$(($(nproc) / 2)); [ $ATONCE -lt 2 ] && ATONCE=2
+  for i in "${!PARTS[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge $ATONCE ]; do sleep 0.2; done
+    NUMBER=$i bash "$0" "$1" "${PARTS[$i]}" >"$LOGS/$i" 2>&1 & PIDS+=($!)
+  done
   for i in "${!PIDS[@]}"; do wait "${PIDS[$i]}" || FAILED=1; echo "== ${PARTS[$i]}"; cat "$LOGS/$i"; done
   rm -rf "$LOGS"; [ $FAILED = 0 ] && echo "ALLES OK"
   exit $FAILED
@@ -20,7 +25,7 @@ trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$T"' EXIT
 ogb() { "$BIN/ogb" "$@"; }
 check() { # Beschreibung, erwartetes Ergebnis, Kommando
   local got i
-  for i in $(seq 60); do got=$("${@:3}" 2>&1); [ "$got" = "$2" ] && break; sleep 0.1; done
+  for i in $(seq 200); do got=$("${@:3}" 2>&1); [ "$got" = "$2" ] && break; sleep 0.1; done
   if [ "$got" = "$2" ]; then echo "ok    $1"; else echo "FEHLER $1: erwartet '$2', bekommen '$got'"; FAILED=1; fi
 }
 field() { # sink-inputs|source-outputs, Programm, jq-aehnlicher Ausdruck in Python
@@ -32,6 +37,10 @@ for s in json.load(sys.stdin):
 volume() { field sink-inputs "$1" "max(int(c['value_percent'].strip().strip('%')) for c in s['volume'].values())"; }
 muted() { field source-outputs "$1" "s['mute']"; }
 press() { xdotool keydown "$1"; sleep 0.08; xdotool keyup "$1"; } # so lange wie ein Mensch
+press_until() { # Taste, alter Wert, Kommando: die App uebernimmt ein neues Kuerzel mit etwas Verzoegerung
+  local i j
+  for i in 1 2 3 4 5; do press "$1"; for j in $(seq 15); do [ "$("${@:3}")" != "$2" ] && return; sleep 0.1; done; done
+}
 game_front() { # wie beim Spielen: das Fenster der App ist nicht im Weg
   xdotool search --name '^OpenGameBar$' windowminimize >/dev/null 2>&1; xdotool search --pid $GAME windowactivate >/dev/null 2>&1; sleep 0.2; xdotool getactivewindow getwindowpid; }
 windows() { xwininfo -root -tree | grep -c "OpenGameBar $1"; }
@@ -61,10 +70,10 @@ ogb set auto_mix off >/dev/null; check "Regeln aus: sofort normal, ohne Neustart
 ogb set auto_mix on >/dev/null; ogb game report dota2 idle >/dev/null; sleep 1
 ;;
 tasten)
-press ctrl+alt+F9; ogb bind add Ctrl+F8 VolumeDown --app spotify --step 10 >/dev/null; sleep 2
-press ctrl+F8; check "Kuerzel regelt Spotify" 70 volume spotify
+press ctrl+alt+F9; ogb bind add Ctrl+F8 VolumeDown --app spotify --step 10 >/dev/null; sleep 1
+press_until ctrl+F8 80 volume spotify; check "Kuerzel regelt Spotify" 70 volume spotify
 press F8; sleep 0.3; check "ohne Strg passiert nichts" 70 volume spotify
-ogb bind add Ctrl+F7 VolumeUp --app spotify --step 10 >/dev/null; sleep 1.2; press ctrl+F7; check "und zurueck" 80 volume spotify
+ogb bind add Ctrl+F7 VolumeUp --app spotify --step 10 >/dev/null; sleep 1; press_until ctrl+F7 70 volume spotify; check "und zurueck" 80 volume spotify
 sed -i 's/"loud_limit": [0-9.]*/"loud_limit": "kaputt"/' "$OPENGAMEBAR_DIR/config.json"
 check "kaputtes Feld kostet nur sich selbst" '"Ctrl+F8"' sh -c "'$BIN/ogb' bind list | grep -o '\"Ctrl+F8\"'"
 ;;

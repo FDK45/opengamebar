@@ -3,7 +3,7 @@ use super::{ICON_SIZE, Native, Usage, icon};
 use crate::config::{ALT, Binding, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::Media::Control::*;
@@ -574,6 +574,31 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+fn write_shortcut(shortcut: &Path, program: &Path) -> windows::core::Result<()> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(&HSTRING::from(program))?;
+        link.SetWorkingDirectory(&HSTRING::from(program.parent().unwrap_or(program)))?;
+        link.cast::<IPersistFile>()?.Save(&HSTRING::from(shortcut), true)
+    }
+}
+
+pub fn set_menu_entry(on: bool) {
+    // eigener Thread, weil COM je Thread eingerichtet wird und das Fenster es anders braucht
+    std::thread::spawn(move || {
+        init_thread();
+        let Ok(folder) = (unsafe { SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None) }) else { return };
+        let path = unsafe { folder.to_string() };
+        unsafe { CoTaskMemFree(Some(folder.0 as *const _)) };
+        let Ok(shortcut) = path.map(|p| PathBuf::from(p).join("OpenGameBar.lnk")) else { return };
+        if !on {
+            let _ = std::fs::remove_file(shortcut);
+        } else if let Ok(program) = std::env::current_exe() {
+            let _ = write_shortcut(&shortcut, &program);
+        }
+    });
+}
+
 pub fn steam_path() -> Option<String> {
     let mut buffer = [0u16; 512];
     let mut size = size_of_val(&buffer) as u32;
@@ -592,4 +617,25 @@ pub fn beep(frequency: u32, millis: u32) {
 pub(super) fn capture_monitor() -> (HMONITOR, Option<RECT>) {
     let monitor = game_monitor();
     (monitor, monitor_rect(monitor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_menu_entry_opens_the_program() {
+        init_thread();
+        let shortcut = std::env::temp_dir().join(format!("opengamebar-test-{}.lnk", std::process::id()));
+        let program = std::env::current_exe().unwrap();
+        write_shortcut(&shortcut, &program).unwrap();
+        let mut found = [0u16; 512];
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            link.cast::<IPersistFile>().unwrap().Load(&HSTRING::from(shortcut.as_path()), STGM_READ).unwrap();
+            link.GetPath(&mut found, std::ptr::null_mut(), 0).unwrap();
+        }
+        let _ = std::fs::remove_file(shortcut);
+        assert_eq!(String::from_utf16_lossy(&found).trim_end_matches('\0').to_lowercase(), program.display().to_string().to_lowercase());
+    }
 }

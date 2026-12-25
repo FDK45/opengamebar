@@ -95,6 +95,7 @@ pub const OPTIONS: &[Opt] = &[
     ),
     opt("language", Kind::Choice(&["auto", "en", "de"]), "Language of the app; auto follows the system."),
     opt("theme", Kind::Choice(&["auto", "light", "dark"]), "Appearance; auto follows the system."),
+    opt("menu_entry", Kind::Switch, "Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts."),
     opt("auto_update", Kind::Switch, "Look for a new version on GitHub every six hours, never during a game, and install it for the next start."),
     opt("close_to_tray", Kind::Switch, "Keep running next to the clock when the window is closed (Windows only)."),
     opt("bindings", Kind::Special("Use `bind list`, `bind add`, `bind remove`, `bind enable` and `bind disable`."), "Keyboard, mouse and volume wheel shortcuts."),

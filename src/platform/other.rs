@@ -102,6 +102,7 @@ pub fn autostart() -> bool {
     false
 }
 pub fn set_autostart(_: bool) {}
+pub fn set_menu_entry(_: bool) {}
 pub fn beep(_: u32, _: u32) {}
 pub fn open_folder(_: bool) {}
 pub fn remove_tray() {}

@@ -293,6 +293,8 @@ pub struct Config {
     pub auto_mix: bool,
     /// Neue Versionen von selbst laden
     pub auto_update: bool,
+    /// Eintrag im Startmenue
+    pub menu_entry: bool,
     /// Spiel gleich gut hoerbar halten, waehrend jemand spricht
     pub balance: bool,
     /// Regeln fuer alle Spiele
@@ -360,6 +362,7 @@ impl Default for Config {
             voice: 0x56,
             auto_mix: true,
             auto_update: true,
+            menu_entry: true,
             balance: false,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),

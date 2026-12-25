@@ -583,6 +583,26 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+pub fn set_menu_entry(on: bool) {
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
+    let (entry, icon) = (data.join("applications/opengamebar.desktop"), data.join("icons/hicolor/scalable/apps/opengamebar.svg"));
+    if !on {
+        let _ = std::fs::remove_file(entry);
+        let _ = std::fs::remove_file(icon);
+    } else if let Ok(program) = std::env::current_exe() {
+        for (path, text) in [(&icon, include_str!("../../docs/logo.svg").to_string()), (&entry, menu_entry(&program.display().to_string()))] {
+            let _ = std::fs::create_dir_all(path.parent().unwrap_or(path));
+            let _ = std::fs::write(path, text);
+        }
+    }
+}
+
+fn menu_entry(program: &str) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=OpenGameBar\nComment=Everything around your game\nComment[de]=Alles rund um dein Spiel\nExec=\"{program}\"\nIcon=opengamebar\nCategories=Game;Utility;\n"
+    )
+}
+
 pub fn steam_path() -> Option<String> {
     [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
         .iter()
@@ -628,6 +648,12 @@ pub fn glass(_: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_entry_starts_the_program_and_has_an_icon() {
+        let text = super::menu_entry("/opt/open game bar/opengamebar");
+        assert!(text.contains("\nExec=\"/opt/open game bar/opengamebar\"\n") && text.contains("\nIcon=opengamebar\n"));
+    }
 
     #[test]
     fn liest_pactl() {

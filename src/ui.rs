@@ -89,6 +89,10 @@ struct App {
 pub fn run() -> eframe::Result {
     let config = Config::load();
     i18n::set(&config.language);
+    // der Ordner kann umgezogen sein; Tests und Entwicklung lassen das Startmenue in Ruhe
+    if !cfg!(debug_assertions) && std::env::var_os("OPENGAMEBAR_DIR").is_none() {
+        platform::set_menu_entry(config.menu_entry);
+    }
     let tray = std::env::args().any(|a| a == "--tray");
     let state: State = Arc::new(Mutex::new(Shared { config, live: Live::default() }));
     let (sender, events) = channel();
@@ -1149,6 +1153,11 @@ impl App {
                     }
                 },
             );
+            row(ui, tr("Show in the start menu", "Im Startmenü anzeigen"), "", |ui| {
+                if switch(ui, &mut c.menu_entry, tr("Start menu", "Startmenü")).changed() {
+                    platform::set_menu_entry(c.menu_entry);
+                }
+            });
             if platform::TRAY {
                 row(
                     ui,

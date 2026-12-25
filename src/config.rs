@@ -124,15 +124,18 @@ pub enum When {
     SomeoneTalks,
     /// Man spricht selbst
     ITalk,
+    /// Jemand spricht, man selbst oder andere
+    AnyoneTalks,
 }
 
 impl When {
-    pub const ALL: [When; 3] = [When::Playing, When::SomeoneTalks, When::ITalk];
+    pub const ALL: [When; 4] = [When::Playing, When::AnyoneTalks, When::SomeoneTalks, When::ITalk];
 
     pub fn name(self) -> &'static str {
         match self {
             When::Playing => tr("I am playing a round", "ich in der Runde lebe"),
-            When::SomeoneTalks => tr("someone talks in voice chat", "jemand im Voice-Chat spricht"),
+            When::AnyoneTalks => tr("anyone talks, me or others", "jemand spricht, ich oder andere"),
+            When::SomeoneTalks => tr("others talk in voice chat", "andere im Voice-Chat sprechen"),
             When::ITalk => tr("I am talking", "ich spreche"),
         }
     }
@@ -198,20 +201,20 @@ impl Preset {
 
     pub fn detail(self) -> &'static str {
         match self {
-            Preset::Standard => tr("Music gets quieter in the round and when someone talks", "Musik wird leiser in der Runde und wenn jemand spricht"),
+            Preset::Standard => tr("Music gets quieter in the round and when you or others talk", "Musik wird leiser in der Runde und wenn du oder andere sprechen"),
             Preset::Focus => tr("Music pauses while you are alive", "Musik pausiert, solange du lebst"),
             Preset::Relaxed => tr("Music only gets a bit quieter in the round", "Musik wird in der Runde nur etwas leiser"),
-            Preset::Friends => tr("Music gets quieter whenever anyone talks, you included", "Musik wird leiser, sobald jemand spricht, auch du selbst"),
+            Preset::Friends => tr("Music only gets quieter while you or others talk", "Musik wird nur leiser, solange du oder andere sprechen"),
         }
     }
 
     pub fn rules(self) -> Vec<Rule> {
         let music = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
         match self {
-            Preset::Standard => vec![music(When::Playing, 40), music(When::SomeoneTalks, 40)],
-            Preset::Focus => vec![music(When::Playing, 0), music(When::SomeoneTalks, 40)],
+            Preset::Standard => vec![music(When::Playing, 40), music(When::AnyoneTalks, 40)],
+            Preset::Focus => vec![music(When::Playing, 0), music(When::AnyoneTalks, 40)],
             Preset::Relaxed => vec![music(When::Playing, 65)],
-            Preset::Friends => vec![music(When::SomeoneTalks, 30), music(When::ITalk, 30)],
+            Preset::Friends => vec![music(When::AnyoneTalks, 30)],
         }
     }
 }
@@ -275,6 +278,11 @@ impl Part {
     }
 
     /// Bausteine, die es nur bei einem Ereignis gibt
+    /// Ohne Spiel im Vordergrund stoert es nur
+    pub fn only_in_game(self) -> bool {
+        matches!(self, Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
+    }
+
     pub fn has_always(self) -> bool {
         matches!(self, Part::Volume | Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
     }
@@ -293,6 +301,8 @@ pub struct Config {
     pub bindings: Vec<Binding>,
     /// Sprachtaste in CS2; ein gehaltener Zustand, deshalb kein normales Kuerzel
     pub voice: u32,
+    /// Sprachtaste aus den Einstellungen des Spiels lesen, soweit bekannt; sonst gilt `voice`
+    pub voice_from_game: bool,
     /// Hauptschalter fuer alle Mix-Regeln
     pub auto_mix: bool,
     /// Neue Versionen von selbst laden
@@ -333,6 +343,8 @@ pub struct Config {
     pub loud_growth: f32,
     pub overlay: bool,
     /// Reihenfolge von oben nach unten
+    /// Titel, Voice-Chat und Leistung nur ueber Spielen zeigen, nicht auf dem Desktop
+    pub overlay_only_in_game: bool,
     pub overlay_items: Vec<Item>,
     /// 0-5: oben links/mitte/rechts, unten links/mitte/rechts
     pub overlay_anchor: u8,
@@ -346,6 +358,8 @@ pub struct Config {
     pub language: String,
     pub theme: String,
     pub close_to_tray: bool,
+    /// Der Hinweis auf das Symbol neben der Uhr kam schon
+    pub tray_explained: bool,
     pub gsi_token: String,
 }
 
@@ -354,7 +368,7 @@ impl Default for Config {
         // Das Lautstaerkerad braucht einen Tastatur-Hook. Der soll nicht ungefragt laufen.
         let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
-            version: 1,
+            version: 2,
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
@@ -366,6 +380,7 @@ impl Default for Config {
                 Binding::new(ALT, 0x79, Action::Record, "", 5, false),
             ],
             voice: 0x56,
+            voice_from_game: true,
             auto_mix: true,
             auto_update: true,
             menu_entry: true,
@@ -390,6 +405,7 @@ impl Default for Config {
             loud_limit: 1.0,
             loud_growth: 8.0,
             overlay: true,
+            overlay_only_in_game: true,
             overlay_items: Part::ALL.map(|part| Item { part, show: if matches!(part, Part::Discord | Part::Performance) { Show::Off } else { Show::Events } }).into(),
             overlay_anchor: 0,
             overlay_margin: 24.0,
@@ -399,6 +415,7 @@ impl Default for Config {
             language: "auto".into(),
             theme: "auto".into(),
             close_to_tray: true,
+            tray_explained: false,
             gsi_token: String::new(),
         }
     }
@@ -419,7 +436,28 @@ impl Config {
         }
         let mut config: Config = serde_json::from_value(merged).ok()?;
         config.clamp();
+        if config.version < 2 {
+            config.join_talk_rules();
+        }
+        config.version = 2;
         Some(config)
+    }
+
+    /// Bis 0.1.0 hatten die Vorgaben eigene Regeln fuer andere und fuer einen selbst. Wer sie nie
+    /// geaendert hat, bekommt die gemeinsame; eigene Regeln bleiben, wie sie sind.
+    fn join_talk_rules(&mut self) {
+        for rules in std::iter::once(&mut self.rules).chain(self.game_rules.values_mut()) {
+            let old = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
+            for (preset, before) in [
+                (Preset::Standard, vec![old(When::Playing, 40), old(When::SomeoneTalks, 40)]),
+                (Preset::Focus, vec![old(When::Playing, 0), old(When::SomeoneTalks, 40)]),
+                (Preset::Friends, vec![old(When::SomeoneTalks, 30), old(When::ITalk, 30)]),
+            ] {
+                if *rules == before {
+                    *rules = preset.rules();
+                }
+            }
+        }
     }
 
     pub fn clamp(&mut self) {
@@ -494,7 +532,9 @@ impl Config {
 
     /// Braucht irgendeine aktive Regel diesen Ausloeser?
     pub fn needs(&self, when: When) -> bool {
-        self.balance && when != When::Playing || self.auto_mix && self.rules.iter().chain(self.game_rules.values().flatten()).any(|r| r.enabled && r.when == when)
+        self.balance && when != When::Playing
+            || self.auto_mix
+                && self.rules.iter().chain(self.game_rules.values().flatten()).any(|r| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when != When::Playing))
     }
 
     pub fn load() -> Self {
@@ -625,6 +665,16 @@ mod tests {
     }
 
     #[test]
+    fn untouched_presets_from_0_1_0_get_the_joint_talk_rule() {
+        let rule = |when: &str, percent: u8| format!(r#"{{"enabled": true, "when": "{when}", "app": "spotify", "percent": {percent}, "only": "Anytime"}}"#);
+        let load = |version: u32, a: String, b: String| Config::from_json(&format!(r#"{{"version": {version}, "rules": [{a}, {b}]}}"#)).unwrap().rules;
+        assert_eq!(load(1, rule("Playing", 40), rule("SomeoneTalks", 40)), Preset::Standard.rules());
+        assert_eq!(load(1, rule("SomeoneTalks", 30), rule("ITalk", 30)), Preset::Friends.rules());
+        assert_eq!(load(1, rule("Playing", 40), rule("SomeoneTalks", 50))[1].when, When::SomeoneTalks, "eigene Werte bleiben");
+        assert_eq!(load(2, rule("Playing", 40), rule("SomeoneTalks", 40))[1].when, When::SomeoneTalks, "getrennt gewollt bleibt getrennt");
+    }
+
+    #[test]
     fn rules_and_shortcuts_follow_the_music_player() {
         // eine Datei aus 0.1.0 nennt noch Spotify
         let mut c = Config { rules: vec![Rule::new(When::Playing, "spotify", 0, Only::Anytime)], ..Config::default() };
@@ -684,7 +734,7 @@ mod tests {
         assert_eq!(c.rules_for(Some("cs2")), Preset::Friends.rules());
         assert_eq!(c.rules_for(Some("dota2")), Preset::Standard.rules());
         assert_eq!(c.rules_for(None), Preset::Standard.rules());
-        assert!(c.needs(When::ITalk) && !Config::default().needs(When::ITalk));
+        assert!(c.needs(When::ITalk) && !Config { rules: Preset::Relaxed.rules(), ..Config::default() }.needs(When::ITalk));
     }
 
     #[test]

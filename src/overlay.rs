@@ -57,7 +57,8 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
 
 impl Content {
     pub fn new(config: &Config, live: &Live) -> Self {
-        let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off).filter_map(|item| {
+        let playing = live.situation.in_game || live.situation.playing || !config.overlay_only_in_game;
+        let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off && (playing || !i.part.only_in_game())).filter_map(|item| {
             let always = item.show == Show::Always;
             match item.part {
                 Part::Loud => (live.alarm > 0.0).then(|| {
@@ -111,6 +112,7 @@ impl Content {
             volume_event: Some((volume, now)),
             track_event: Some((track.clone(), now)),
             track: Some(track),
+            situation: crate::rules::Situation { in_game: true, ..Default::default() },
             teamspeak: Link::Online(Status { talking: vec!["Anna".into()], ..Status::default() }),
             discord: Some(true),
             recording: Some(now),
@@ -238,6 +240,9 @@ fn paint_glow(ui: &Ui, g: Glow) {
 
 // ---------------------------------------------------------------- Fenster
 
+const OVERLAY: &str = "OpenGameBar Overlay";
+const GLOW: &str = "OpenGameBar Warning";
+
 fn window(title: &str, rect: Rect) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_title(title)
@@ -248,6 +253,7 @@ fn window(title: &str, rect: Rect) -> ViewportBuilder {
         .with_always_on_top()
         .with_mouse_passthrough(true)
         .with_taskbar(false)
+        .with_has_shadow(false)
         .with_active(false)
         .with_resizable(false)
         .with_window_type(egui::X11WindowType::Notification)
@@ -312,8 +318,9 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
         // ein Pixel weniger, damit Windows es nicht als Vollbild behandelt
         let pixels = Rect::from_min_size(screen.min, screen.size() - vec2(0.0, 1.0));
         let state = state.clone();
-        ctx.show_viewport_deferred(ViewportId::from_hash_of("glow"), window("OpenGameBar Warning", pixels / dpi), move |ui, _| {
+        ctx.show_viewport_deferred(ViewportId::from_hash_of("glow"), window(GLOW, pixels / dpi), move |ui, _| {
             fit(ui, pixels, dpi);
+            platform::no_frame(GLOW);
             let (level, since, strength) = {
                 let s = lock(&state);
                 match preview {
@@ -335,8 +342,9 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
         config.overlay_scale *= shrink;
         let align = [Align::Min, Align::Center, Align::Max][(config.overlay_anchor % 3) as usize];
         let bottom = config.overlay_anchor >= 3;
-        ctx.show_viewport_deferred(ViewportId::from_hash_of("overlay"), window("OpenGameBar Overlay", pixels / dpi), move |ui, _| {
+        ctx.show_viewport_deferred(ViewportId::from_hash_of("overlay"), window(OVERLAY, pixels / dpi), move |ui, _| {
             fit(ui, pixels, dpi);
+            platform::no_frame(OVERLAY);
             let layout = if bottom { Layout::bottom_up(align) } else { Layout::top_down(align) };
             ui.with_layout(layout, |ui| content.show(ui, &config));
         });
@@ -408,6 +416,19 @@ mod tests {
     }
 
     #[test]
+    fn on_the_desktop_only_what_concerns_the_user_right_now() {
+        let track = Track { title: "Song".into(), artist: "Band".into(), playing: true };
+        let mut live = Live { track_event: Some((track, Instant::now())), muted_apps: vec!["Discord".into()], ..Live::default() };
+        let mut config = Config::default();
+        assert_eq!(Content::new(&config, &live).0.len(), 1);
+        live.situation.in_game = true;
+        assert_eq!(Content::new(&config, &live).0.len(), 2);
+        live.situation.in_game = false;
+        config.overlay_only_in_game = false;
+        assert_eq!(Content::new(&config, &live).0.len(), 2);
+    }
+
+    #[test]
     fn auswahl_und_reihenfolge_bestimmen_den_inhalt() {
         crate::i18n::set("en");
         let mut config = Config::default();
@@ -421,7 +442,7 @@ mod tests {
 
     #[test]
     fn teamspeak_nur_wenn_es_etwas_gibt() {
-        let online = |mic_muted, talking: &[&str]| Link::Online(Status { mic_muted, sound_muted: false, talking: talking.iter().map(|s| s.to_string()).collect() });
+        let online = |mic_muted, talking: &[&str]| Link::Online(Status { mic_muted, sound_muted: false, i_talk: false, talking: talking.iter().map(|s| s.to_string()).collect() });
         assert!(teamspeak(&online(false, &[]), false).is_none());
         assert!(teamspeak(&online(false, &[]), true).is_some());
         assert!(teamspeak(&online(true, &[]), false).is_some());

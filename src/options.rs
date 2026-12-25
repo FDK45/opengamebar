@@ -54,6 +54,7 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Mute the CS2 music kits while the music player is running (bomb and 10-second music stay). Works through a config file: the user adds the CS2 launch option `+exec opengamebar_music` once in Steam.",
     ),
+    opt("tray_explained", Kind::Special("Managed by OpenGameBar."), "The hint about the icon next to the clock was shown."),
     opt("cs2_kits_saved", Kind::Special("Managed by OpenGameBar."), "The music kit volumes the user had before."),
     opt(
         "games",
@@ -71,6 +72,7 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Remove fans, typing, blowing and whistling from the microphone. On Windows the user must install a virtual audio cable such as VB-CABLE first. Voice chats then have to use the microphone named CABLE Output (Windows) or OpenGameBar Microphone (Linux).",
     ),
+    opt("voice_from_game", Kind::Switch, "Read the in-game voice key from the settings of the game, if OpenGameBar knows how (CS2). Otherwise `voice` applies."),
     opt("microphone", Kind::Text, "Name of the real microphone, used by the noise filter and the loudness warning. Empty: the system default. Windows only."),
     opt("mute_on_claude", Kind::Switch, "Mute the programs in mute_apps also while the Claude app uses the microphone."),
     opt("warn_loud", Kind::Switch, "Warn when the player talks too loudly for the room. Only possible after the user calibrated their voice in the app."),
@@ -84,6 +86,7 @@ pub const OPTIONS: &[Opt] = &[
     opt("flash_strength", Kind::Number(0.2, 1.0), "How opaque the glow may get."),
     opt("warn_beep", Kind::Switch, "Also play a short beep for the loudness warning."),
     opt("overlay", Kind::Switch, "Show the in-game overlay at all."),
+    opt("overlay_only_in_game", Kind::Switch, "Show song, voice chat and performance only over games, not on the desktop. Warnings, muting and volume always show."),
     opt(
         "overlay_items",
         Kind::Special("Use `overlay list`, `overlay set <part> <off|events|always>` and `overlay move <part> <position>`."),

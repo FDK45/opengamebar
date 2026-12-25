@@ -17,7 +17,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   bind remove|enable|disable <keys>
   rule [--game <process>] list      general rules, or those of one game
   rule preset <Standard|Focus|Relaxed|Friends>
-  rule add <Playing|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
+  rule add <Playing|AnyoneTalks|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
   rule remove|enable|disable <number from rule list>
   rule --game <process> reset       use the general rules for this game again
   game list

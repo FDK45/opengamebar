@@ -86,6 +86,10 @@ struct App {
     shots: usize,
 }
 
+const NAVIGATION: f32 = 188.0;
+/// Zeilen, die laenger werden, liest man schlechter
+const CONTENT: f32 = 760.0;
+
 pub fn run() -> eframe::Result {
     let config = Config::load();
     i18n::set(&config.language);
@@ -104,6 +108,9 @@ pub fn run() -> eframe::Result {
         viewport: ViewportBuilder::default()
             .with_inner_size([940.0, 700.0])
             .with_min_inner_size([760.0, 480.0])
+            // breiter gaebe es nur leere Flaeche; hoeher zeigt mehr
+            .with_max_inner_size([NAVIGATION + CONTENT + 66.0, 4000.0])
+            .with_maximize_button(false)
             .with_icon(icon)
             .with_transparent(true)
             .with_visible(!tray || !platform::TRAY),
@@ -1363,7 +1370,7 @@ impl eframe::App for App {
         self.demo(s);
         // Mica scheint nur ganz leicht durch, der Inhalt bleibt immer auf festem Grund
         let side = if self.glass == Some(true) { p.back.gamma_multiply(0.72) } else { p.surface };
-        egui::Panel::left("navigation").exact_size(188.0).resizable(false).show_separator_line(false).frame(Frame::new().fill(side).inner_margin(Margin::same(12))).show(
+        egui::Panel::left("navigation").exact_size(NAVIGATION).resizable(false).show_separator_line(false).frame(Frame::new().fill(side).inner_margin(Margin::same(12))).show(
             ui,
             |ui| {
                 ui.add_space(4.0);
@@ -1393,7 +1400,7 @@ impl eframe::App for App {
         );
         egui::CentralPanel::default().frame(Frame::new().fill(p.back).inner_margin(Margin::symmetric(28, 22))).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width((ui.available_width() - 10.0).min(760.0));
+                ui.set_max_width((ui.available_width() - 10.0).min(CONTENT));
                 ui.label(bold(self.page.name(), 24.0));
                 if s.live.stopped {
                     ui.label(

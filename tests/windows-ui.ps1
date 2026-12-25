@@ -13,6 +13,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool p);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
 }
 '@
@@ -44,6 +45,8 @@ Test-That 'the window opens' { Test-Shown (Get-Main) }
 Test-That 'the tray icon is there' { (Get-Tray) -ne [IntPtr]::Zero }
 Start-Sleep 2; Get-Picture 'window' | Out-Null
 if ($process.HasExited) { Get-Content $log; throw "the app ended by itself with $($process.ExitCode)" }
+[void][Win]::MoveWindow((Get-Main), 0, 0, 5000, 600, $true)
+Test-That 'the window does not get wider than its content' { $r = [Win+Rect]::new(); [void][Win]::GetWindowRect((Get-Main), [ref]$r); $r.Right - $r.Left -lt 1060 }
 [void][Win]::PostMessage((Get-Main), 0x10, 0, 0)
 Test-That 'closing hides the window' { -not (Test-Shown (Get-Main)) }
 Test-That 'and the app keeps running' { -not $process.HasExited }
@@ -70,15 +73,17 @@ Test-That 'the overlay does not take the focus' { [Win]::GetForegroundWindow() -
 Test-That 'clicks go through the overlay' { ([Win]::GetWindowLong((Get-Overlay), -20) -band 0x20) -ne 0 }
 $r = [Win+Rect]::new(); [void][Win]::GetWindowRect((Get-Overlay), [ref]$r)
 # only the content may be visible, no frame around the empty rest of the window
-$rows = 0; $edges = 0
+$rows = 0; $blocks = 0; $inside = $false
 foreach ($y in ([Math]::Max(0, $r.Top - 4))..([Math]::Min($picture.Height, $r.Bottom + 4) - 1)) {
   $dark = 0
   foreach ($x in $r.Left..($r.Right - 1)) { if ($x -ge 0 -and $x -lt $picture.Width -and $picture.GetPixel($x, $y).GetBrightness() -lt 0.97) { $dark++ } }
-  if ($dark -gt 0) { $rows++ }
+  if ($dark -gt 0) { $rows++; if (-not $inside) { $blocks++ } }
+  $inside = $dark -gt 0
 }
-"        overlay window $($r.Right - $r.Left) x $($r.Bottom - $r.Top), $rows rows painted"
+"        overlay window $($r.Right - $r.Left) x $($r.Bottom - $r.Top), $rows rows painted in $blocks block(s)"
 Test-That 'the overlay shows its content' { $rows -gt 15 }
 Test-That 'and no frame around the empty rest' { $rows -lt ($r.Bottom - $r.Top) / 2 }
+Test-That 'not even a line' { $blocks -eq 1 }
 & $ogb overlay set Performance off | Out-Null
 Test-That 'the overlay goes away' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
 $game.Close()

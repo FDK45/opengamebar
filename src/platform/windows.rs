@@ -601,6 +601,13 @@ pub fn no_frame(title: &str) {
         {
             let _ = DwmSetWindowAttribute(window, what, &value as *const u32 as *const _, 4);
         }
+        // winit laesst auch rahmenlosen Fenstern den Stil eines Rahmens; oben bliebe eine feine Linie
+        let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER).0 as i32;
+        let style = GetWindowLongW(window, GWL_STYLE);
+        if style & frame != 0 {
+            SetWindowLongW(window, GWL_STYLE, style & !frame | WS_POPUP.0 as i32);
+            let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
     }
 }
 

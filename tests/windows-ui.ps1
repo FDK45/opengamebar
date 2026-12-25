@@ -19,6 +19,7 @@ public static class Win {
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $app = Resolve-Path "$Programs/opengamebar.exe"; $ogb = Resolve-Path "$Programs/ogb.exe"
 $env:OPENGAMEBAR_DIR = Join-Path ([IO.Path]::GetTempPath()) "ogb-$PID"; New-Item -ItemType Directory $env:OPENGAMEBAR_DIR | Out-Null
+$env:GALLIUM_DRIVER = 'llvmpipe' # Mesa on the processor
 $script:failed = 0
 function Test-That($name, [scriptblock]$ok) {
   foreach ($i in 1..100) { if (& $ok) { "ok      $name"; return }; Start-Sleep -Milliseconds 100 }
@@ -35,12 +36,14 @@ function Get-Picture($name) {
   $picture.Save((Join-Path (Resolve-Path $Pictures) "$name.png")); $picture
 }
 & $ogb set language en theme dark overlay_only_in_game off | Out-Null
-& $ogb set | Out-Null
 
-$process = Start-Process $app -PassThru
+$log = Join-Path (Resolve-Path $Pictures) 'app.log'
+$process = Start-Process $app -PassThru -RedirectStandardError $log
+$null = $process.Handle # otherwise the exit code is lost
 Test-That 'the window opens' { Test-Shown (Get-Main) }
 Test-That 'the tray icon is there' { (Get-Tray) -ne [IntPtr]::Zero }
 Start-Sleep 2; Get-Picture 'window' | Out-Null
+if ($process.HasExited) { Get-Content $log; throw "the app ended by itself with $($process.ExitCode)" }
 [void][Win]::PostMessage((Get-Main), 0x10, 0, 0)
 Test-That 'closing hides the window' { -not (Test-Shown (Get-Main)) }
 Test-That 'and the app keeps running' { -not $process.HasExited }
@@ -84,6 +87,7 @@ $game.Close()
 Test-That 'quits cleanly while hidden' { $process.HasExited }
 Test-That 'without an error' { $process.ExitCode -eq 0 }
 if (-not $process.HasExited) { $process.Kill() }
+Get-Content $log
 Remove-Item -Recurse -Force $env:OPENGAMEBAR_DIR
 if ($script:failed) { throw "$script:failed failed" }
 'ALL OK'

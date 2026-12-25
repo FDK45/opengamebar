@@ -438,6 +438,8 @@ impl Config {
         config.clamp();
         if config.version < 2 {
             config.join_talk_rules();
+            // eine selbst gewaehlte Sprachtaste bleibt gueltig
+            config.voice_from_game = config.voice == Config::default().voice;
         }
         config.version = 2;
         Some(config)
@@ -701,6 +703,9 @@ mod tests {
     #[test]
     fn ein_kaputtes_feld_kostet_nicht_alles() {
         let config = Config::from_json(r#"{"voice": 66, "loud_limit": "kaputt", "unbekannt": 1, "mute_apps": ["discord"]}"#).unwrap();
+        assert!(config.voice_from_game);
+        assert!(!Config::from_json(r#"{"version": 1, "voice": 66}"#).unwrap().voice_from_game, "own key from 0.1.0 stays");
+        assert!(Config::from_json(r#"{"version": 1}"#).unwrap().voice_from_game);
         assert_eq!((config.voice, config.loud_limit, config.mute_apps.len()), (66, 1.0, 1));
         assert!(Config::from_json("{abgeschnitten").is_none());
     }

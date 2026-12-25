@@ -519,6 +519,14 @@ fn add_tray_icon(window: HWND) {
     }
 }
 
+/// Meldung, wenn es kein eigenes Fenster gibt. Beim Entwickeln und im Test reicht die Konsole.
+pub fn fatal(text: &str) {
+    eprintln!("{text}");
+    if !cfg!(debug_assertions) {
+        unsafe { MessageBoxW(None, &HSTRING::from(text), w!("OpenGameBar"), MB_OK | MB_ICONERROR) };
+    }
+}
+
 /// Kurzer Hinweis am Symbol neben der Uhr
 pub fn tray_hint(title: &str, text: &str) {
     let window = WINDOW.load(Ordering::Relaxed);

@@ -70,6 +70,8 @@ pub struct Live {
     pub discord: Option<bool>,
     /// Programme, die gerade ein Mikrofon offen haben
     pub mic_apps: Vec<String>,
+    /// Ein Voice-Chat hoert gerade wirklich zu, nicht nur geoeffnet
+    pub chatting: bool,
     pub muted_apps: Vec<String>,
     pub mute_reason: String,
     /// Tasten, die gerade als Sprachtaste im Spiel gelten
@@ -421,11 +423,11 @@ impl Engine {
         let now = Instant::now();
         let (calibration, chatting) = {
             let live = &lock(&self.state).live;
-            (live.calibration, !live.mic_apps.is_empty())
+            (live.calibration, live.chatting)
         };
         // fuer die Sprech-Regeln nur mithoeren, solange ohnehin ein Voice-Chat das Mikrofon benutzt
         let needed = config.warn_loud || config.needs(When::ITalk) && chatting || calibration.is_some();
-        if !needed || self.heard != config.microphone {
+        if !needed || self.stream.is_some() && self.heard != config.microphone {
             self.stream = None;
         } else if self.stream.is_none() && now >= self.retry.0 {
             match voice::listen(&config.microphone, self.messages.0.clone()) {
@@ -720,7 +722,7 @@ impl Engine {
         let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
         let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
         let mut kits_at = Instant::now();
-        let mut keys_at: Option<Instant> = None;
+        let mut keys_at: Option<(Instant, u32, bool)> = None;
         let mut claude = false;
         let mut was_muting = false;
 
@@ -818,8 +820,8 @@ impl Engine {
             let last = report.as_ref().map(|(r, _)| r);
             // auch nach Alt+Tab ist das zuletzt gesehene Spiel gemeint
             game = last.map(|r| r.game.clone()).or(in_game.then(|| front.clone())).or(game);
-            if keys_at.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
-                keys_at = Some(Instant::now());
+            if keys_at.is_none_or(|(t, key, from_game)| t.elapsed() > Duration::from_secs(5) || (key, from_game) != (config.voice, config.voice_from_game)) {
+                keys_at = Some((Instant::now(), config.voice, config.voice_from_game));
                 let known = games::ALL.iter().find(|g| config.voice_from_game && game.as_deref().is_none_or(|now| now == g.process) && (g.installed)());
                 let keys = known.map(|g| (g.voice_keys)()).filter(|k| !k.is_empty()).unwrap_or_else(|| Some(config.voice).filter(|k| *k != 0).into_iter().collect());
                 lock(&state).live.voice_keys = keys;
@@ -876,6 +878,7 @@ impl Engine {
                 apps.sort_by(|a, b| (a.app != config.music_player, &a.app).cmp(&(b.app != config.music_player, &b.app)));
                 let mics: Vec<(String, bool, bool)> = platform::sessions(true).iter().map(|s| (config::voice_app(&s.app), s.active, s.muted)).collect();
                 let discord = mics.iter().filter(|(app, active, _)| app == "discord" && *active).map(|m| m.2).reduce(|a, b| a && b);
+                let chatting = mics.iter().any(|(app, active, _)| *active && config::can_mute(app) && app != "parec");
                 let mut mic_apps: Vec<String> = mics.into_iter().map(|m| m.0).filter(|a| config::can_mute(a) && a != "parec").collect();
                 mic_apps.sort();
                 mic_apps.dedup();
@@ -899,6 +902,7 @@ impl Engine {
                 s.live.track = track;
                 s.live.discord = discord;
                 s.live.mic_apps = mic_apps;
+                s.live.chatting = chatting;
                 s.live.perf = usage;
             }
 

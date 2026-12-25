@@ -526,7 +526,7 @@ impl App {
             if let Some(i) = clash {
                 let other = &s.config.bindings[i];
                 ui.label(RichText::new(format!("{}: {}", tr("Already used, saving replaces it", "Schon belegt, Speichern ersetzt es"), other.action.name())).color(p.warning));
-            } else if b.key != 0 && b.key == s.config.voice {
+            } else if b.key != 0 && s.live.voice_keys.contains(&b.key) {
                 ui.label(RichText::new(tr("This is also your in-game voice key.", "Das ist auch deine Sprachtaste im Spiel.")).color(p.warning));
             } else if plain && !b.only_in_game {
                 ui.label(RichText::new(tr("This also triggers while you type.", "Das löst auch beim Tippen aus.")).color(p.warning));
@@ -699,6 +699,7 @@ impl App {
             Some(error) => error.as_str(),
             None if s.live.listening && s.live.speaking => tr("Hears you talking right now", "Hört dich gerade sprechen"),
             None if s.live.listening => tr("Listening, nobody is talking", "Hört zu, gerade spricht niemand"),
+            None if s.live.filter == crate::filter::Status::Running => tr("In use by the noise filter", "Wird vom Rauschfilter benutzt"),
             None => tr("Not in use. Only opened for what you turn on", "Wird nicht benutzt. Nur offen für das, was du einschaltest"),
         };
         let names = self.microphones.get_or_insert_with(crate::filter::microphones);

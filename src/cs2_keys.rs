@@ -28,7 +28,8 @@ fn bindings(text: &str) -> impl Iterator<Item = (String, &str)> {
 fn voice(default: &str, own: &str) -> Vec<u32> {
     let all: BTreeMap<String, &str> = bindings(default).chain(bindings(own)).collect();
     let talks = all.into_iter().filter(|(_, action)| action.split(';').any(|a| a.trim() == "+voicerecord"));
-    talks.filter_map(|(key, _)| key_code(&key)).collect()
+    // kennen wir eine davon nicht, gilt lieber die in OpenGameBar eingestellte Taste
+    talks.map(|(key, _)| key_code(&key)).collect::<Option<_>>().unwrap_or_default()
 }
 
 fn key_code(name: &str) -> Option<u32> {
@@ -48,8 +49,34 @@ fn key_code(name: &str) -> Option<u32> {
         "downarrow" => return Some(0x28),
         "leftarrow" => return Some(0x25),
         "rightarrow" => return Some(0x27),
+        "backspace" => return Some(0x08),
+        "tab" => return Some(0x09),
+        "enter" => return Some(0x0D),
+        "pause" => return Some(0x13),
+        "pgup" => return Some(0x21),
+        "pgdn" => return Some(0x22),
+        "end" => return Some(0x23),
+        "home" => return Some(0x24),
+        "ins" => return Some(0x2D),
+        "del" => return Some(0x2E),
+        "kp_0" | "kp_ins" => return Some(0x60),
+        "kp_1" | "kp_end" => return Some(0x61),
+        "kp_2" | "kp_downarrow" => return Some(0x62),
+        "kp_3" | "kp_pgdn" => return Some(0x63),
+        "kp_4" | "kp_leftarrow" => return Some(0x64),
+        "kp_5" => return Some(0x65),
+        "kp_6" | "kp_rightarrow" => return Some(0x66),
+        "kp_7" | "kp_home" => return Some(0x67),
+        "kp_8" | "kp_uparrow" => return Some(0x68),
+        "kp_9" | "kp_pgup" => return Some(0x69),
+        "kp_multiply" => return Some(0x6A),
+        "kp_plus" => return Some(0x6B),
+        "kp_minus" => return Some(0x6D),
+        "kp_del" => return Some(0x6E),
+        "kp_slash" | "kp_divide" => return Some(0x6F),
         name => name,
     };
+    // Buchstaben, Ziffern und F-Tasten heissen ueberall gleich; Satzzeichen haengen vom Layout ab
     crate::keys::parse_key(name).ok()
 }
 
@@ -71,6 +98,14 @@ mod tests {
         assert_eq!(voice(DEFAULT, "\t\t\"x\"\t\t\"+voicerecord\"\r\n\t\t\"MOUSE4\"\t\t\"<unbound>\"\r\n\t\t\"F5\"\t\t\"say +voicerecord\"\r\n"), [0x58]);
         assert_eq!(voice(DEFAULT, "\"v\" \"+voicerecord; slot1\""), [0x05, 0x56]);
         assert_eq!(voice(DEFAULT, "\"MOUSE4\" \"<unbound>\""), [0u32; 0]);
+        assert_eq!(voice(DEFAULT, "\"semicolon\" \"+voicerecord\""), [0u32; 0], "unknown key: use the one set in the app");
+    }
+
+    #[test]
+    fn key_names_of_the_game_do_not_depend_on_the_language() {
+        for (name, key) in [("home", 0x24), ("end", 0x23), ("backspace", 0x08), ("kp_5", 0x65), ("kp_plus", 0x6B), ("x", 0x58), ("f8", 0x77)] {
+            assert_eq!(key_code(name), Some(key), "{name}");
+        }
     }
 
     #[test]

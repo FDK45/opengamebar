@@ -643,6 +643,9 @@ pub fn beep(frequency: u32, millis: u32) {
 
 pub fn no_frame(_: &str) {}
 pub fn tray_hint(_: &str, _: &str) {}
+pub fn fatal(text: &str) {
+    eprintln!("{text}");
+}
 
 pub fn glass(_: &str) -> bool {
     false

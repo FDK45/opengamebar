@@ -45,7 +45,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `detect_games` | on, off | Recognise games: the list Windows keeps, launcher folders, or full screen with a busy graphics card |
 | `not_games` | `ogb game remove` | Never a game |
 | `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; needs the launch option `+exec opengamebar_music` once |
-| `voice` | a key | The key the user holds to talk in the game |
+| `voice` | a key | The key the user holds to talk in the game. Setting it turns `voice_from_game` off |
 | `voice_from_game` | on, off | Read that key from the settings of the game if known (CS2); otherwise `voice` applies |
 | `mute_apps` | `ogb mute` | Voice chats muted while that key is held |
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: the user installs VB-CABLE. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |

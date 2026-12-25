@@ -110,6 +110,10 @@ pub fn conflict(bindings: &[Binding], candidate: &Binding, own: Option<usize>) -
 
 /// Steht in einer Regel fuer das Spiel, das gerade laeuft
 pub const GAME: &str = "game";
+/// Steht in Regeln und Kuerzeln fuer den eingestellten Musik-Player
+pub const MUSIC: &str = "music";
+/// Vorschlaege fuer die Auswahl. Es geht jeder Player, den die Mediensteuerung des Systems kennt.
+pub const PLAYERS: [&str; 7] = ["spotify", "applemusic", "deezer", "tidal", "foobar2000", "musicbee", "vlc"];
 
 /// Ausloeser einer Mix-Regel
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -160,7 +164,7 @@ pub struct Rule {
     pub when: When,
     /// Programm oder `GAME`
     pub app: String,
-    /// Lautstaerke in Prozent der normalen; 0 = anhalten (nur Spotify)
+    /// Lautstaerke in Prozent der normalen; 0 = anhalten (nur die Musik)
     pub percent: u8,
     pub only: Only,
 }
@@ -202,7 +206,7 @@ impl Preset {
     }
 
     pub fn rules(self) -> Vec<Rule> {
-        let music = |when, percent| Rule { enabled: true, ..Rule::new(when, "spotify", percent, Only::Anytime) };
+        let music = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
         match self {
             Preset::Standard => vec![music(When::Playing, 40), music(When::SomeoneTalks, 40)],
             Preset::Focus => vec![music(When::Playing, 0), music(When::SomeoneTalks, 40)],
@@ -255,7 +259,7 @@ impl Part {
         match self {
             Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
             Part::MicMuted => tr("Which voice chats OpenGameBar muted", "Welche Voice-Chats OpenGameBar stummgeschaltet hat"),
-            Part::Volume => tr("On events: after a change. Always: Spotify", "Bei Ereignissen: nach einer Änderung. Immer: Spotify"),
+            Part::Volume => tr("On events: after a change. Always: your music player", "Bei Ereignissen: nach einer Änderung. Immer: dein Musik-Player"),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
             Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),
             Part::Discord => tr("Whether Discord uses your mic or is muted", "Ob Discord dein Mikro benutzt oder stumm ist"),
@@ -293,13 +297,15 @@ pub struct Config {
     pub auto_mix: bool,
     /// Neue Versionen von selbst laden
     pub auto_update: bool,
+    /// Eintrag im Startmenue
+    pub menu_entry: bool,
     /// Spiel gleich gut hoerbar halten, waehrend jemand spricht
     pub balance: bool,
     /// Regeln fuer alle Spiele
     pub rules: Vec<Rule>,
     /// Spiele, fuer die stattdessen eigene Regeln gelten
     pub game_rules: BTreeMap<String, Vec<Rule>>,
-    /// Musikkits in CS2 stumm, solange Spotify laeuft
+    /// Musikkits in CS2 stumm, solange der Musik-Player laeuft
     pub cs2_kits_off: bool,
     /// Lautstaerken der Musikkits, wie der Nutzer sie hatte
     pub cs2_kits_saved: BTreeMap<String, String>,
@@ -335,6 +341,8 @@ pub struct Config {
     pub overlay_opacity: f32,
     /// API-Schluessel fuer TeamSpeak 3 (ClientQuery)
     pub teamspeak_key: String,
+    /// Programmname des Players, den `MUSIC` meint
+    pub music_player: String,
     pub language: String,
     pub theme: String,
     pub close_to_tray: bool,
@@ -344,14 +352,14 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         // Das Lautstaerkerad braucht einen Tastatur-Hook. Der soll nicht ungefragt laufen.
-        let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, "spotify", 5, false) };
+        let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
             version: 1,
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
-                Binding::new(0, 0x21, Action::VolumeUp, "spotify", 10, true),
-                Binding::new(0, 0x22, Action::VolumeDown, "spotify", 10, true),
+                Binding::new(0, 0x21, Action::VolumeUp, MUSIC, 10, true),
+                Binding::new(0, 0x22, Action::VolumeDown, MUSIC, 10, true),
                 Binding::new(0, 0x23, Action::AutoMix, "", 5, true),
                 Binding::new(ALT, 0x47, Action::Panel, "", 5, false),
                 Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false),
@@ -360,6 +368,8 @@ impl Default for Config {
             voice: 0x56,
             auto_mix: true,
             auto_update: true,
+            menu_entry: true,
+            music_player: "spotify".into(),
             balance: false,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),
@@ -413,9 +423,17 @@ impl Config {
     }
 
     pub fn clamp(&mut self) {
+        self.music_player = voice_app(&self.music_player);
+        if ["", MUSIC, GAME].contains(&self.music_player.as_str()) {
+            self.music_player = Config::default().music_player;
+        }
         for b in &mut self.bindings {
             b.step = b.step.clamp(1, 50);
             b.app = b.app.trim().trim_end_matches(".exe").to_lowercase();
+            // wer den Player beim Namen nennt, meint die Musik; so folgt alles einem Wechsel des Players
+            if b.app == self.music_player {
+                b.app = MUSIC.into();
+            }
         }
         // ein Spiel selbst darf nie stumm werden, sonst hoert einen das Team nicht
         let games = std::mem::take(&mut self.games);
@@ -427,8 +445,11 @@ impl Config {
         self.loud_limit = self.loud_limit.clamp(0.4, 1.5);
         for r in self.rules.iter_mut().chain(self.game_rules.values_mut().flatten()) {
             r.app = voice_app(&r.app);
-            // nur Spotify laesst sich gezielt anhalten; alles andere wird stattdessen sehr leise
-            r.percent = if r.percent == 0 && r.app == "spotify" { 0 } else { r.percent.clamp(5, 100) };
+            if r.app == self.music_player {
+                r.app = MUSIC.into();
+            }
+            // nur die Musik laesst sich gezielt anhalten; alles andere wird stattdessen sehr leise
+            r.percent = if r.percent == 0 && r.app == MUSIC { 0 } else { r.percent.clamp(5, 100) };
         }
         self.not_games = std::mem::take(&mut self.not_games).iter().map(|g| voice_app(g)).filter(|g| !g.is_empty() && !self.games.contains(g)).collect();
         self.not_games.sort();
@@ -563,6 +584,10 @@ pub fn app_label(app: &str) -> String {
         "" => tr("App in front", "Programm im Vordergrund").into(),
         "ts3client_win64" | "ts3client_win32" | "teamspeak" => "TeamSpeak".into(),
         GAME => tr("the game", "das Spiel").into(),
+        MUSIC => tr("Music", "Musik").into(),
+        "applemusic" => "Apple Music".into(),
+        "musicbee" => "MusicBee".into(),
+        "vlc" => "VLC".into(),
         "cs2" => "Counter-Strike 2".into(),
         _ => {
             let mut chars = app.chars();
@@ -600,6 +625,23 @@ mod tests {
     }
 
     #[test]
+    fn rules_and_shortcuts_follow_the_music_player() {
+        // eine Datei aus 0.1.0 nennt noch Spotify
+        let mut c = Config { rules: vec![Rule::new(When::Playing, "spotify", 0, Only::Anytime)], ..Config::default() };
+        c.bindings = vec![Binding::new(0, 0x21, Action::VolumeUp, "Spotify.exe", 5, true)];
+        c.clamp();
+        assert_eq!((c.rules[0].app.as_str(), c.rules[0].percent, c.bindings[0].app.as_str()), (MUSIC, 0, MUSIC));
+        c.music_player = "VLC.exe".into();
+        c.rules.push(Rule::new(When::Playing, "spotify", 0, Only::Anytime));
+        c.clamp();
+        assert_eq!((c.music_player.as_str(), c.rules[0].app.as_str()), ("vlc", MUSIC));
+        assert_eq!((c.rules[1].app.as_str(), c.rules[1].percent), ("spotify", 5), "nur der gewaehlte Player kann pausieren");
+        c.music_player = MUSIC.into();
+        c.clamp();
+        assert_eq!(c.music_player, "spotify");
+    }
+
+    #[test]
     fn doppelte_belegung() {
         let list = Config::default().bindings;
         assert_eq!(conflict(&list, &list[1].clone(), None), Some(1));
@@ -632,7 +674,7 @@ mod tests {
     #[test]
     fn presets_lassen_das_spiel_laut_und_ausnahmen_gelten_je_spiel() {
         for p in Preset::ALL {
-            assert!(p.rules().iter().all(|r| r.app == "spotify" && r.enabled), "{p:?}");
+            assert!(p.rules().iter().all(|r| r.app == MUSIC && r.enabled), "{p:?}");
             let mut c = Config { rules: p.rules(), ..Config::default() };
             c.clamp();
             assert_eq!(c.rules, p.rules());

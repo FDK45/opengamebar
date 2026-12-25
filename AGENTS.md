@@ -38,12 +38,13 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 |---|---|---|
 | `auto_mix` | on, off | Master switch for the mix rules |
 | `balance` | on, off | Keep the game as audible as before while anyone talks (at most 6 dB) |
+| `music_player` | text | Process name of the music player, e.g. `spotify` (default) or `vlc`; any player the system's media controls know |
 | `rules` | `ogb rule` | Mix rules for all games |
 | `game_rules` | `ogb rule --game` | Games with their own rules instead |
 | `games` | `ogb game` | Programs that count as a game; found games are added by themselves |
 | `detect_games` | on, off | Recognise games: the list Windows keeps, launcher folders, or full screen with a busy graphics card |
 | `not_games` | `ogb game remove` | Never a game |
-| `cs2_kits_off` | on, off | Mute CS2 music kits while Spotify runs; needs the launch option `+exec opengamebar_music` once |
+| `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; needs the launch option `+exec opengamebar_music` once |
 | `voice` | a key | The key the user holds to talk in the game |
 | `mute_apps` | `ogb mute` | Voice chats muted while that key is held |
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: the user installs VB-CABLE. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
@@ -64,6 +65,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
 | `language` | auto, en, de | |
 | `theme` | auto, light, dark | |
+| `menu_entry` | on, off | Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts. |
 | `auto_update` | on, off | Look for a new version on GitHub every six hours, never during a game |
 | `close_to_tray` | on, off | Windows: keep running when the window closes |
 | `bindings` | `ogb bind` | Shortcuts |
@@ -73,7 +75,7 @@ Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
 
-Rule triggers: `Playing` (the player is alive or otherwise active), `SomeoneTalks` (sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk`. The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. Only `spotify` can be paused.
+Rule triggers: `Playing` (the player is alive or otherwise active), `SomeoneTalks` (sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk`. The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. The app `music` means the player set in `music_player`; only that can be paused.
 
 Presets, from the player's view: `Standard` music quieter in the round and when someone talks (default). `Focus` music pauses while alive. `Relaxed` music slightly quieter in the round. `Friends` music quieter whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
 

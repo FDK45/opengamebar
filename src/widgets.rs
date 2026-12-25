@@ -142,7 +142,6 @@ pub fn apply_style(ctx: &egui::Context) {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
-    Logo,
     Home,
     Mixer,
     Keys,
@@ -179,11 +178,6 @@ impl Icon {
         use Part::*;
         const SPEAKER: Part = Fill(&[(3.0, 9.5), (6.5, 9.5), (11.0, 5.5), (11.0, 18.5), (6.5, 14.5), (3.0, 14.5)]);
         match self {
-            Icon::Logo => &[
-                Fill(&[(3.0, 5.0), (21.0, 5.0), (21.0, 8.0), (3.0, 8.0)]),
-                Fill(&[(3.0, 10.5), (14.0, 10.5), (14.0, 13.5), (3.0, 13.5)]),
-                Fill(&[(3.0, 16.0), (18.0, 16.0), (18.0, 19.0), (3.0, 19.0)]),
-            ],
             Icon::Home => &[Line(&[(3.5, 11.5), (12.0, 4.0), (20.5, 11.5)]), Line(&[(6.0, 10.0), (6.0, 20.0), (18.0, 20.0), (18.0, 10.0)])],
             Icon::Mixer => &[
                 Line(&[(6.0, 4.0), (6.0, 20.0)]),
@@ -254,6 +248,16 @@ impl Icon {
 }
 
 // ---------------------------------------------------------------- Bausteine
+
+/// Das Zeichen der App
+pub fn logo(ui: &mut Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let scale = size / 32.0;
+    for (left, top, right, bottom, r, [red, green, blue]) in crate::platform::MARK {
+        let part = Rect::from_min_max(rect.min + vec2(left, top) * scale, rect.min + vec2(right, bottom) * scale);
+        ui.painter().add(egui::epaint::RectShape::filled(part, egui::CornerRadius::same((r * scale).round() as u8), Color32::from_rgb(red, green, blue)));
+    }
+}
 
 /// Eine Flaeche mit Ueberschrift; mehrere Zeilen darin trennt `line`.
 pub fn group(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {

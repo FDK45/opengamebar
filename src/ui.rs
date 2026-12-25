@@ -1,5 +1,5 @@
 //! Das Hauptfenster.
-use crate::config::{Action, Binding, Config, GAME, Only, Preset, Rule, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
+use crate::config::{Action, Binding, Config, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
 use crate::engine::{self, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
@@ -89,6 +89,10 @@ struct App {
 pub fn run() -> eframe::Result {
     let config = Config::load();
     i18n::set(&config.language);
+    // der Ordner kann umgezogen sein; Tests und Entwicklung lassen das Startmenue in Ruhe
+    if !cfg!(debug_assertions) && std::env::var_os("OPENGAMEBAR_DIR").is_none() {
+        platform::set_menu_entry(config.menu_entry);
+    }
     let tray = std::env::args().any(|a| a == "--tray");
     let state: State = Arc::new(Mutex::new(Shared { config, live: Live::default() }));
     let (sender, events) = channel();
@@ -200,7 +204,7 @@ impl App {
         });
     }
 
-    fn media(&self, ui: &mut Ui, live: &mut Live) {
+    fn media(&self, ui: &mut Ui, live: &mut Live, player: &str) {
         let p = colors(ui);
         ui.horizontal(|ui| {
             let (cover, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
@@ -226,21 +230,21 @@ impl App {
                     let (title, detail) = match &live.track {
                         Some(t) if !t.title.is_empty() => (t.title.as_str(), t.artist.as_str()),
                         Some(_) => (tr("Playing", "Wiedergabe"), ""),
-                        None => (tr("Nothing is playing", "Es läuft nichts"), tr("Start Spotify or another player", "Starte Spotify oder einen anderen Player")),
+                        None => (tr("Nothing is playing", "Es läuft nichts"), tr("Start your music player", "Starte deinen Musik-Player")),
                     };
                     ui.add(egui::Label::new(bold(title, 18.0)).truncate());
                     ui.add(egui::Label::new(RichText::new(detail).color(p.weak)).truncate());
                 });
             });
         });
-        if let Some(app) = live.apps.iter_mut().find(|a| a.app == "spotify") {
+        if let Some(app) = live.apps.iter_mut().find(|a| a.app == player) {
             ui.add_space(4.0);
             self.volume_row(ui, app, 0.0);
         }
     }
 
     fn home(&mut self, ui: &mut Ui, s: &mut Shared) {
-        group(ui, "", |ui| self.media(ui, &mut s.live));
+        group(ui, "", |ui| self.media(ui, &mut s.live, &s.config.music_player));
         let state = |on: bool, text: &'static str| if on { text } else { tr("Off", "Aus") };
         let width = (ui.available_width() - 16.0) / 3.0;
         let mut go = None;
@@ -344,7 +348,7 @@ impl App {
     fn shortcuts(&mut self, ui: &mut Ui, s: &mut Shared) {
         ui.horizontal(|ui| {
             if primary(ui, tr("Add shortcut", "Kürzel hinzufügen")).clicked() {
-                self.editor = Some(Editor { index: None, binding: Binding::new(0, 0, Action::VolumeUp, "spotify", 5, false) });
+                self.editor = Some(Editor { index: None, binding: Binding::new(0, 0, Action::VolumeUp, MUSIC, 5, false) });
                 s.live.capture = Capture::Off;
             }
         });
@@ -435,9 +439,9 @@ impl App {
                 row(ui, tr("Program", "Programm"), "", |ui| {
                     egui::ComboBox::from_id_salt("app").selected_text(app_label(&b.app)).show_ui(ui, |ui| {
                         ui.selectable_value(&mut b.app, String::new(), app_label(""));
-                        let mut names: Vec<&str> = vec!["spotify", "discord"];
+                        let mut names: Vec<&str> = vec![MUSIC, "discord"];
                         names.extend(s.config.games.iter().map(String::as_str));
-                        names.extend(s.live.apps.iter().map(|a| a.app.as_str()));
+                        names.extend(s.live.apps.iter().map(|a| a.app.as_str()).filter(|a| *a != s.config.music_player));
                         let mut seen = std::collections::BTreeSet::new();
                         for name in names.into_iter().filter(|n| seen.insert(*n)) {
                             ui.selectable_value(&mut b.app, name.to_string(), app_label(name));
@@ -714,7 +718,7 @@ impl App {
                         let names: Vec<_> = apps.iter().map(|a| (a.clone(), app_label(a))).collect();
                         pick(ui, "app", &mut r.app, &names);
                         let mut pause = r.percent == 0;
-                        if r.app == "spotify" {
+                        if r.app == MUSIC {
                             choice(ui, &mut pause, &[(true, tr("pause", "pausieren")), (false, tr("quieter", "leiser"))]);
                         } else {
                             pause = false;
@@ -734,6 +738,19 @@ impl App {
     fn rules(&mut self, ui: &mut Ui, s: &mut Shared) {
         let now = s.live.situation.clone();
         group(ui, "", |ui| {
+            let detail = tr("Rules, shortcuts and the overlay control this one", "Regeln, Tasten und Overlay steuern diesen");
+            row(ui, tr("Music player", "Musik-Player"), detail, |ui| {
+                let c = &mut s.config;
+                let before = c.music_player.clone();
+                egui::ComboBox::from_id_salt("player").selected_text(app_label(&before)).show_ui(ui, |ui| {
+                    let running = s.live.apps.iter().map(|a| a.app.as_str()).filter(|a| !c.games.iter().any(|g| g == a));
+                    let mut seen = std::collections::BTreeSet::new();
+                    for name in std::iter::once(before.as_str()).chain(PLAYERS).chain(running).filter(|n| seen.insert(*n)) {
+                        ui.selectable_value(&mut c.music_player, name.to_string(), app_label(name));
+                    }
+                });
+            });
+            line(ui);
             row(
                 ui,
                 tr("Adjust volumes automatically", "Lautstärken automatisch anpassen"),
@@ -751,10 +768,10 @@ impl App {
                 switch(ui, &mut s.config.balance, "Balance");
             });
         });
-        let mut apps: Vec<String> = ["spotify", GAME, "discord", "teamspeak"].map(String::from).into();
+        let mut apps: Vec<String> = [MUSIC, GAME, "discord", "teamspeak"].map(String::from).into();
         apps.extend(s.live.apps.iter().map(|a| crate::config::voice_app(&a.app)).chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).map(|r| r.app.clone())));
         let mut seen = std::collections::BTreeSet::new();
-        apps.retain(|a| seen.insert(a.clone()));
+        apps.retain(|a| *a != s.config.music_player && seen.insert(a.clone()));
         // Reiter: allgemeine Regeln oder die Ausnahme eines Spiels
         if self.rules_of.as_ref().is_some_and(|g| !s.config.games.contains(g)) {
             self.rules_of = None;
@@ -827,7 +844,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.button(tr("Add rule", "Regel hinzufügen")).clicked() {
-                        rules.push(Rule { enabled: true, ..Rule::new(When::SomeoneTalks, "spotify", 40, Only::Anytime) });
+                        rules.push(Rule { enabled: true, ..Rule::new(When::SomeoneTalks, MUSIC, 40, Only::Anytime) });
                     }
                     back = game.is_some() && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
                 });
@@ -912,7 +929,7 @@ impl App {
             });
             line(ui);
             let detail = tr("Bomb and 10-second music stay, they are useful", "Bomben- und 10-Sekunden-Musik bleiben, die sind nützlich");
-            row(ui, tr("Mute music kits while Spotify runs", "Musikkits stumm, wenn Spotify läuft"), detail, |ui| {
+            row(ui, tr("Mute music kits while your own music runs", "Musikkits stumm, wenn eigene Musik läuft"), detail, |ui| {
                 switch(ui, &mut s.config.cs2_kits_off, "Kits");
             });
             if s.config.cs2_kits_off {
@@ -1149,6 +1166,11 @@ impl App {
                     }
                 },
             );
+            row(ui, tr("Show in the start menu", "Im Startmenü anzeigen"), "", |ui| {
+                if switch(ui, &mut c.menu_entry, tr("Start menu", "Startmenü")).changed() {
+                    platform::set_menu_entry(c.menu_entry);
+                }
+            });
             if platform::TRAY {
                 row(
                     ui,
@@ -1264,7 +1286,7 @@ impl eframe::App for App {
             |ui| {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    Icon::Logo.show(ui, 22.0, p.accent);
+                    logo(ui, 26.0);
                     ui.label(bold("OpenGameBar", 16.0));
                 });
                 ui.add_space(14.0);

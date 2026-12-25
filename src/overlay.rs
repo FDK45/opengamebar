@@ -75,8 +75,8 @@ impl Content {
                 Part::MicMuted => (!live.muted_apps.is_empty())
                     .then(|| Row::Text(DARK.warning, format!("{}: {}", tr("Mic muted", "Mikro stumm"), live.muted_apps.join(", ")), live.mute_reason.clone())),
                 Part::Volume => {
-                    let spotify = || live.apps.iter().find(|a| a.app == "spotify").cloned();
-                    recent(&live.volume_event, 2500).or_else(|| always.then(spotify).flatten()).map(Row::Volume)
+                    let player = || live.apps.iter().find(|a| a.app == config.music_player).cloned();
+                    recent(&live.volume_event, 2500).or_else(|| always.then(player).flatten()).map(Row::Volume)
                 }
                 Part::Music => {
                     let track = if always { live.track.clone() } else { recent(&live.track_event, 5000) };
@@ -103,7 +103,7 @@ impl Content {
     pub fn sample(config: &Config) -> Self {
         let now = Instant::now();
         let track = Track { title: tr("Song title", "Songtitel").into(), artist: tr("Artist", "Künstler").into(), playing: true };
-        let volume = AppVolume { app: "spotify".into(), volume: 0.45, muted: false };
+        let volume = AppVolume { app: config.music_player.clone(), volume: 0.45, muted: false };
         let live = Live {
             alarm: 0.5,
             muted_apps: vec!["Discord".into(), "TeamSpeak".into()],

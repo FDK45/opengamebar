@@ -37,7 +37,7 @@ OpenGameBar puts all of it in one place. Set it up once, then control it from an
 | | |
 |---|---|
 | **Mixer** | Volume for every app, by mouse, key or wheel |
-| **Mix rules** | Volumes that follow the game: pick a preset, change it per game, or write a rule like *when someone talks, Spotify to 40 %* |
+| **Mix rules** | Volumes that follow the game: pick a preset, change it per game, or write a rule like *when someone talks, music to 40 %* |
 | **Balance** | While someone talks, the game is raised just enough to stay as audible as before |
 | **Shortcuts** | Volume, play, skip, mute, screenshot and recording on any key or combination, for keyboards from any brand |
 | **Noise filter** | Removes fans, typing, blowing and whistling from your microphone, for TeamSpeak, Discord and everything else. Uses the free RNNoise model on your own computer. Windows needs a virtual audio cable such as [VB-CABLE](https://vb-audio.com/Cable/) for this |
@@ -89,7 +89,7 @@ Everything can be set from the command line, with JSON output:
 ```sh
 ogb options
 ogb rule preset Focus
-ogb bind add F13 VolumeDown --app spotify
+ogb bind add F13 VolumeDown --app music
 ```
 
 [AGENTS.md](AGENTS.md) explains it all.

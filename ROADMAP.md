@@ -11,9 +11,6 @@ What we want to build next, roughly in this order. Nothing here is promised. If 
 - Appears when something happens, for example when you mute yourself; what stays is small and see-through
 - Position, size and content per game, with a good default for all others
 
-**Your music player**
-- Choose any player instead of Spotify; rules, shortcuts and the overlay then speak of music
-
 **Presets**
 - Ready-made presets for each game in this repository, so that everyone can contribute one
 - Save your own, for one game or for all

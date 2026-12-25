@@ -35,6 +35,18 @@ jobs:
         with:
           cache-on-failure: true
       - run: cargo test --locked
+      - name: Window, tray and overlay on a real Windows desktop
+        shell: pwsh
+        run: |
+          cargo build --locked
+          # the runner has no graphics card; this is a software OpenGL
+          curl.exe -sSLo mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'unexpected file' }
+          7z e mesa.7z -otarget/debug x64/opengl32.dll x64/libgallium_wgl.dll -y | Out-Null
+          ./tests/windows-ui.ps1 target/debug pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: windows-pictures, path: pictures, if-no-files-found: ignore }
   linux:
     runs-on: ubuntu-24.04
     steps:

@@ -45,7 +45,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `detect_games` | on, off | Recognise games: the list Windows keeps, launcher folders, or full screen with a busy graphics card |
 | `not_games` | `ogb game remove` | Never a game |
 | `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; needs the launch option `+exec opengamebar_music` once |
-| `voice` | a key | The key the user holds to talk in the game |
+| `voice` | a key | The key the user holds to talk in the game. Setting it turns `voice_from_game` off |
+| `voice_from_game` | on, off | Read that key from the settings of the game if known (CS2); otherwise `voice` applies |
 | `mute_apps` | `ogb mute` | Voice chats muted while that key is held |
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: the user installs VB-CABLE. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
@@ -59,6 +60,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `overlay` | on, off | The overlay as a whole |
 | `overlay_items` | `ogb overlay` | Parts, when they show, and their order |
 | `overlay_anchor` | top-left, top-center, top-right, bottom-left, bottom-center, bottom-right | Position |
+| `overlay_only_in_game` | on, off | Song, voice chat and performance only over games, not on the desktop |
 | `overlay_margin` | 0 to 300 | Distance from the edge |
 | `overlay_scale` | 0.7 to 1.6 | Size |
 | `overlay_opacity` | 0.3 to 1 | Background opacity |
@@ -69,13 +71,13 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `auto_update` | on, off | Look for a new version on GitHub every six hours, never during a game |
 | `close_to_tray` | on, off | Windows: keep running when the window closes |
 | `bindings` | `ogb bind` | Shortcuts |
-| `voice_profile`, `cs2_kits_saved`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
+| `voice_profile`, `cs2_kits_saved`, `tray_explained`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
 Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Panel` (open or hide the window), `Screenshot`, `Record`.
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
 
-Rule triggers: `Playing` (the player is alive or otherwise active), `SomeoneTalks` (sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk`. The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. The app `music` means the player set in `music_player`; only that can be paused.
+Rule triggers: `Playing` (the player is alive or otherwise active), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user). The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. The app `music` means the player set in `music_player`; only that can be paused.
 
 Presets, from the player's view: `Standard` music quieter in the round and when someone talks (default). `Focus` music pauses while alive. `Relaxed` music slightly quieter in the round. `Friends` music quieter whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
 

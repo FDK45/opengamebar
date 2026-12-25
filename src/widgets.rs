@@ -249,6 +249,16 @@ impl Icon {
 
 // ---------------------------------------------------------------- Bausteine
 
+/// Zustand als Punkt mit Text: leuchtet, solange er gilt
+pub fn lamp(ui: &mut Ui, on: bool, text: &str) {
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
+        ui.painter().circle_filled(rect.center(), 4.0, if on { p.accent } else { p.line });
+        ui.add(egui::Label::new(RichText::new(text).color(if on { p.text } else { p.weak })).wrap());
+    });
+}
+
 /// Das Zeichen der App
 pub fn logo(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());

@@ -86,6 +86,10 @@ struct App {
     shots: usize,
 }
 
+const NAVIGATION: f32 = 188.0;
+/// Zeilen, die laenger werden, liest man schlechter
+const CONTENT: f32 = 760.0;
+
 pub fn run() -> eframe::Result {
     let config = Config::load();
     i18n::set(&config.language);
@@ -104,6 +108,9 @@ pub fn run() -> eframe::Result {
         viewport: ViewportBuilder::default()
             .with_inner_size([940.0, 700.0])
             .with_min_inner_size([760.0, 480.0])
+            // breiter gaebe es nur leere Flaeche; hoeher zeigt mehr
+            .with_max_inner_size([NAVIGATION + CONTENT + 66.0, 4000.0])
+            .with_maximize_button(false)
             .with_icon(icon)
             .with_transparent(true)
             .with_visible(!tray || !platform::TRAY),
@@ -163,6 +170,39 @@ fn voice_apps(ui: &mut Ui, chosen: &mut Vec<String>, open: &[String]) {
             }
         });
     }
+}
+
+/// Was das Stummschalten gerade tut, oder warum es nichts tut
+fn mute_status(config: &Config, live: &Live) -> (bool, String) {
+    let apps = config.mute_apps.iter().map(|a| app_label(a)).collect::<Vec<_>>().join(", ");
+    let keys = live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
+    if !live.muted_apps.is_empty() {
+        return (true, format!("{} · {}: {}", live.mute_reason, tr("muted", "stumm"), live.muted_apps.join(", ")));
+    }
+    let text = if apps.is_empty() {
+        tr("Off: no voice chat chosen above", "Aus: oben ist kein Voice-Chat gewählt").into()
+    } else if keys.is_empty() {
+        tr("Does nothing: no voice key set", "Tut nichts: keine Sprachtaste gesetzt").into()
+    } else if !live.situation.in_game {
+        format!("{} ({keys} → {apps})", tr("Waiting for a game in front", "Wartet, bis ein Spiel vorne ist"))
+    } else {
+        format!("{} {keys}: {apps} {}", tr("Ready. While you hold", "Bereit. Solange du hältst:"), tr("go silent", "wird stumm"))
+    };
+    (false, text)
+}
+
+/// Warum die Musik gerade leiser ist
+fn music_status(live: &Live) -> Option<String> {
+    let talking = match &live.teamspeak {
+        Link::Online(t) if !t.talking.is_empty() => t.talking.join(", "),
+        _ => tr("someone in voice chat", "jemand im Voice-Chat").into(),
+    };
+    let why = match live.music_reason? {
+        When::ITalk => tr("you are talking", "du sprichst").into(),
+        When::Playing => tr("you are in a round", "du lebst in der Runde").into(),
+        _ => format!("{talking} {}", tr("is talking", "spricht")),
+    };
+    Some(format!("{}: {why}", tr("Mix rules at work", "Mix-Regeln greifen")))
 }
 
 impl App {
@@ -241,6 +281,9 @@ impl App {
             ui.add_space(4.0);
             self.volume_row(ui, app, 0.0);
         }
+        if let Some(why) = music_status(live) {
+            lamp(ui, true, &why);
+        }
     }
 
     fn home(&mut self, ui: &mut Ui, s: &mut Shared) {
@@ -269,8 +312,16 @@ impl App {
 
             let on = !s.config.mute_apps.is_empty();
             let muted = s.live.muted_apps.join(", ");
-            let text =
-                if muted.is_empty() { state(on, tr("While you talk in game", "Wenn du im Spiel sprichst")).to_string() } else { format!("{}: {muted}", tr("Muted", "Stumm")) };
+            let text = if muted.is_empty() {
+                if on && !s.live.voice_keys.is_empty() {
+                    let keys = s.live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
+                    format!("{} {keys}", tr("While you hold", "Solange du hältst:"))
+                } else {
+                    state(on, tr("While you talk in game", "Wenn du im Spiel sprichst")).to_string()
+                }
+            } else {
+                format!("{}: {muted}", tr("Muted", "Stumm"))
+            };
             if tile(ui, width, Icon::Voice, tr("Mute voice chat", "Voice-Chat stumm"), &text, on).clicked() {
                 // beim Einschalten: was gerade das Mikrofon benutzt, sonst selbst auswaehlen
                 if on {
@@ -482,7 +533,7 @@ impl App {
             if let Some(i) = clash {
                 let other = &s.config.bindings[i];
                 ui.label(RichText::new(format!("{}: {}", tr("Already used, saving replaces it", "Schon belegt, Speichern ersetzt es"), other.action.name())).color(p.warning));
-            } else if b.key != 0 && b.key == s.config.voice {
+            } else if b.key != 0 && s.live.voice_keys.contains(&b.key) {
                 ui.label(RichText::new(tr("This is also your in-game voice key.", "Das ist auch deine Sprachtaste im Spiel.")).color(p.warning));
             } else if plain && !b.only_in_game {
                 ui.label(RichText::new(tr("This also triggers while you type.", "Das löst auch beim Tippen aus.")).color(p.warning));
@@ -533,6 +584,7 @@ impl App {
             match s.live.capture {
                 Capture::Done(_, key) => {
                     s.config.voice = key;
+                    s.config.voice_from_game = false;
                     s.live.capture = Capture::Off;
                     self.recording_voice_key = false;
                 }
@@ -540,6 +592,7 @@ impl App {
                 Capture::Waiting(_) => {}
             }
         }
+        self.microphone(ui, s);
         group(ui, tr("Am I too loud?", "Bin ich zu laut?"), |ui| {
             hint(
                 ui,
@@ -623,9 +676,15 @@ impl App {
             );
             voice_apps(ui, &mut s.config.mute_apps, &s.live.mic_apps);
             hint(ui, tr("Any other voice chat appears here as soon as it uses your microphone.", "Jeder andere Voice-Chat erscheint hier, sobald er dein Mikrofon benutzt."));
+            line(ui);
+            let detail = tr("Reads the key from the settings of Counter-Strike 2", "Liest die Taste aus den Einstellungen von Counter-Strike 2");
+            row(ui, tr("Take the voice key from the game", "Sprachtaste aus dem Spiel übernehmen"), detail, |ui| {
+                switch(ui, &mut s.config.voice_from_game, tr("Voice key from the game", "Taste aus dem Spiel"));
+            });
+            let names: Vec<String> = s.live.voice_keys.iter().map(|k| key_name(*k)).collect();
             row(ui, tr("Voice key in the game", "Sprachtaste im Spiel"), tr("The key you hold to talk", "Die Taste, die du zum Sprechen hältst"), |ui| {
-                let text = if self.recording_voice_key { tr("Press a key …", "Taste drücken …").to_string() } else { key_name(s.config.voice) };
-                let button = ui.button(text);
+                let text = if self.recording_voice_key { tr("Press a key …", "Taste drücken …").to_string() } else { names.join(" / ") };
+                let button = ui.button(if text.is_empty() { tr("Choose", "Wählen") } else { &text });
                 if button.clicked() {
                     button.surrender_focus();
                     self.recording_voice_key = true;
@@ -634,6 +693,37 @@ impl App {
             });
             row(ui, tr("Also while Claude listens", "Auch wenn Claude zuhört"), "", |ui| {
                 switch(ui, &mut s.config.mute_on_claude, "Claude");
+            });
+            line(ui);
+            let (on, text) = mute_status(&s.config, &s.live);
+            lamp(ui, on, &text);
+        });
+    }
+
+    /// Welches Mikrofon, und ob die App gerade zuhoert
+    fn microphone(&mut self, ui: &mut Ui, s: &mut Shared) {
+        let detail = match &s.live.mic_error {
+            Some(error) => error.as_str(),
+            None if s.live.listening && s.live.speaking => tr("Hears you talking right now", "Hört dich gerade sprechen"),
+            None if s.live.listening => tr("Listening, nobody is talking", "Hört zu, gerade spricht niemand"),
+            None if s.live.filter == crate::filter::Status::Running => tr("In use by the noise filter", "Wird vom Rauschfilter benutzt"),
+            None => tr("Not in use. Only opened for what you turn on", "Wird nicht benutzt. Nur offen für das, was du einschaltest"),
+        };
+        let names = self.microphones.get_or_insert_with(crate::filter::microphones);
+        group(ui, "", |ui| {
+            row(ui, tr("Microphone", "Mikrofon"), detail, |ui| {
+                let standard = tr("System default", "Standard des Systems");
+                if names.is_empty() {
+                    ui.label(standard);
+                    return;
+                }
+                let current = if s.config.microphone.is_empty() { standard } else { &s.config.microphone }.to_string();
+                egui::ComboBox::from_id_salt("microphone").width(260.0).selected_text(current).truncate().show_ui(ui, |ui| {
+                    ui.selectable_value(&mut s.config.microphone, String::new(), standard);
+                    for name in names.iter() {
+                        ui.selectable_value(&mut s.config.microphone, name.clone(), name);
+                    }
+                });
             });
         });
     }
@@ -670,19 +760,6 @@ impl App {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
                 Status::Off => hint(ui, tr("Starting …", "Startet …")),
-            }
-            let names = self.microphones.get_or_insert_with(crate::filter::microphones);
-            if !names.is_empty() {
-                row(ui, tr("Microphone", "Mikrofon"), "", |ui| {
-                    let standard = tr("System default", "Standard des Systems");
-                    let current = if s.config.microphone.is_empty() { standard } else { &s.config.microphone }.to_string();
-                    egui::ComboBox::from_id_salt("microphone").selected_text(current).truncate().show_ui(ui, |ui| {
-                        ui.selectable_value(&mut s.config.microphone, String::new(), standard);
-                        for name in names.iter() {
-                            ui.selectable_value(&mut s.config.microphone, name.clone(), name);
-                        }
-                    });
-                });
             }
         });
     }
@@ -844,7 +921,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.button(tr("Add rule", "Regel hinzufügen")).clicked() {
-                        rules.push(Rule { enabled: true, ..Rule::new(When::SomeoneTalks, MUSIC, 40, Only::Anytime) });
+                        rules.push(Rule { enabled: true, ..Rule::new(When::AnyoneTalks, MUSIC, 40, Only::Anytime) });
                     }
                     back = game.is_some() && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
                 });
@@ -858,17 +935,18 @@ impl App {
             for (name, on) in [
                 (game.as_str(), now.in_game),
                 (tr("Playing a round", "In der Runde am Leben"), now.playing),
-                (tr("Someone talks in voice chat", "Jemand spricht im Voice-Chat"), now.someone_talks),
+                (tr("Others talk in voice chat", "Andere sprechen im Voice-Chat"), now.someone_talks),
                 (tr("You are talking", "Du sprichst"), now.i_talk),
             ] {
-                ui.horizontal(|ui| {
-                    let p = colors(ui);
-                    let (rect, _) = ui.allocate_exact_size(vec2(10.0, 20.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 4.0, if on { p.accent } else { p.line });
-                    ui.label(RichText::new(name).color(if on { p.text } else { p.weak }));
-                });
+                lamp(ui, on, name);
             }
-            hint(ui, tr("Voice and talking are only checked while a rule needs them.", "Voice-Chat und Sprechen werden nur geprüft, solange eine Regel sie braucht."));
+            hint(
+                ui,
+                tr(
+                    "Voice and talking are only checked while a rule needs them. Your microphone is only listened to while a voice chat uses it.",
+                    "Voice-Chat und Sprechen werden nur geprüft, solange eine Regel sie braucht. Bei dir hört die App nur mit, solange ein Voice-Chat dein Mikrofon benutzt.",
+                ),
+            );
         });
         group(ui, tr("Games", "Spiele"), |ui| {
             row(
@@ -1027,6 +1105,11 @@ impl App {
         group(ui, "", |ui| {
             row(ui, tr("Show overlay", "Overlay anzeigen"), tr("Lies over the game and lets every click through", "Liegt über dem Spiel und lässt jeden Klick durch"), |ui| {
                 switch(ui, &mut c.overlay, "Overlay");
+            });
+            line(ui);
+            let detail = tr("Song, voice chat and performance stay hidden on the desktop", "Titel, Voice-Chat und Leistung erscheinen nicht auf dem Desktop");
+            row(ui, tr("Only over games", "Nur über Spielen"), detail, |ui| {
+                switch(ui, &mut c.overlay_only_in_game, tr("Only over games", "Nur über Spielen"));
             });
         });
         group(ui, tr("What it shows", "Was es zeigt"), |ui| {
@@ -1249,6 +1332,12 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && to_tray && platform::TRAY {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.show_window(ctx, false);
+            if !std::mem::replace(&mut lock(&self.state).config.tray_explained, true) {
+                platform::tray_hint(
+                    tr("OpenGameBar keeps running", "OpenGameBar läuft weiter"),
+                    tr("Click the icon next to the clock to open it. Right-click to quit.", "Klick auf das Symbol neben der Uhr öffnet es wieder. Rechtsklick zum Beenden."),
+                );
+            }
         }
         if self.measured.elapsed() > Duration::from_millis(500) {
             self.measured = Instant::now();
@@ -1281,7 +1370,7 @@ impl eframe::App for App {
         self.demo(s);
         // Mica scheint nur ganz leicht durch, der Inhalt bleibt immer auf festem Grund
         let side = if self.glass == Some(true) { p.back.gamma_multiply(0.72) } else { p.surface };
-        egui::Panel::left("navigation").exact_size(188.0).resizable(false).show_separator_line(false).frame(Frame::new().fill(side).inner_margin(Margin::same(12))).show(
+        egui::Panel::left("navigation").exact_size(NAVIGATION).resizable(false).show_separator_line(false).frame(Frame::new().fill(side).inner_margin(Margin::same(12))).show(
             ui,
             |ui| {
                 ui.add_space(4.0);
@@ -1311,7 +1400,7 @@ impl eframe::App for App {
         );
         egui::CentralPanel::default().frame(Frame::new().fill(p.back).inner_margin(Margin::symmetric(28, 22))).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width((ui.available_width() - 10.0).min(760.0));
+                ui.set_max_width((ui.available_width() - 10.0).min(CONTENT));
                 ui.label(bold(self.page.name(), 24.0));
                 if s.live.stopped {
                     ui.label(

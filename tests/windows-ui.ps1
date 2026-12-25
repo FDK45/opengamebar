@@ -1,0 +1,101 @@
+# Window, tray and overlay on a real Windows desktop. Made for the runner: it opens windows,
+# so do not start it on a computer someone is using.
+param([string]$Programs, [string]$Pictures)
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'Only for the runner; it would open windows on your screen.' }
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Win {
+  public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+  public struct Limits { public int A, B, C, D, E, F, MinWidth, MinHeight, MaxWidth, MaxHeight; }
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, ref Limits l);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+}
+'@
+New-Item -ItemType Directory -Force $Pictures | Out-Null
+$app = Resolve-Path "$Programs/opengamebar.exe"; $ogb = Resolve-Path "$Programs/ogb.exe"
+$env:OPENGAMEBAR_DIR = Join-Path ([IO.Path]::GetTempPath()) "ogb-$PID"; New-Item -ItemType Directory $env:OPENGAMEBAR_DIR | Out-Null
+$env:GALLIUM_DRIVER = 'llvmpipe' # Mesa on the processor
+$script:failed = 0
+function Test-That($name, [scriptblock]$ok) {
+  foreach ($i in 1..100) { if (& $ok) { "ok      $name"; return }; Start-Sleep -Milliseconds 100 }
+  "FAILED  $name"; $script:failed++
+}
+function Get-Main { [Win]::FindWindow([NullString]::Value, 'OpenGameBar') }
+function Get-Tray { [Win]::FindWindow('OpenGameBarTray', [NullString]::Value) }
+function Get-Overlay { [Win]::FindWindow([NullString]::Value, 'OpenGameBar Overlay') }
+function Test-Shown($window) { $window -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($window) }
+function Get-Picture($name) {
+  $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $picture = [Drawing.Bitmap]::new($area.Width, $area.Height)
+  [Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+  $picture.Save((Join-Path (Resolve-Path $Pictures) "$name.png")); $picture
+}
+& $ogb set language en theme dark overlay_only_in_game off | Out-Null
+
+$log = Join-Path (Resolve-Path $Pictures) 'app.log'
+$process = Start-Process $app -PassThru -RedirectStandardError $log
+$null = $process.Handle # otherwise the exit code is lost
+Test-That 'the window opens' { Test-Shown (Get-Main) }
+Test-That 'the tray icon is there' { (Get-Tray) -ne [IntPtr]::Zero }
+Start-Sleep 2; Get-Picture 'window' | Out-Null
+if ($process.HasExited) { Get-Content $log; throw "the app ended by itself with $($process.ExitCode)" }
+# what Windows asks for when someone drags the border
+$limits = [Win+Limits]::new(); [void][Win]::SendMessage((Get-Main), 0x24, 0, [ref]$limits)
+"        widest window $($limits.MaxWidth)"
+Test-That 'the window does not get wider than its content' { $limits.MaxWidth -gt 900 -and $limits.MaxWidth -lt 1060 }
+[void][Win]::PostMessage((Get-Main), 0x10, 0, 0)
+Test-That 'closing hides the window' { -not (Test-Shown (Get-Main)) }
+Test-That 'and the app keeps running' { -not $process.HasExited }
+Start-Sleep 1; Get-Picture 'closed' | Out-Null
+[void][Win]::PostMessage((Get-Tray), 0x8001, 0, 0x202)
+Test-That 'a click on the tray icon opens it again' { Test-Shown (Get-Main) }
+[void][Win]::PostMessage((Get-Main), 0x10, 0, 0)
+Test-That 'closes again' { -not (Test-Shown (Get-Main)) }
+$second = Start-Process $app -PassThru
+Test-That 'a second start ends by itself' { $second.HasExited }
+Test-That 'and brings back the first window' { Test-Shown (Get-Main) }
+[void][Win]::PostMessage((Get-Main), 0x10, 0, 0)
+Test-That 'closes a third time' { -not (Test-Shown (Get-Main)) }
+
+# a plain white window takes the place of the game
+$game = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; WindowState = 'Maximized'; BackColor = 'White'; Text = 'Game' }
+$game.Show(); $game.Activate(); [Windows.Forms.Application]::DoEvents(); Start-Sleep 1
+$before = [Win]::GetForegroundWindow()
+& $ogb overlay set Performance always | Out-Null
+Test-That 'the overlay appears while the window is closed' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Overlay) }
+Start-Sleep 3; [Windows.Forms.Application]::DoEvents()
+$picture = Get-Picture 'overlay'
+Test-That 'the overlay does not take the focus' { [Win]::GetForegroundWindow() -eq $before }
+Test-That 'clicks go through the overlay' { ([Win]::GetWindowLong((Get-Overlay), -20) -band 0x20) -ne 0 }
+$r = [Win+Rect]::new(); [void][Win]::GetWindowRect((Get-Overlay), [ref]$r)
+# only the content may be visible, no frame around the empty rest of the window
+$rows = 0; $blocks = 0; $inside = $false
+foreach ($y in ([Math]::Max(0, $r.Top - 4))..([Math]::Min($picture.Height, $r.Bottom + 4) - 1)) {
+  $dark = 0
+  foreach ($x in $r.Left..($r.Right - 1)) { if ($x -ge 0 -and $x -lt $picture.Width -and $picture.GetPixel($x, $y).GetBrightness() -lt 0.97) { $dark++ } }
+  if ($dark -gt 0) { $rows++; if (-not $inside) { $blocks++ } }
+  $inside = $dark -gt 0
+}
+"        overlay window $($r.Right - $r.Left) x $($r.Bottom - $r.Top), $rows rows painted in $blocks block(s)"
+Test-That 'the overlay shows its content' { $rows -gt 15 }
+Test-That 'and no frame around the empty rest' { $rows -lt ($r.Bottom - $r.Top) / 2 }
+Test-That 'not even a line' { $blocks -eq 1 }
+& $ogb overlay set Performance off | Out-Null
+Test-That 'the overlay goes away' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
+$game.Close()
+
+[void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)
+Test-That 'quits cleanly while hidden' { $process.HasExited }
+Test-That 'without an error' { $process.ExitCode -eq 0 }
+if (-not $process.HasExited) { $process.Kill() }
+Get-Content $log
+Remove-Item -Recurse -Force $env:OPENGAMEBAR_DIR
+if ($script:failed) { throw "$script:failed failed" }
+'ALL OK'

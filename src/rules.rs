@@ -45,6 +45,7 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
             When::Playing => now.playing,
             When::SomeoneTalks => now.someone_talks,
             When::ITalk => now.i_talk,
+            When::AnyoneTalks => now.someone_talks || now.i_talk,
         };
         let allowed = match rule.only {
             Only::Anytime => true,
@@ -58,6 +59,18 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
         }
     }
     result
+}
+
+/// Warum ein Programm gerade leiser ist: der Ausloeser der Regel, die sich durchgesetzt hat.
+/// Statt der gemeinsamen Sprech-Regel kommt die genaue Antwort, wer spricht.
+pub fn reason(rules: &[Rule], now: &Situation, app: &str) -> Option<When> {
+    let quietest = *mix(rules, now).get(app).filter(|percent| **percent < 100)?;
+    let rule = rules.iter().find(|r| r.app == app && r.percent == quietest && mix(std::slice::from_ref(r), now).contains_key(app))?;
+    Some(match rule.when {
+        When::AnyoneTalks if now.i_talk => When::ITalk,
+        When::AnyoneTalks => When::SomeoneTalks,
+        when => when,
+    })
 }
 
 /// Haelt das Spiel gleich gut hoerbar, waehrend jemand spricht.
@@ -204,6 +217,16 @@ mod tests {
 
     fn on(when: When, app: &str, percent: u8, only: Only) -> Rule {
         Rule { enabled: true, ..Rule::new(when, app, percent, only) }
+    }
+
+    #[test]
+    fn talking_counts_the_same_for_me_and_others_and_says_who_it_was() {
+        let rules = crate::config::Preset::Standard.rules();
+        let music = |now: &Situation| (mix(&rules, now).get("music").copied(), reason(&rules, now, "music"));
+        assert_eq!(music(&Situation::default()), (None, None));
+        assert_eq!(music(&Situation { i_talk: true, ..Default::default() }), (Some(40), Some(When::ITalk)));
+        assert_eq!(music(&Situation { someone_talks: true, ..Default::default() }), (Some(40), Some(When::SomeoneTalks)));
+        assert_eq!(music(&Situation { playing: true, ..Default::default() }), (Some(40), Some(When::Playing)));
     }
 
     #[test]

@@ -51,17 +51,7 @@ fn plan(current: &Volumes, saved: &mut Volumes, off: bool) -> String {
 /// Bringt die Datei auf den neuen Stand. `off` = Musikkits sollen beim naechsten Laden stumm sein.
 pub fn update(saved: &mut Volumes, off: bool) -> Result<(), String> {
     let folder = crate::gsi::folder().ok_or(crate::i18n::tr("CS2 was not found", "CS2 wurde nicht gefunden"))?;
-    let steam = std::path::PathBuf::from(crate::platform::steam_path().unwrap_or_default());
-    // bei mehreren Konten zaehlt das zuletzt gespielte
-    let newest = std::fs::read_dir(steam.join("userdata"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|account| account.path().join("730/local/cfg/cs2_user_convars_0_slot0.vcfg"))
-        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
-        .max()
-        .map(|(_, path)| path);
-    let current = newest.and_then(|p| std::fs::read_to_string(p).ok()).map(|t| read(&t)).unwrap_or_default();
+    let current = read(&crate::cs2_keys::settings("cs2_machine_convars.vcfg"));
     let text = plan(&current, saved, off);
     let path = folder.join(FILE);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(&text) {

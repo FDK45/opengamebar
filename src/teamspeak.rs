@@ -7,6 +7,8 @@ use std::time::Duration;
 pub struct Status {
     pub mic_muted: bool,
     pub sound_muted: bool,
+    /// man selbst wird gerade uebertragen
+    pub i_talk: bool,
     /// Namen der anderen, die gerade sprechen
     pub talking: Vec<String>,
 }
@@ -52,7 +54,7 @@ fn status(me: &str, clients: &str) -> Option<Status> {
         .filter(|c| value(c, "clid") != Some(id) && value(c, "cid") == Some(channel) && on(c, "client_flag_talking"))
         .filter_map(|c| value(c, "client_nickname").map(unescape))
         .collect();
-    Some(Status { mic_muted: on(own, "client_input_muted"), sound_muted: on(own, "client_output_muted"), talking })
+    Some(Status { mic_muted: on(own, "client_input_muted"), sound_muted: on(own, "client_output_muted"), i_talk: on(own, "client_flag_talking"), talking })
 }
 
 pub struct Client {
@@ -120,7 +122,7 @@ mod tests {
     #[test]
     fn wertet_die_antwort_aus() {
         let s = status("clid=4 cid=1", CLIENTS).unwrap();
-        assert_eq!(s, Status { mic_muted: true, sound_muted: false, talking: vec!["Anna B|".into()] });
+        assert_eq!(s, Status { mic_muted: true, sound_muted: false, i_talk: true, talking: vec!["Anna B|".into()] });
         assert_eq!(status("clid=9 cid=1", CLIENTS), None);
         assert_eq!(status("", ""), None);
     }

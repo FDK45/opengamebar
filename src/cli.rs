@@ -17,7 +17,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   bind remove|enable|disable <keys>
   rule [--game <process>] list      general rules, or those of one game
   rule preset <Standard|Focus|Relaxed|Friends>
-  rule add <Playing|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
+  rule add <Playing|AnyoneTalks|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
   rule remove|enable|disable <number from rule list>
   rule --game <process> reset       use the general rules for this game again
   game list
@@ -269,6 +269,9 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             for pair in pairs.chunks(2) {
                 let option = options::find(pair[0])?;
                 options::write(config, option, pair[1])?;
+                if option.key == "voice" {
+                    config.voice_from_game = false; // sonst bliebe die genannte Taste ohne Wirkung
+                }
                 done.insert(pair[0].into(), options::read(config, option));
             }
             Ok(Value::Object(done))
@@ -354,6 +357,7 @@ mod tests {
     fn setzen_lesen_zuruecksetzen() {
         let mut c = Config::default();
         assert_eq!(go(&mut c, &["set", "voice", "Mouse 4", "overlay_scale", "1.5"]).unwrap()["voice"], "Mouse 4");
+        assert!(!c.voice_from_game, "a key that was set must count");
         assert_eq!((c.voice, c.overlay_scale), (5, 1.5));
         go(&mut c, &["reset", "voice"]).unwrap();
         assert_eq!(c.voice, 0x56);

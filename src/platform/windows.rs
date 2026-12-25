@@ -441,6 +441,10 @@ unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: 
                 }
             }
             SHOW => OPEN.store(true, Ordering::Relaxed),
+            // so bittet auch Windows oder ein anderes Programm um ein ordentliches Ende
+            WM_CLOSE => QUIT.store(true, Ordering::Relaxed),
+            // die Taskleiste wurde neu gestartet und hat alle Symbole vergessen
+            m if m == TASKBAR.load(Ordering::Relaxed) => add_tray_icon(window),
             TRAY_MESSAGE => match l.0 as u32 {
                 WM_LBUTTONUP => OPEN.store(true, Ordering::Relaxed),
                 WM_RBUTTONUP => {
@@ -491,18 +495,50 @@ pub fn start_native(callback: impl Fn(Native) + Send + Sync + 'static) {
         let Ok(window) = CreateWindowExW(Default::default(), CLASS, w!("OpenGameBar Tray"), Default::default(), 0, 0, 0, 0, None, None, Some(module.into()), None) else {
             return;
         };
+        TASKBAR.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         WINDOW.store(window.0 as isize, Ordering::Relaxed);
-        let mut data = tray_icon(window);
-        let bgra: Vec<u8> = icon().chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
-        let mask = [0u8; ICON_SIZE * ICON_SIZE / 8];
-        data.hIcon = CreateIcon(None, ICON_SIZE as i32, ICON_SIZE as i32, 1, 32, mask.as_ptr(), bgra.as_ptr()).unwrap_or_default();
-        let _ = Shell_NotifyIconW(NIM_ADD, &data);
+        add_tray_icon(window);
         let _ = PostMessageW(Some(window), HOOK, WPARAM(0), LPARAM(0));
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             DispatchMessageW(&message);
         }
     });
+}
+
+static TASKBAR: AtomicU32 = AtomicU32::new(u32::MAX);
+
+fn add_tray_icon(window: HWND) {
+    unsafe {
+        let mut data = tray_icon(window);
+        let bgra: Vec<u8> = icon().chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        let mask = [0u8; ICON_SIZE * ICON_SIZE / 8];
+        data.hIcon = CreateIcon(None, ICON_SIZE as i32, ICON_SIZE as i32, 1, 32, mask.as_ptr(), bgra.as_ptr()).unwrap_or_default();
+        let _ = Shell_NotifyIconW(NIM_ADD, &data);
+        let _ = DestroyIcon(data.hIcon); // die Taskleiste hat ihre eigene Kopie
+    }
+}
+
+/// Meldung, wenn es kein eigenes Fenster gibt. Beim Entwickeln und im Test reicht die Konsole.
+pub fn fatal(text: &str) {
+    eprintln!("{text}");
+    if !cfg!(debug_assertions) {
+        unsafe { MessageBoxW(None, &HSTRING::from(text), w!("OpenGameBar"), MB_OK | MB_ICONERROR) };
+    }
+}
+
+/// Kurzer Hinweis am Symbol neben der Uhr
+pub fn tray_hint(title: &str, text: &str) {
+    let window = WINDOW.load(Ordering::Relaxed);
+    if window == 0 {
+        return;
+    }
+    let mut data = tray_icon(HWND(window as *mut _));
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+    data.szInfoTitle.iter_mut().zip(title.encode_utf16().take(63)).for_each(|(to, from)| *to = from);
+    data.szInfo.iter_mut().zip(text.encode_utf16().take(255)).for_each(|(to, from)| *to = from);
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
 pub fn remove_tray() {
@@ -551,6 +587,27 @@ pub fn glass(title: &str) -> bool {
         let Ok(window) = FindWindowW(None, &HSTRING::from(title)) else { return false };
         let kind = DWMSBT_MAINWINDOW;
         DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as *const _, size_of_val(&kind) as u32).is_ok()
+    }
+}
+
+/// Windows 11 zeichnet jedem Fenster Rand, Schatten und runde Ecken, auch einem durchsichtigen.
+/// Beim Overlay saehe man dadurch einen leeren Kasten.
+pub fn no_frame(title: &str) {
+    use windows::Win32::Graphics::Dwm::*;
+    unsafe {
+        let Ok(window) = FindWindowW(None, &HSTRING::from(title)) else { return };
+        for (what, value) in
+            [(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32), (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32), (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE)]
+        {
+            let _ = DwmSetWindowAttribute(window, what, &value as *const u32 as *const _, 4);
+        }
+        // winit laesst auch rahmenlosen Fenstern den Stil eines Rahmens; oben bliebe eine feine Linie
+        let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER).0 as i32;
+        let style = GetWindowLongW(window, GWL_STYLE);
+        if style & frame != 0 {
+            SetWindowLongW(window, GWL_STYLE, style & !frame | WS_POPUP.0 as i32);
+            let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
     }
 }
 

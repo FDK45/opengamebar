@@ -17,9 +17,12 @@ pub struct Game {
     /// Liest die Meldung des Spiels: Some(Some(aktiv)), Some(None) = ohne Aussage,
     /// None = Meldung gehoert nicht zu diesem Spiel
     pub parse: Option<Parse>,
+    /// Tasten, mit denen man im Spiel spricht, aus dessen Einstellungen gelesen; leer = unbekannt
+    pub voice_keys: fn() -> Vec<u32>,
 }
 
-pub const ALL: &[Game] = &[Game { process: "cs2", name: "Counter-Strike 2", installed: || crate::gsi::folder().is_some(), parse: Some(crate::gsi::parse) }];
+pub const ALL: &[Game] =
+    &[Game { process: "cs2", name: "Counter-Strike 2", installed: || crate::gsi::folder().is_some(), parse: Some(crate::gsi::parse), voice_keys: crate::cs2_keys::voice_keys }];
 
 /// Was ueber das vorderste Fenster bekannt ist. Dafuer wird der Prozess nicht angefasst.
 #[derive(Default, Clone, Debug, PartialEq)]

@@ -13,7 +13,8 @@ public static class Win {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
-  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool p);
+  public struct Limits { public int A, B, C, D, E, F, MinWidth, MinHeight, MaxWidth, MaxHeight; }
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, ref Limits l);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
 }
 '@
@@ -45,8 +46,10 @@ Test-That 'the window opens' { Test-Shown (Get-Main) }
 Test-That 'the tray icon is there' { (Get-Tray) -ne [IntPtr]::Zero }
 Start-Sleep 2; Get-Picture 'window' | Out-Null
 if ($process.HasExited) { Get-Content $log; throw "the app ended by itself with $($process.ExitCode)" }
-[void][Win]::MoveWindow((Get-Main), 0, 0, 5000, 600, $true)
-Test-That 'the window does not get wider than its content' { $r = [Win+Rect]::new(); [void][Win]::GetWindowRect((Get-Main), [ref]$r); $r.Right - $r.Left -lt 1060 }
+# what Windows asks for when someone drags the border
+$limits = [Win+Limits]::new(); [void][Win]::SendMessage((Get-Main), 0x24, 0, [ref]$limits)
+"        widest window $($limits.MaxWidth)"
+Test-That 'the window does not get wider than its content' { $limits.MaxWidth -gt 900 -and $limits.MaxWidth -lt 1060 }
 [void][Win]::PostMessage((Get-Main), 0x10, 0, 0)
 Test-That 'closing hides the window' { -not (Test-Shown (Get-Main)) }
 Test-That 'and the app keeps running' { -not $process.HasExited }

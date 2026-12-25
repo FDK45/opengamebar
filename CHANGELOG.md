@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/FDK45/opengamebar/compare/v0.1.0...v0.2.0) (2026-12-25)
+
+
+### Features
+
+* see why something happens, and a calm overlay ([#5](https://github.com/FDK45/opengamebar/issues/5)) ([f96c542](https://github.com/FDK45/opengamebar/commit/f96c542ba9fcb09c9c0b2c7ee627930c18087595))
+* start menu entry and a free choice of music player ([#3](https://github.com/FDK45/opengamebar/issues/3)) ([a315a4c](https://github.com/FDK45/opengamebar/commit/a315a4cefd8b2c1d937ea3a0f1d432e308b815bd))
+
+
+### Bug Fixes
+
+* the music kit volumes are read from the right file ([f96c542](https://github.com/FDK45/opengamebar/commit/f96c542ba9fcb09c9c0b2c7ee627930c18087595))
+
 ## 0.1.0 (2026-12-25)
 
 

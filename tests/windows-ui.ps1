@@ -94,6 +94,18 @@ $game.Close()
 [void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)
 Test-That 'quits cleanly while hidden' { $process.HasExited }
 Test-That 'without an error' { $process.ExitCode -eq 0 }
+
+# started with Windows: only the icon, no window
+$quiet = Start-Process $app -ArgumentList '--tray' -PassThru; $null = $quiet.Handle
+Test-That 'the tray icon is there after a quiet start' { (Get-Tray) -ne [IntPtr]::Zero }
+$seen = $false
+foreach ($i in 1..60) { if (Test-Shown (Get-Main)) { $seen = $true }; Start-Sleep -Milliseconds 100 }
+Test-That 'and no window appears' { -not $seen }
+[void][Win]::PostMessage((Get-Tray), 0x8001, 0, 0x202)
+Test-That 'a click on the icon opens it' { Test-Shown (Get-Main) }
+[void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)
+Test-That 'quits cleanly' { $quiet.HasExited -and $quiet.ExitCode -eq 0 }
+if (-not $quiet.HasExited) { $quiet.Kill() }
 if (-not $process.HasExited) { $process.Kill() }
 Get-Content $log
 Remove-Item -Recurse -Force $env:OPENGAMEBAR_DIR

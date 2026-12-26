@@ -12,11 +12,11 @@ check() { if eval "$2"; then echo "ok      $1"; else echo "FAILED  $1"; exit 1; 
 check "the command works" '"$HOME/.local/bin/ogb" version | grep -q version'
 check "the menu entry starts the program" 'grep -qx "Exec=\"$app/opengamebar\"" "$HOME/.local/share/applications/opengamebar.desktop"'
 check "it has an icon" '[ -s "$HOME/.local/share/icons/hicolor/scalable/apps/opengamebar.svg" ]'
-"$HOME/.local/bin/ogb" set drunk on > /dev/null
+"$HOME/.local/bin/ogb" set party on > /dev/null
 check "it does not start with the system unasked" '[ ! -e "$HOME/.config/autostart/opengamebar.desktop" ]'
 mkdir -p "$HOME/.config/autostart"; echo 'Exec="/old/opengamebar" --tray' > "$HOME/.config/autostart/opengamebar.desktop"
 "$package/install.sh" > /dev/null
-check "a second time keeps the settings" '"$HOME/.local/bin/ogb" get drunk | grep -q true'
+check "a second time keeps the settings" '"$HOME/.local/bin/ogb" get party | grep -q true'
 check "autostart now uses the installed one" 'grep -qx "Exec=\"$app/opengamebar\" --tray" "$HOME/.config/autostart/opengamebar.desktop"'
 "$package/install.sh" --remove
 check "removed" '[ ! -e "$app" ] && [ ! -e "$HOME/.local/bin/ogb" ] && [ ! -L "$HOME/.local/bin/ogb" ] && [ ! -e "$HOME/.local/share/applications/opengamebar.desktop" ]'

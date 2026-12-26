@@ -57,11 +57,11 @@ pub const OPTIONS: &[Opt] = &[
         "Games that have their own rules instead of the general ones.",
     ),
     opt(
-        "drunk",
+        "party",
         Kind::Switch,
-        "Drunk Mode: while music plays, `drunk_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
+        "Party Mode: while music plays, `party_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
     ),
-    opt("drunk_rules", Kind::Special("Use the `rule` commands with `--drunk` in front, e.g. `rule --drunk preset FiftyFifty`."), "Mix rules of the Drunk Mode."),
+    opt("party_rules", Kind::Special("Use the `rule` commands with `--party` in front, e.g. `rule --party preset FiftyFifty`."), "Mix rules of the Party Mode."),
     opt("own_presets", Kind::Special("Use `rule save <name>`, `rule preset <name>` and `rule forget <name>`."), "Mixes the user saved under a name."),
     opt("casual_rounds", Kind::Switch, "Use the round rules in warmup, deathmatch and arms race too. Off: the music stays even there and only talking lowers it."),
     opt(
@@ -155,6 +155,12 @@ pub const OPTIONS: &[Opt] = &[
 ];
 
 pub fn find(key: &str) -> Result<&'static Opt, String> {
+    // names until 0.6.0
+    let key = match key {
+        "drunk" => "party",
+        "drunk_rules" => "party_rules",
+        key => key,
+    };
     OPTIONS.iter().find(|o| o.key == key).ok_or_else(|| {
         let near = OPTIONS.iter().filter(|o| o.key.contains(key) || key.contains(o.key)).map(|o| o.key).collect::<Vec<_>>();
         let tip = if near.is_empty() { "run `ogb options` for the full list".into() } else { format!("did you mean {}?", near.join(", ")) };

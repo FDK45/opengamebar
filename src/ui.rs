@@ -1,5 +1,5 @@
 //! The main window.
-use crate::config::{Action, Binding, Config, DRUNK, Detail, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
+use crate::config::{Action, Binding, Config, Detail, GAME, MUSIC, Only, PARTY, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
 use crate::engine::{self, Cable, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
@@ -239,7 +239,8 @@ fn music_status(live: &Live, player: &str) -> Option<String> {
         _ => talking,
     };
     let what = format!("{} {}", app_label(player), tr("is quieter", "ist leiser"));
-    Some(format!("{}{what}: {why}", if live.drunk { "Drunk Mode · " } else { "" }))
+    let mode = if live.party { format!("{} · ", tr("Party Mode", "Party-Modus")) } else { String::new() };
+    Some(format!("{mode}{what}: {why}"))
 }
 
 impl App {
@@ -436,10 +437,10 @@ impl App {
             if tile(ui, width, Icon::Sound, tr("Too-loud warning", "Zu-laut-Warnung"), text, s.config.warn_loud).clicked() {
                 if calibrated { s.config.warn_loud ^= true } else { go = Some(Page::Voice) }
             }
-            let on = s.config.drunk;
-            let text = if on && !s.live.drunk { tr("Waits for music", "Wartet auf Musik") } else { state(on, tr("Music first", "Musik geht vor")) };
-            if tile(ui, width, Icon::Drunk, "Drunk Mode", text, on).clicked() {
-                s.config.drunk = !on;
+            let on = s.config.party;
+            let text = if on && !s.live.party { tr("Waits for music", "Wartet auf Musik") } else { state(on, tr("Music first", "Musik geht vor")) };
+            if tile(ui, width, Icon::Party, tr("Party Mode", "Party-Modus"), text, on).clicked() {
+                s.config.party = !on;
             }
             let on = s.config.noise_filter;
             let text = match &s.live.filter {
@@ -1150,15 +1151,15 @@ impl App {
                 .apps
                 .iter()
                 .map(|a| crate::config::voice_app(&a.app))
-                .chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).chain(&s.config.drunk_rules).map(|r| r.app.clone())),
+                .chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).chain(&s.config.party_rules).map(|r| r.app.clone())),
         );
         let mut seen = std::collections::BTreeSet::new();
         apps.retain(|a| *a != s.config.music_player && seen.insert(a.clone()));
         // Tabs: general rules or the exception for one game
-        if self.rules_of.as_ref().is_some_and(|g| g != DRUNK && !s.config.games.contains(g)) {
+        if self.rules_of.as_ref().is_some_and(|g| g != PARTY && !s.config.games.contains(g)) {
             self.rules_of = None;
         }
-        let tabs: Vec<(Option<String>, String)> = [(None, tr("All games", "Alle Spiele").to_string()), (Some(DRUNK.into()), "Drunk Mode".into())]
+        let tabs: Vec<(Option<String>, String)> = [(None, tr("All games", "Alle Spiele").to_string()), (Some(PARTY.into()), tr("Party Mode", "Party-Modus").into())]
             .into_iter()
             .chain(s.config.games.iter().map(|g| (Some(g.clone()), app_label(g))))
             .collect();
@@ -1177,22 +1178,22 @@ impl App {
         if self.rules_of.as_deref() == Some("cs2") {
             self.cs2(ui, s);
         }
-        let drunk = self.rules_of.as_deref() == Some(DRUNK);
-        if drunk {
+        let party = self.rules_of.as_deref() == Some(PARTY);
+        if party {
             group(ui, "", |ui| {
                 let detail = tr(
                     "Replaces all other rules while music plays. Also mutes the CS2 music kits once set up under Counter-Strike 2",
                     "Ersetzt alle anderen Regeln, solange Musik läuft. Macht auch die CS2-Musikkits stumm, sobald das unter Counter-Strike 2 eingerichtet ist",
                 );
-                row(ui, "Drunk Mode", detail, |ui| {
-                    switch(ui, &mut s.config.drunk, "Drunk Mode");
+                row(ui, tr("Party Mode", "Party-Modus"), detail, |ui| {
+                    switch(ui, &mut s.config.party, tr("Party Mode", "Party-Modus"));
                 });
             });
         }
-        if !drunk && s.live.drunk {
-            hint(ui, tr("Drunk Mode is on. These rules rest while your music plays.", "Der Drunk Mode ist an. Diese Regeln ruhen, solange deine Musik läuft."));
+        if !party && s.live.party {
+            hint(ui, tr("Party Mode is on. These rules rest while your music plays.", "Der Party-Modus ist an. Diese Regeln ruhen, solange deine Musik läuft."));
         }
-        let own = drunk || self.rules_of.as_ref().is_none_or(|g| s.config.game_rules.contains_key(g));
+        let own = party || self.rules_of.as_ref().is_none_or(|g| s.config.game_rules.contains_key(g));
         if let (false, Some(game)) = (own, &self.rules_of) {
             group(ui, "", |ui| {
                 row(
@@ -1208,9 +1209,9 @@ impl App {
             });
         } else {
             let game = self.rules_of.clone();
-            let presets: &[Preset] = if drunk { &Preset::DRUNK } else { &Preset::ALL };
+            let presets: &[Preset] = if party { &Preset::PARTY } else { &Preset::ALL };
             let rules = match &game {
-                Some(_) if drunk => &mut s.config.drunk_rules,
+                Some(_) if party => &mut s.config.party_rules,
                 Some(g) => s.config.game_rules.entry(g.clone()).or_default(),
                 None => &mut s.config.rules,
             };
@@ -1308,7 +1309,7 @@ impl App {
                     if self.own_mix.as_ref().is_some_and(|(of, _)| *of == game) && ui.button(tr("Restore my mix", "Meine Mischung zurückholen")).clicked() {
                         *rules = self.own_mix.take().map(|(_, own)| own).unwrap_or_default();
                     }
-                    back = game.is_some() && !drunk && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
+                    back = game.is_some() && !party && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
                 });
             });
             if let (true, Some(g)) = (back, &game) {
@@ -1403,7 +1404,7 @@ impl App {
             row(ui, tr("Mute music kits while your own music runs", "Musikkits stumm, wenn eigene Musik läuft"), detail, |ui| {
                 switch(ui, &mut s.config.cs2_kits_off, "Kits");
             });
-            if s.config.cs2_kits_off || s.config.drunk {
+            if s.config.cs2_kits_off || s.config.party {
                 if let Some(error) = &s.live.kits_error {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
@@ -2000,8 +2001,8 @@ impl App {
         }
         if number == 2 * pages + 2 {
             self.page = Page::Rules;
-            self.rules_of = Some(DRUNK.into());
-            lock(&self.state).config.drunk = true;
+            self.rules_of = Some(PARTY.into());
+            lock(&self.state).config.party = true;
             lock(&self.state).config.voice_gate = true;
         }
         if number == 2 * pages + 4 {

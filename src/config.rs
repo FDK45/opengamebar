@@ -22,7 +22,8 @@ pub enum Action {
     Next,
     Previous,
     AutoMix,
-    Drunk,
+    #[serde(alias = "Drunk")] // its name until 0.6.0
+    Party,
     LoudWarning,
     NoiseFilter,
     Overlay,
@@ -41,7 +42,7 @@ impl Action {
         Action::Next,
         Action::Previous,
         Action::AutoMix,
-        Action::Drunk,
+        Action::Party,
         Action::LoudWarning,
         Action::NoiseFilter,
         Action::Overlay,
@@ -60,7 +61,7 @@ impl Action {
             Action::Next => tr("Next track", "Nächster Titel"),
             Action::Previous => tr("Previous track", "Voriger Titel"),
             Action::AutoMix => tr("Mix rules on/off", "Mix-Regeln an/aus"),
-            Action::Drunk => tr("Drunk Mode on/off", "Drunk Mode an/aus"),
+            Action::Party => tr("Party Mode on/off", "Party-Modus an/aus"),
             Action::LoudWarning => tr("Loudness warning on/off", "Lautstärke-Warnung an/aus"),
             Action::NoiseFilter => tr("Noise filter on/off", "Rauschfilter an/aus"),
             Action::Overlay => tr("Overlay on/off", "Overlay an/aus"),
@@ -125,8 +126,8 @@ pub fn conflict(bindings: &[Binding], candidate: &Binding, own: Option<usize>) -
 pub const GAME: &str = "game";
 /// In rules and shortcuts, stands for the configured music player
 pub const MUSIC: &str = "music";
-/// The rules of the Drunk Mode are stored under this name next to those of the games
-pub const DRUNK: &str = "drunk-mode";
+/// The rules of the Party Mode are stored under this name next to those of the games
+pub const PARTY: &str = "party-mode";
 /// Suggestions for the selection. Any player known to the system's media controls works.
 pub const PLAYERS: [&str; 7] = ["spotify", "applemusic", "deezer", "tidal", "foobar2000", "musicbee", "vlc"];
 
@@ -212,14 +213,14 @@ pub enum Preset {
     Focus,
     Relaxed,
     Friends,
-    /// Drunk Mode
+    /// Party Mode
     MusicFirst,
     FiftyFifty,
 }
 
 impl Preset {
     pub const ALL: [Preset; 4] = [Preset::Standard, Preset::Focus, Preset::Relaxed, Preset::Friends];
-    pub const DRUNK: [Preset; 2] = [Preset::MusicFirst, Preset::FiftyFifty];
+    pub const PARTY: [Preset; 2] = [Preset::MusicFirst, Preset::FiftyFifty];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -240,7 +241,7 @@ impl Preset {
             Some(0) => tr("pause", "Pause").into(),
             Some(p) => format!("{p} %"),
         };
-        if Preset::DRUNK.contains(&self) {
+        if Preset::PARTY.contains(&self) {
             return format!("{} {} · {} {}", tr("Music", "Musik"), text(value(When::Playing, MUSIC)), tr("Game", "Spiel"), text(value(When::Playing, GAME)));
         }
         format!("{} {} · {} {}", tr("Round", "Runde"), text(value(When::Playing, MUSIC)), tr("Talking", "Reden"), text(value(When::AnyoneTalks, MUSIC)))
@@ -329,7 +330,7 @@ impl Shipped {
 /// Is this the name of a preset that comes with the app? Such names stay reserved.
 pub fn shipped_name(name: &str) -> bool {
     let name = name.trim().to_lowercase();
-    Preset::ALL.iter().chain(&Preset::DRUNK).any(|p| format!("{p:?}").to_lowercase() == name || p.name().to_lowercase() == name)
+    Preset::ALL.iter().chain(&Preset::PARTY).any(|p| format!("{p:?}").to_lowercase() == name || p.name().to_lowercase() == name)
         || Shipped::all().iter().any(|p| p.name.to_lowercase() == name || p.name_de.to_lowercase() == name)
 }
 
@@ -493,8 +494,8 @@ pub struct Config {
     /// Games with their own rules instead
     pub game_rules: BTreeMap<String, Vec<Rule>>,
     /// For an evening with music and beer: own rules that replace all others while music is playing
-    pub drunk: bool,
-    pub drunk_rules: Vec<Rule>,
+    pub party: bool,
+    pub party_rules: Vec<Rule>,
     /// Mixes the user saved under a name
     pub own_presets: BTreeMap<String, Vec<Rule>>,
     /// Mute music kits in CS2 while the music player is running
@@ -591,8 +592,8 @@ impl Default for Config {
             restore_seconds: 1.0,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),
-            drunk: false,
-            drunk_rules: Preset::MusicFirst.rules(),
+            party: false,
+            party_rules: Preset::MusicFirst.rules(),
             own_presets: BTreeMap::new(),
             cs2_kits_off: false,
             casual_rounds: false,
@@ -648,7 +649,13 @@ impl Config {
 
     /// Takes over each valid field individually; one broken field does not cost the whole file.
     pub fn from_json(text: &str) -> Option<Self> {
-        let Value::Object(given) = serde_json::from_str(text).ok()? else { return None };
+        let Value::Object(mut given) = serde_json::from_str(text).ok()? else { return None };
+        // the Party Mode had another name until 0.6.0
+        for (old, new) in [("drunk", "party"), ("drunk_rules", "party_rules")] {
+            if let Some(value) = given.remove(old) {
+                given.entry(new).or_insert(value);
+            }
+        }
         let old = !given.contains_key("overlay_games");
         let mut merged = serde_json::to_value(Config::default()).ok()?;
         for (key, value) in given {
@@ -679,7 +686,7 @@ impl Config {
 
     /// 0.2.0 made the music only as quiet while talking as in the round. Unchanged defaults move along.
     fn lower_talk_rules(&mut self) {
-        for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
+        for rules in [&mut self.rules, &mut self.party_rules].into_iter().chain(self.game_rules.values_mut()) {
             for (preset, talk) in [(Preset::Standard, 40), (Preset::Focus, 40), (Preset::Friends, 30)] {
                 let mut before = preset.rules();
                 before.iter_mut().filter(|r| r.when == When::AnyoneTalks).for_each(|r| r.percent = talk);
@@ -693,7 +700,7 @@ impl Config {
     /// Up to 0.1.0 the defaults had separate rules for others and for yourself. Whoever never changed
     /// them gets the joint one; own rules stay as they are.
     fn join_talk_rules(&mut self) {
-        for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
+        for rules in [&mut self.rules, &mut self.party_rules].into_iter().chain(self.game_rules.values_mut()) {
             let old = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
             for (preset, before) in [
                 (Preset::Standard, vec![old(When::Playing, 40), old(When::SomeoneTalks, 40)]),
@@ -731,7 +738,7 @@ impl Config {
         self.mute_except.dedup();
         self.flash_strength = self.flash_strength.clamp(0.2, 1.0);
         self.loud_limit = self.loud_limit.clamp(*crate::voice::LIMITS.start(), *crate::voice::LIMITS.end());
-        for r in self.rules.iter_mut().chain(&mut self.drunk_rules).chain(self.game_rules.values_mut().flatten()).chain(self.own_presets.values_mut().flatten()) {
+        for r in self.rules.iter_mut().chain(&mut self.party_rules).chain(self.game_rules.values_mut().flatten()).chain(self.own_presets.values_mut().flatten()) {
             r.app = voice_app(&r.app);
             if r.app == self.music_player {
                 r.app = MUSIC.into();
@@ -816,17 +823,17 @@ impl Config {
     }
 
     /// The rules that currently apply: the game's own or the general ones
-    /// Rules of a game, of the Drunk Mode or (None) the general ones
+    /// Rules of a game, of the Party Mode or (None) the general ones
     pub fn rules_for(&self, game: Option<&str>) -> &[Rule] {
-        if game == Some(DRUNK) {
-            return &self.drunk_rules;
+        if game == Some(PARTY) {
+            return &self.party_rules;
         }
         game.and_then(|g| self.game_rules.get(g)).unwrap_or(&self.rules)
     }
 
     pub fn rules_for_mut(&mut self, game: Option<&str>) -> &mut [Rule] {
-        if game == Some(DRUNK) {
-            return &mut self.drunk_rules;
+        if game == Some(PARTY) {
+            return &mut self.party_rules;
         }
         game.and_then(|g| self.game_rules.get_mut(g)).unwrap_or(&mut self.rules)
     }
@@ -866,9 +873,9 @@ impl Config {
     pub fn needs(&self, when: When) -> bool {
         let wants = |r: &Rule| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when.is_talk());
         self.balance && when.is_talk()
-            || self.music_watching && (self.auto_mix || self.drunk) && when == When::SomeoneTalks
+            || self.music_watching && (self.auto_mix || self.party) && when == When::SomeoneTalks
             || self.auto_mix && self.rules.iter().chain(self.game_rules.values().flatten()).any(wants)
-            || self.drunk && self.drunk_rules.iter().any(wants)
+            || self.party && self.party_rules.iter().any(wants)
     }
 
     pub fn load() -> Self {
@@ -999,8 +1006,23 @@ mod tests {
     }
 
     #[test]
+    fn the_old_name_of_the_party_mode_still_works() {
+        let mut old = serde_json::to_value(Config { party: true, party_rules: Preset::FiftyFifty.rules(), ..Config::default() }).unwrap();
+        let all = old.as_object_mut().unwrap();
+        for (old, new) in [("drunk", "party"), ("drunk_rules", "party_rules")] {
+            let value = all.remove(new).unwrap();
+            all.insert(old.into(), value);
+        }
+        all["bindings"] = serde_json::json!([{ "mods": 1, "key": 66, "action": "Drunk", "app": "", "step": 5, "enabled": true, "only_in_game": false }]);
+        let config = Config::from_json(&old.to_string()).unwrap();
+        assert!(config.party && config.party_rules == Preset::FiftyFifty.rules());
+        assert_eq!(config.bindings.iter().map(|b| b.action).collect::<Vec<_>>(), [Action::Party]);
+        assert!(!serde_json::to_string(&config).unwrap().to_lowercase().contains("drunk"));
+    }
+
+    #[test]
     fn shipped_presets_are_valid() {
-        let mut names: Vec<String> = Preset::ALL.iter().chain(&Preset::DRUNK).map(|p| format!("{p:?}")).collect();
+        let mut names: Vec<String> = Preset::ALL.iter().chain(&Preset::PARTY).map(|p| format!("{p:?}")).collect();
         for p in Shipped::all() {
             assert!(!p.rules.is_empty() && !p.games.is_empty() && [&p.name, &p.name_de, &p.about, &p.about_de].iter().all(|t| !t.is_empty()), "{}", p.name);
             assert!(p.games.iter().all(|g| *g == voice_app(g)), "{}: process names in lower case, without .exe", p.name);

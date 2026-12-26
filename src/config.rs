@@ -213,21 +213,42 @@ impl Preset {
 
     pub fn name(self) -> &'static str {
         match self {
-            Preset::Standard => "Standard",
-            Preset::Focus => tr("Focus", "Fokus"),
-            Preset::Relaxed => tr("Relaxed", "Entspannt"),
-            Preset::Friends => tr("With friends", "Mit Freunden"),
-            Preset::MusicFirst => tr("Music first", "Musik vorn"),
-            Preset::FiftyFifty => "50/50",
+            Preset::Standard => tr("Quieter in the round", "In der Runde leiser"),
+            Preset::Focus => tr("Paused in the round", "In der Runde Pause"),
+            Preset::Relaxed => tr("Only a bit quieter", "Nur etwas leiser"),
+            Preset::Friends => tr("Only when talking", "Nur beim Reden"),
+            Preset::MusicFirst => tr("Music over game", "Musik lauter als Spiel"),
+            Preset::FiftyFifty => tr("Both equally loud", "Beides gleich laut"),
         }
+    }
+
+    /// Die Werte in Kurzform. Sie kommen aus den Regeln selbst und stimmen deshalb immer.
+    pub fn short(self) -> String {
+        let value = |when, app: &str| self.rules().iter().find(|r| r.when == when && r.app == app).map(|r| r.percent);
+        let text = |p: Option<u8>| match p {
+            None => tr("unchanged", "unverändert").to_string(),
+            Some(0) => tr("pause", "Pause").into(),
+            Some(p) => format!("{p} %"),
+        };
+        if Preset::DRUNK.contains(&self) {
+            return format!("{} {} · {} {}", tr("Music", "Musik"), text(value(When::Playing, MUSIC)), tr("Game", "Spiel"), text(value(When::Playing, GAME)));
+        }
+        format!("{} {} · {} {}", tr("Round", "Runde"), text(value(When::Playing, MUSIC)), tr("Talking", "Reden"), text(value(When::AnyoneTalks, MUSIC)))
     }
 
     pub fn detail(self) -> &'static str {
         match self {
-            Preset::Standard => tr("Music gets quieter in the round and when you or others talk", "Musik wird leiser in der Runde und wenn du oder andere sprechen"),
-            Preset::Focus => tr("Music pauses while you are alive", "Musik pausiert, solange du lebst"),
-            Preset::Relaxed => tr("Music only gets a bit quieter in the round", "Musik wird in der Runde nur etwas leiser"),
-            Preset::Friends => tr("Music only gets quieter while you or others talk", "Musik wird nur leiser, solange du oder andere sprechen"),
+            Preset::Standard => tr(
+                "Music gets quieter while you are alive, and even quieter when you or others talk",
+                "Musik wird leiser, solange du lebst, und noch leiser, wenn du oder andere sprechen",
+            ),
+            Preset::Focus => {
+                tr("Music pauses while you are alive and gets quieter when you or others talk", "Musik pausiert, solange du lebst, und wird leiser, wenn du oder andere sprechen")
+            }
+            Preset::Relaxed => tr("Music gets a bit quieter while you are alive. Talking changes nothing", "Musik wird etwas leiser, solange du lebst. Reden ändert nichts"),
+            Preset::Friends => {
+                tr("Music gets quieter while you or others talk. The round changes nothing", "Musik wird leiser, solange du oder andere sprechen. Die Runde ändert nichts")
+            }
             Preset::MusicFirst => tr(
                 "The game steps back, the music carries on. It drops sharply when someone talks or it gets tight",
                 "Das Spiel tritt zurück, die Musik läuft weiter. Sie fällt stark ab, wenn jemand spricht oder es eng wird",
@@ -366,6 +387,8 @@ pub struct Config {
     /// Wer aus der Runde ist und zuschaut, bekommt die Musik in dieser Lautstaerke statt seiner normalen
     pub music_watching: bool,
     pub music_watching_volume: f32,
+    /// Sekunden vom letzten Wort bis wieder alles normal laut ist
+    pub restore_seconds: f32,
     /// Regeln fuer alle Spiele
     pub rules: Vec<Rule>,
     /// Spiele, fuer die stattdessen eigene Regeln gelten
@@ -454,6 +477,7 @@ impl Default for Config {
             balance: false,
             music_watching: true,
             music_watching_volume: 1.0,
+            restore_seconds: 1.0,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),
             drunk: false,
@@ -496,6 +520,11 @@ impl Default for Config {
 }
 
 impl Config {
+    /// So lange ueberbrueckt der Mix Sprechpausen. Der Rest von `restore_seconds` ist das Aufblenden.
+    pub fn pause(&self) -> std::time::Duration {
+        std::time::Duration::from_secs_f32((self.restore_seconds * 0.5).min(1.0))
+    }
+
     /// Uebernimmt jedes gueltige Feld einzeln; ein kaputtes Feld kostet nicht die ganze Datei.
     pub fn from_json(text: &str) -> Option<Self> {
         let Value::Object(given) = serde_json::from_str(text).ok()? else { return None };
@@ -575,7 +604,7 @@ impl Config {
         self.mute_except.sort();
         self.mute_except.dedup();
         self.flash_strength = self.flash_strength.clamp(0.2, 1.0);
-        self.loud_limit = self.loud_limit.clamp(0.4, 1.5);
+        self.loud_limit = self.loud_limit.clamp(*crate::voice::LIMITS.start(), *crate::voice::LIMITS.end());
         for r in self.rules.iter_mut().chain(&mut self.drunk_rules).chain(self.game_rules.values_mut().flatten()) {
             r.app = voice_app(&r.app);
             if r.app == self.music_player {
@@ -590,6 +619,7 @@ impl Config {
         self.games.sort();
         self.games.dedup();
         self.loud_growth = self.loud_growth.clamp(2.0, 30.0);
+        self.restore_seconds = self.restore_seconds.clamp(0.3, 5.0);
         // jeder Baustein genau einmal, auch nach einem Update mit neuen
         let mut items: Vec<Item> = Vec::new();
         for item in self.overlay_items.drain(..).chain(Config::default().overlay_items) {

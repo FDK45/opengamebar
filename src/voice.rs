@@ -214,6 +214,15 @@ pub enum Grade {
     Extreme,
 }
 
+/// Wo die Grenze liegen darf: knapp ueber der normalen Stimme bis kurz vor dem lautesten Schreien
+pub const LIMITS: std::ops::RangeInclusive<f32> = 0.1..=1.8;
+
+/// Der Nutzer sagt, wie er seinen lautesten Moment `peak` eben fand; danach passt die Grenze dazu.
+pub fn judged(limit: f32, peak: f32, fine: bool) -> f32 {
+    let new = if fine { limit.max(peak + 0.05) } else { limit.min(peak - 0.1) };
+    new.clamp(*LIMITS.start(), *LIMITS.end())
+}
+
 impl Grade {
     pub fn new(excess: f32) -> Self {
         match excess {
@@ -257,7 +266,8 @@ impl Detector {
             }
             _ => 0.0,
         };
-        let limit = if self.loud.is_some() { limit - 0.15 } else { limit };
+        // einmal ausgeloest, muss man etwas leiser werden als die Grenze; bei 0 muss es immer enden
+        let limit = if self.loud.is_some() { limit - (limit * 0.4).min(0.15) } else { limit };
         self.loud = (self.score > limit).then_some(self.score - limit);
     }
 }
@@ -460,6 +470,22 @@ mod tests {
         assert_eq!(lesson.state(Lesson::PATIENCE), Learned::TooLittle);
         lesson.push(&voiced);
         assert!(matches!(lesson.state(Lesson::PATIENCE), Learned::Done(_)));
+    }
+
+    #[test]
+    fn the_limit_follows_what_the_user_says() {
+        assert_eq!(judged(0.5, 0.8, true), 0.85, "that was fine: no warning up to there");
+        assert_eq!(judged(1.0, 0.8, true), 1.0, "already allowed");
+        assert!((judged(1.0, 0.6, false) - 0.5).abs() < 1e-6, "that was too loud: warn from there");
+        assert_eq!(judged(0.3, 0.6, false), 0.3, "already warned");
+        assert_eq!((judged(1.0, 0.0, false), judged(1.0, 2.4, true)), (*LIMITS.start(), *LIMITS.end()));
+    }
+
+    #[test]
+    fn the_warning_ends_in_silence_even_with_the_lowest_limit() {
+        let mut detector = Detector { loud: Some(0.5), ..Detector::default() };
+        detector.update(Instant::now(), &analyze(&[0.0; 2400], 48_000), None, *LIMITS.start());
+        assert_eq!(detector.loud, None);
     }
 
     #[test]

@@ -195,9 +195,8 @@ impl Ducked {
     /// Ein Schritt eines ruhigen Uebergangs, wenn niemand darauf wartet, etwas zu verstehen.
     /// Gleiche Schritte der Wurzel klingen gleichmaessig; gleiche Schritte des Reglers wirken unten
     /// wie ein Sprung und oben wie Stillstand. Von einem Drittel auf voll dauert es knapp 2 s.
-    pub fn glide(&mut self, target: f32, seconds: f32) {
+    pub fn glide(&mut self, target: f32, step: f32) {
         let (from, to) = (self.volume().sqrt(), (self.normal * target).clamp(0.0, 1.0).sqrt());
-        let step = 0.25 * seconds;
         self.factor = if (to - from).abs() <= step { target } else { (from + step * (to - from).signum()).powi(2) / self.normal };
     }
 
@@ -235,6 +234,11 @@ pub fn aim(now: f32, goal: f32, volume: f32) -> f32 {
     }
 }
 
+/// Tempo fuer `glide`, mit dem ein Wechsel der Lautstaerke genau `seconds` dauert
+pub fn fade_speed(from: f32, to: f32, seconds: f32) -> f32 {
+    ((to.clamp(0.0, 1.0).sqrt() - from.clamp(0.0, 1.0).sqrt()).abs() / seconds.max(0.05)).max(0.01)
+}
+
 /// Haelt einen flackernden Zustand (Sprechpausen) eine Weile fest.
 #[derive(Default)]
 pub struct Hold {
@@ -243,10 +247,10 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Wahr, sobald es 0,15 s anhaelt (kein Benachrichtigungston), bis 1 s danach.
-    pub fn update(&mut self, now: std::time::Instant, active: bool) -> bool {
+    /// Wahr, sobald es 0,15 s anhaelt (kein Benachrichtigungston), bis `keep` danach.
+    pub fn update(&mut self, now: std::time::Instant, active: bool, keep: std::time::Duration) -> bool {
         use std::time::Duration;
-        if self.last.is_some_and(|t| now.duration_since(t) > Duration::from_secs(1)) {
+        if self.last.is_some_and(|t| now.duration_since(t) > keep) {
             *self = Hold::default();
         }
         if active {
@@ -423,7 +427,7 @@ mod tests {
         let mut d = Ducked { normal: 0.32, factor: 1.0 };
         let mut heard = vec![d.volume().sqrt()];
         while d.volume() < 1.0 {
-            d.glide(1.0 / 0.32, 0.04);
+            d.glide(1.0 / 0.32, 0.01);
             heard.push(d.volume().sqrt());
             assert!(heard.len() < 100, "never arrives");
         }
@@ -431,10 +435,10 @@ mod tests {
         assert!((1.5..2.5).contains(&seconds), "{seconds}");
         assert!(heard.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] < 0.0101), "no jump: {heard:?}");
         // und genauso wieder zurueck, genau auf die alte Lautstaerke
-        (0..100).for_each(|_| d.glide(1.0, 0.04));
+        (0..100).for_each(|_| d.glide(1.0, 0.01));
         assert_eq!((d.factor, d.volume()), (1.0, 0.32));
         let mut silent = Ducked { normal: 0.0, factor: 1.0 };
-        silent.glide(0.4, 0.04);
+        silent.glide(0.4, 0.01);
         assert_eq!(silent.volume(), 0.0);
     }
 
@@ -526,18 +530,34 @@ mod tests {
     }
 
     #[test]
+    fn a_fade_takes_as_long_as_set() {
+        for (from, to) in [(0.1_f32, 1.0_f32), (1.0, 0.4), (0.7, 0.75)] {
+            let mut d = Ducked { normal: 1.0, factor: from };
+            let speed = fade_speed(from, to, 2.0);
+            let steps = (1..200)
+                .find(|_| {
+                    d.glide(to, speed * 0.04);
+                    d.factor == to
+                })
+                .unwrap();
+            assert!((steps as f32 * 0.04 - 2.0).abs() < 0.1, "{from} to {to}: {steps}");
+        }
+        assert!(fade_speed(0.5, 0.5, 1.0) > 0.0, "always arrives");
+    }
+
+    #[test]
     fn sprechpausen_und_kurze_toene() {
         use std::time::{Duration, Instant};
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let mut hold = Hold::default();
-        assert!(!hold.update(at(0), true));
-        assert!(!hold.update(at(100), true) && !hold.update(at(500), false));
-        assert!(!hold.update(at(1200), false));
-        hold.update(at(2000), true);
-        assert!(hold.update(at(2200), true));
-        assert!(hold.update(at(2900), false));
-        assert!(!hold.update(at(3300), false));
+        assert!(!hold.update(at(0), true, Duration::from_secs(1)));
+        assert!(!hold.update(at(100), true, Duration::from_secs(1)) && !hold.update(at(500), false, Duration::from_secs(1)));
+        assert!(!hold.update(at(1200), false, Duration::from_secs(1)));
+        hold.update(at(2000), true, Duration::from_secs(1));
+        assert!(hold.update(at(2200), true, Duration::from_secs(1)));
+        assert!(hold.update(at(2900), false, Duration::from_secs(1)));
+        assert!(!hold.update(at(3300), false, Duration::from_secs(1)));
     }
 
     #[test]

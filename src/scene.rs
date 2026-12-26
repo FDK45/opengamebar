@@ -15,6 +15,8 @@ pub struct Seen<'a> {
     pub my_voice: bool,
     /// Jemand im Voice-Chat spricht
     pub others: bool,
+    /// So lange zaehlt eine Sprechpause noch als Reden
+    pub pause: Duration,
 }
 
 #[derive(Default)]
@@ -22,6 +24,8 @@ pub struct Scene {
     report: Option<(Report, Instant)>,
     game: Option<String>,
     me: Hold,
+    /// Pause, die fuer die eigene Stimme gerade gilt
+    pause: Duration,
 }
 
 impl Scene {
@@ -58,6 +62,10 @@ impl Scene {
         let typing = last.is_some_and(|r| r.told.typing);
         let key = seen.key && seen.front.is_some() && !typing;
         let talking = key || seen.my_voice;
+        if talking {
+            // die Erkennung der Stimme klingt selbst schon rund eine halbe Sekunde nach
+            self.pause = if key { seen.pause } else { seen.pause.saturating_sub(Duration::from_millis(500)) };
+        }
         let situation = Situation {
             playing: games::playing(seen.front, last),
             out: last.is_some_and(|r| r.told.playing == Some(false)),
@@ -67,7 +75,7 @@ impl Scene {
             in_game: seen.front.is_some(),
             someone_talks: seen.others,
             // sofort da, und ueber Sprechpausen hinweg gehalten
-            i_talk: self.me.update(now, talking) || talking,
+            i_talk: self.me.update(now, talking, self.pause) || talking,
         };
         (situation, key)
     }
@@ -230,6 +238,7 @@ mod tests {
     #[test]
     fn pauses_between_sentences_do_not_pump_the_music() {
         let mut e = Evening::new(Preset::Friends);
+        e.seen.pause = Duration::from_millis(1500);
         e.seen.my_voice = true;
         assert_eq!(e.music().0, 20, "at once");
         e.after(200).music();
@@ -242,6 +251,20 @@ mod tests {
         assert!(e.after(200).music().1);
         e.seen.key = false;
         assert_eq!(e.after(50).music(), (20, false));
+    }
+
+    #[test]
+    fn the_time_until_normal_can_be_set() {
+        for seconds in [0.3, 1.0, 5.0] {
+            let config = crate::config::Config { restore_seconds: seconds, ..Default::default() };
+            let mut e = Evening::new(Preset::Friends);
+            e.seen.pause = config.pause();
+            e.seen.key = true;
+            (0..5).for_each(|_| _ = e.after(50).music());
+            e.seen.key = false;
+            let waited = (0..200).find(|_| e.after(20).music().0 == 100).unwrap() as f32 * 0.02;
+            assert!(waited < seconds * 0.5 + 0.05 && waited > (seconds * 0.5).min(1.0) - 0.05, "{seconds}: {waited}, the rest is the fade");
+        }
     }
 
     #[test]

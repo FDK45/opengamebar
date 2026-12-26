@@ -181,6 +181,9 @@ struct Engine {
     game_level: Loudness,
     /// worauf jede veraenderte Lautstaerke gerade zugeht
     goals: BTreeMap<String, f32>,
+    /// Tempo des laufenden Uebergangs
+    speeds: BTreeMap<String, f32>,
+    talked: Option<Instant>,
     announce: rules::Announce,
     game_session: Vec<platform::Session>,
     stream: Option<cpal::Stream>,
@@ -404,7 +407,7 @@ impl Engine {
         let now = Instant::now();
         if self.voices.is_empty() || now.duration_since(self.voices_at) > Duration::from_secs(1) {
             if now.duration_since(self.voices_at) < Duration::from_millis(500) {
-                return self.someone.update(now, false);
+                return self.someone.update(now, false, config.pause());
             }
             self.voices_at = now;
             let is_voice = |app: &str| KNOWN.contains(&app) || config.mute_apps.iter().any(|a| a == app);
@@ -422,7 +425,7 @@ impl Engine {
         let speaks = matches!(&link, Link::Online(s) if !s.talking.is_empty());
         let teamspeak = speaks && self.voices.iter().filter(|s| config::voice_app(&s.app) == "teamspeak").all(|s| audible(&s)) && hearing::audible("teamspeak", 1.0, false, &link);
         let peak = self.voices.iter().filter(audible).map(|s| s.peak()).fold(0.0, f32::max);
-        let talking = self.someone.update(now, teamspeak || peak > 0.01);
+        let talking = self.someone.update(now, teamspeak || peak > 0.01, config.pause());
         if talking {
             self.voice_level.update(peak, 0.03);
         }
@@ -493,6 +496,16 @@ impl Engine {
             .filter(|(app, d)| changed(app, d))
             .map(|(app, d)| AppVolume { app: app.clone(), volume: (d.normal * goals[app]).min(1.0), muted: false })
             .collect();
+        if now.someone_talks || now.i_talk {
+            self.talked = Some(Instant::now());
+        }
+        // nach dem Reden ist ein Teil der Zeit schon mit Warten vergangen
+        let waited = if self.talked.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { config.pause().as_secs_f32() } else { 0.0 };
+        for (app, d) in &self.undo.volumes {
+            if self.goals.get(app) != Some(&goals[app]) || !self.speeds.contains_key(app) {
+                self.speeds.insert(app.clone(), rules::fade_speed(d.volume(), d.normal * goals[app], config.restore_seconds - waited));
+            }
+        }
         self.goals = goals;
         if !news.is_empty() && self.announce.allows(Instant::now(), now.someone_talks || now.i_talk) {
             news.sort_by_key(|v| v.app != self.player);
@@ -517,7 +530,7 @@ impl Engine {
             let target = target(app, ducked);
             let seconds = elapsed.as_secs_f32().min(0.1);
             if calm {
-                ducked.glide(target, seconds)
+                ducked.glide(target, seconds * self.speeds.get(app).copied().unwrap_or(1.0))
             } else {
                 ducked.step(target, seconds)
             }
@@ -812,6 +825,8 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         voice_level: Loudness::default(),
         game_level: Loudness::default(),
         goals: BTreeMap::new(),
+        speeds: BTreeMap::new(),
+        talked: None,
         announce: rules::Announce::default(),
         game_session: Vec::new(),
         stream: None,
@@ -952,6 +967,7 @@ impl Engine {
                 key: voice_keys.iter().any(|k| platform::key_down(*k)),
                 my_voice: in_teamspeak || self.detector.speaking() && lock(&state).live.heard,
                 others: self.someone_talks(&config),
+                pause: config.pause(),
             };
             let (situation, key_held) = scene.look(seen_now, Instant::now());
             let drunk;

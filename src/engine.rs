@@ -5,6 +5,7 @@ use crate::i18n::{self, tr};
 use crate::keys::key_name;
 use crate::platform::{self, Native};
 use crate::rules::{self, Alarm, Ducked, Hold, Loudness, MicSession, Music, MusicRule, Situation, balance, mix, mute_changes};
+use crate::scene::{Scene, Seen};
 use crate::teamspeak::{self, Link};
 use crate::voice::{self, Block, Detector, Grade, Message};
 use crate::{cs2_music, games, gsi};
@@ -726,8 +727,7 @@ impl Engine {
         let mut on_disk = saved.clone();
         let mut file_stamp = file_time();
         let mut changed_at: Option<Instant> = None;
-        let mut report: Option<(games::Report, Instant)> = None;
-        let mut game: Option<String> = None;
+        let mut scene = Scene::default();
         // vorderstes Programm, letzte Pruefung, seit wann die Grafikkarte arbeitet
         let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
         let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
@@ -762,9 +762,7 @@ impl Engine {
                         }
                     }
                     Event::Game(new) => {
-                        // ohne Aussage (z. B. Chat offen) gilt der letzte Stand weiter
-                        let before = report.take().filter(|(r, _)| r.game == new.game).and_then(|(r, _)| r.playing);
-                        report = Some((games::Report { playing: new.playing.or(before), ..new }, Instant::now()));
+                        scene.report(new, Instant::now());
                     }
                     Event::Run(binding) => self.run(&binding),
                     Event::SetVolume(app, volume) => {
@@ -805,10 +803,6 @@ impl Engine {
             i18n::set(&config.language);
             platform::set_wheel(&config.bindings, capturing);
 
-            // Meldungen kommen mindestens alle 10 Sekunden; bleiben sie aus, ist das Spiel zu
-            if report.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(25)) {
-                report = None;
-            }
             let front = config::voice_app(&platform::front_app());
             if front != seen.0 {
                 seen = (front.clone(), Instant::now(), None);
@@ -827,28 +821,25 @@ impl Engine {
                 }
             }
             let in_game = config.games.contains(&front);
-            let last = report.as_ref().map(|(r, _)| r);
-            // auch nach Alt+Tab ist das zuletzt gesehene Spiel gemeint
-            game = last.map(|r| r.game.clone()).or(in_game.then(|| front.clone())).or(game);
             if keys_at.is_none_or(|(t, key, from_game)| t.elapsed() > Duration::from_secs(5) || (key, from_game) != (config.voice, config.voice_from_game)) {
                 keys_at = Some((Instant::now(), config.voice, config.voice_from_game));
-                let known = games::ALL.iter().find(|g| config.voice_from_game && game.as_deref().is_none_or(|now| now == g.process) && (g.installed)());
+                let known =
+                    games::ALL.iter().find(|g| config.voice_from_game && in_game.then_some(front.as_str()).or(scene.game()).is_none_or(|now| now == g.process) && (g.installed)());
                 let keys = known.map(|g| (g.voice_keys)()).filter(|k| !k.is_empty()).unwrap_or_else(|| Some(config.voice).filter(|k| *k != 0).into_iter().collect());
                 lock(&state).live.voice_keys = keys;
             }
             let voice_keys = lock(&state).live.voice_keys.clone();
-            let key_held = in_game && voice_keys.iter().any(|k| platform::key_down(*k));
             let in_teamspeak = matches!(&lock(&state).live.teamspeak, Link::Online(s) if s.i_talk);
-            let situation = Situation {
-                playing: games::playing(in_game.then_some(front.as_str()), last),
-                game: game.clone(),
-                in_game,
-                someone_talks: self.someone_talks(&config),
-                i_talk: key_held || in_teamspeak || self.detector.speaking(),
+            let seen_now = Seen {
+                front: in_game.then_some(front.as_str()),
+                key: voice_keys.iter().any(|k| platform::key_down(*k)),
+                my_voice: in_teamspeak || self.detector.speaking(),
+                others: self.someone_talks(&config),
             };
+            let (situation, key_held) = scene.look(seen_now, Instant::now());
             {
                 let mut s = lock(&state);
-                s.live.alive = last.and_then(|r| r.playing);
+                s.live.alive = scene.alive();
                 s.live.music_reason =
                     if config.auto_mix { rules::reason(config.rules_for(situation.game.as_deref().filter(|_| in_game || situation.playing)), &situation, MUSIC) } else { None };
                 s.live.situation = situation.clone();

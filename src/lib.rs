@@ -14,6 +14,7 @@ pub mod options;
 pub mod overlay;
 pub mod platform;
 pub mod rules;
+pub mod scene;
 pub mod teamspeak;
 pub mod ui;
 pub mod update;

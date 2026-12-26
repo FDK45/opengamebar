@@ -117,7 +117,7 @@ Shortcuts only listen. They never press, change or combine a key for the game. D
 Rules never mention a particular game. They only know "a game is in front" and "the player is active". There are three ways to feed that, from easy to thorough:
 
 1. Nothing: most games are recognised by themselves. If not, `ogb game add <process>`. While the game is in front, it counts as playing.
-2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
+2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
 3. Teach the app the game's own format: add an entry to `ALL` in `src/games.rs` with a `parse` function that turns the game's JSON into "active or not", plus tests. CS2 (`src/gsi.rs`) is the example.
 
 ## Change the code
@@ -135,6 +135,7 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `src/platform/` | Windows, Linux and a stub for everything else behind one interface |
 | `src/ui.rs`, `src/overlay.rs`, `src/widgets.rs` | Window, overlay and warning, look |
 | `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
+| `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
 | `src/filter.rs` | Noise filter and virtual microphone |
 | `src/voice.rs`, `src/effort.rs` | Hearing the voice; model that rates how loud it sounds |

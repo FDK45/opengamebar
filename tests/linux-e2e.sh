@@ -87,6 +87,10 @@ xdotool keydown v; sleep 0.5; check "ohne Spiel im Vordergrund bleibt Discord of
 xdotool keydown v; check "Sprachtaste im Spiel: Discord stumm" True muted discord
 check "Overlay ist da" 1 windows Overlay
 xdotool keyup v; check "losgelassen: Discord wieder offen" False muted discord
+TOKEN=$(python3 -c "import json;print(json.load(open('$OPENGAMEBAR_DIR/config.json'))['gsi_token'])")
+say() { curl -s -o /dev/null -d "{\"token\":\"$TOKEN\",\"game\":\"fakegame\",\"playing\":true,\"typing\":$1}" http://127.0.0.1:$OPENGAMEBAR_PORT; sleep 0.3; }
+say true; xdotool keydown v; sleep 0.5; check "im Chat ist die Sprachtaste nur ein Buchstabe" False muted discord; xdotool keyup v
+say false; xdotool keydown v; check "Chat zu: sie gilt wieder" True muted discord; xdotool keyup v; check "und losgelassen" False muted discord
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1
 xdotool keydown v; sleep 0.5; xdotool keyup v; sleep 0.6; check "eigene Stummschaltung bleibt" True muted discord
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 0

@@ -34,24 +34,31 @@ fn request(data: &[u8]) -> Request<'_> {
     }
 }
 
-/// Some(Some(lebt)), Some(None) = Meldung ohne Aussage (Chat offen), None = nicht von CS2.
-pub fn parse(json: &serde_json::Value) -> Option<Option<bool>> {
+/// (lebt, schreibt gerade); lebt = None: Meldung ohne Aussage. Alles None: nicht von CS2.
+pub fn parse(json: &serde_json::Value) -> Option<(Option<bool>, bool)> {
     if !json["auth"].is_object() {
         return None;
     }
     let player = &json["player"];
+    let activity = player["activity"].as_str();
     let me = json["provider"]["steamid"].as_str();
-    Some(match player["activity"].as_str() {
-        Some("playing") => {
-            // Beim Zuschauen nach dem Tod gehoert "player" jemand anderem
-            let mine = me.is_some() && player["steamid"].as_str() == me;
-            // Im Warmup, in der Halbzeit und nach dem Spiel geht es um nichts
-            let counts = !matches!(json["map"]["phase"].as_str(), Some("warmup" | "intermission" | "gameover"));
-            Some(counts && mine && player["state"]["health"].as_i64().unwrap_or(0) > 0)
-        }
-        Some("menu") => Some(false),
-        _ => None,
-    })
+    // Beim Zuschauen nach dem Tod gehoert "player" jemand anderem
+    let mine = me.is_some() && player["steamid"].as_str() == me;
+    let health = player["state"]["health"].as_i64();
+    let alive = match json["map"]["phase"].as_str() {
+        // Im Warmup, in der Halbzeit und nach dem Spiel geht es um nichts
+        Some("warmup" | "intermission" | "gameover") => Some(false),
+        // Im Match zaehlt nur das Leben, auch bei offenem Chat oder Menue
+        Some(_) if mine => health.map(|h| h > 0),
+        Some(_) => player["steamid"].is_string().then_some(false),
+        // Dateien frueherer Versionen fragen nicht nach dem Match; im Hauptmenue gibt es keins
+        None => match activity {
+            Some("playing") => Some(mine && health.unwrap_or(0) > 0),
+            Some("menu") => Some(false),
+            _ => None,
+        },
+    };
+    Some((alive, activity == Some("textinput")))
 }
 
 fn handle(mut stream: TcpStream, token: &str) -> Option<Report> {

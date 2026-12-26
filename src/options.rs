@@ -50,6 +50,12 @@ pub const OPTIONS: &[Opt] = &[
         "Games that have their own rules instead of the general ones.",
     ),
     opt(
+        "drunk",
+        Kind::Switch,
+        "Drunk Mode: while music plays, `drunk_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
+    ),
+    opt("drunk_rules", Kind::Special("Use the `rule` commands with `--drunk` in front, e.g. `rule --drunk preset FiftyFifty`."), "Mix rules of the Drunk Mode."),
+    opt(
         "cs2_kits_off",
         Kind::Switch,
         "Mute the CS2 music kits while the music player is running (bomb and 10-second music stay). Works through a config file: the user adds the CS2 launch option `+exec opengamebar_music` once in Steam.",
@@ -74,7 +80,13 @@ pub const OPTIONS: &[Opt] = &[
     ),
     opt("voice_from_game", Kind::Switch, "Read the in-game voice key from the settings of the game, if OpenGameBar knows how (CS2). Otherwise `voice` applies."),
     opt("microphone", Kind::Text, "Name of the real microphone, used by the noise filter and the loudness warning. Empty: the system default. Windows only."),
-    opt("mute_on_claude", Kind::Switch, "Mute the programs in mute_apps also while the Claude app uses the microphone."),
+    opt(
+        "mute_all",
+        Kind::Switch,
+        "Mute every voice chat while the in-game voice key is held, also ones installed later. Never the game itself, never recording programs. `mute_apps` is ignored then.",
+    ),
+    opt("mute_except", Kind::Special("Use `mute add <app>` and `mute remove <app>` while mute_all is on."), "Voice chats that stay open although mute_all is on."),
+    opt("mute_on_claude", Kind::Switch, "Mute the same voice chats also while the Claude app uses the microphone."),
     opt("warn_loud", Kind::Switch, "Warn when the player talks too loudly for the room. Only possible after the user calibrated their voice in the app."),
     opt("loud_limit", Kind::Number(0.4, 1.5), "When to warn: 0 = normal voice, 1 = loud, 2 = very loud. Lower warns earlier."),
     opt(
@@ -83,6 +95,7 @@ pub const OPTIONS: &[Opt] = &[
         "Seconds of being too loud until the glow has grown from the screen edge to the whole screen. Much faster for someone who is much too loud.",
     ),
     opt("flash", Kind::Switch, "Show the growing red glow for the loudness warning."),
+    opt("flash_everywhere", Kind::Switch, "Show the glow on every screen, not only on the one with the game."),
     opt("flash_strength", Kind::Number(0.2, 1.0), "How opaque the glow may get."),
     opt("warn_beep", Kind::Switch, "Also play a short beep for the loudness warning."),
     opt("overlay", Kind::Switch, "Show the in-game overlay at all."),
@@ -165,7 +178,7 @@ pub fn write(config: &mut Config, option: &Opt, text: &str) -> Result<(), String
         Kind::Special(how) => return Err(format!("{} cannot be set directly. {how}", option.key)),
     };
     if option.key == "warn_loud" && value == json!(true) && config.voice_profile.is_none() {
-        return Err("warn_loud needs a calibrated voice first. Ask the user to open OpenGameBar > Voice > Calibrate (8 seconds of normal talking).".into());
+        return Err("warn_loud needs a calibrated voice first. Ask the user to open OpenGameBar > Voice > Calibrate (a few seconds of normal talking).".into());
     }
     let mut all = serde_json::to_value(&*config).map_err(|e| e.to_string())?;
     all[option.key] = value;

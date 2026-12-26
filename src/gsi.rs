@@ -1,6 +1,6 @@
 //! Empfaengt Spielmeldungen (nur vom eigenen Rechner) und richtet CS2 dafuer ein: Game State
 //! Integration ist die offizielle Schnittstelle von Valve.
-use crate::games::{self, Report};
+use crate::games::{self, Report, Told};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -34,8 +34,8 @@ fn request(data: &[u8]) -> Request<'_> {
     }
 }
 
-/// (lebt, schreibt gerade); lebt = None: Meldung ohne Aussage. Alles None: nicht von CS2.
-pub fn parse(json: &serde_json::Value) -> Option<(Option<bool>, bool)> {
+/// None: nicht von CS2
+pub fn parse(json: &serde_json::Value) -> Option<Told> {
     if !json["auth"].is_object() {
         return None;
     }
@@ -58,7 +58,10 @@ pub fn parse(json: &serde_json::Value) -> Option<(Option<bool>, bool)> {
             _ => None,
         },
     };
-    Some((alive, activity == Some("textinput")))
+    // Wie viele noch leben, meldet CS2 nur beim Zuschauen. Die Bombe und das eigene Leben kennt man selbst.
+    let planted = json["round"]["bomb"] == "planted" && json["round"]["phase"] == "live";
+    let tight = mine && alive == Some(true) && (planted || health.is_some_and(|h| h <= 25));
+    Some(Told { playing: alive, typing: activity == Some("textinput"), tight })
 }
 
 fn handle(mut stream: TcpStream, token: &str) -> Option<Report> {
@@ -124,10 +127,9 @@ pub fn installed(token: &str) -> bool {
 }
 
 /// Bringt eine Datei auf Stand, die eine fruehere Version angelegt hat. Ohne Verbindung passiert nichts.
-pub fn refresh(token: &str) {
-    if installed(token) && folder().and_then(|f| std::fs::read_to_string(f.join(FILE)).ok()).is_some_and(|t| t != text(token)) {
-        let _ = install(token);
-    }
+/// true: Sie ist neu, CS2 liest sie erst beim naechsten Start.
+pub fn refresh(token: &str) -> bool {
+    installed(token) && folder().and_then(|f| std::fs::read_to_string(f.join(FILE)).ok()).is_some_and(|t| t != text(token)) && install(token).is_ok()
 }
 
 /// Legt die Datei an, mit der CS2 seinen Zustand an diese App meldet.
@@ -139,7 +141,7 @@ pub fn install(token: &str) -> Result<PathBuf, String> {
 
 fn text(token: &str) -> String {
     format!(
-        "\"OpenGameBar\"\n{{\n    \"uri\"       \"http://127.0.0.1:{}\"\n    \"timeout\"   \"1.0\"\n    \"buffer\"    \"0.1\"\n    \"throttle\"  \"0.1\"\n    \"heartbeat\" \"10.0\"\n    \"auth\"\n    {{\n        \"token\" \"{token}\"\n    }}\n    \"data\"\n    {{\n        \"provider\"      \"1\"\n        \"map\"           \"1\"\n        \"player_id\"     \"1\"\n        \"player_state\"  \"1\"\n    }}\n}}\n",
+        "\"OpenGameBar\"\n{{\n    \"uri\"       \"http://127.0.0.1:{}\"\n    \"timeout\"   \"1.0\"\n    \"buffer\"    \"0.1\"\n    \"throttle\"  \"0.1\"\n    \"heartbeat\" \"10.0\"\n    \"auth\"\n    {{\n        \"token\" \"{token}\"\n    }}\n    \"data\"\n    {{\n        \"provider\"      \"1\"\n        \"map\"           \"1\"\n        \"round\"         \"1\"\n        \"player_id\"     \"1\"\n        \"player_state\"  \"1\"\n    }}\n}}\n",
         port()
     )
 }
@@ -155,7 +157,7 @@ mod tests {
     fn alive(text: &[u8], token: &str) -> Option<Option<bool>> {
         games::report(text, token).map(|r| {
             assert_eq!(r.game, "cs2");
-            r.playing
+            r.told.playing
         })
     }
 

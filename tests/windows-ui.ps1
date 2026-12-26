@@ -91,6 +91,17 @@ foreach ($y in ([Math]::Max(0, $r.Top - 4))..([Math]::Min($picture.Height, $r.Bo
 Test-That 'the overlay shows its content' { $rows -gt 15 }
 Test-That 'and no frame around the empty rest' { $rows -lt ($r.Bottom - $r.Top) / 2 }
 Test-That 'not even a line' { $blocks -eq 1 }
+# Windows animates every new window, so messages must not open one each time
+$window = Get-Overlay
+foreach ($round in 1..3) {
+  & $ogb overlay set Performance off | Out-Null
+  Test-That 'the overlay goes away' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
+  & $ogb overlay set Performance always | Out-Null
+  Test-That 'and comes back' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Overlay) }
+  Test-That 'in the same window' { (Get-Overlay) -eq $window }
+}
+Test-That 'without taking the focus' { [Win]::GetForegroundWindow() -eq $before }
+Start-Sleep 1; Get-Picture 'overlay-again' | Out-Null
 & $ogb overlay set Performance off | Out-Null
 Test-That 'the overlay goes away' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
 $game.Close()

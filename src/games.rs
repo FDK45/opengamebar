@@ -6,7 +6,18 @@
 //! das Skripte und Mods direkt schicken koennen.
 use serde_json::Value;
 
-type Parse = fn(&Value) -> Option<(Option<bool>, bool)>;
+type Parse = fn(&Value) -> Option<Told>;
+
+/// Was ein Spiel ueber den Spieler meldet
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+pub struct Told {
+    /// Er spielt gerade aktiv, lebt zum Beispiel; None: Meldung ohne Aussage
+    pub playing: Option<bool>,
+    /// Es wird gerade geschrieben, Tasten sind also Buchstaben
+    pub typing: bool,
+    /// Es wird eng
+    pub tight: bool,
+}
 
 pub struct Game {
     /// Programmname ohne .exe
@@ -14,8 +25,7 @@ pub struct Game {
     pub name: &'static str,
     /// Ist das Spiel auf diesem Rechner installiert?
     pub installed: fn() -> bool,
-    /// Liest die Meldung des Spiels: Some(Some(aktiv)), Some(None) = ohne Aussage,
-    /// None = Meldung gehoert nicht zu diesem Spiel
+    /// Liest die Meldung des Spiels; None = sie gehoert nicht zu diesem Spiel
     pub parse: Option<Parse>,
     /// Tasten, mit denen man im Spiel spricht, aus dessen Einstellungen gelesen; leer = unbekannt
     pub voice_keys: fn() -> Vec<u32>,
@@ -107,15 +117,15 @@ pub fn detect(front: &Front, busy: bool) -> bool {
 #[derive(Debug, PartialEq, Clone)]
 pub struct Report {
     pub game: String,
-    pub playing: Option<bool>,
-    /// Es wird gerade geschrieben, Tasten sind also Buchstaben
-    pub typing: bool,
+    pub told: Told,
 }
 
 /// {"token": "...", "game": "dota2", "playing": true}
 fn parse_open(json: &Value) -> Option<Report> {
     let game = json["game"].as_str()?.trim().trim_end_matches(".exe").to_lowercase();
-    (!game.is_empty()).then(|| Report { game, playing: json["playing"].as_bool(), typing: json["typing"].as_bool().unwrap_or(false) })
+    let is = |key: &str| json[key].as_bool();
+    let told = Told { playing: is("playing"), typing: is("typing").unwrap_or(false), tight: is("tight").unwrap_or(false) };
+    (!game.is_empty()).then_some(Report { game, told })
 }
 
 /// Prueft das Geheimnis und ordnet die Meldung einem Spiel zu.
@@ -125,7 +135,7 @@ pub fn report(body: &[u8], token: &str) -> Option<Report> {
     if token.is_empty() || given != token {
         return None;
     }
-    let own = ALL.iter().find_map(|g| (g.parse?)(&json).map(|(playing, typing)| Report { game: g.process.into(), playing, typing }));
+    let own = ALL.iter().find_map(|g| (g.parse?)(&json).map(|told| Report { game: g.process.into(), told }));
     own.or_else(|| parse_open(&json))
 }
 
@@ -138,7 +148,7 @@ pub fn silence(game: &str) -> std::time::Duration {
 /// Fuer Spiele, die sich melden koennten, wird nicht geraten.
 pub fn playing(front_game: Option<&str>, last: Option<&Report>) -> bool {
     match (last, front_game) {
-        (Some(report), _) => report.playing == Some(true),
+        (Some(report), _) => report.told.playing == Some(true),
         (None, Some(game)) => !ALL.iter().any(|g| g.process == game && g.parse.is_some()),
         (None, None) => false,
     }
@@ -151,7 +161,7 @@ mod tests {
     #[test]
     fn offenes_format_fuer_jedes_spiel() {
         let text = br#"{"token":"t","game":"Dota2.exe","playing":true}"#;
-        assert_eq!(report(text, "t"), Some(Report { game: "dota2".into(), playing: Some(true), typing: false }));
+        assert_eq!(report(text, "t"), Some(Report { game: "dota2".into(), told: Told { playing: Some(true), ..Told::default() } }));
         assert_eq!(report(text, "x"), None);
         assert_eq!(report(br#"{"token":"","game":"a","playing":true}"#, ""), None);
         assert_eq!(report(br#"{"token":"t"}"#, "t"), None);
@@ -191,7 +201,7 @@ mod tests {
 
     #[test]
     fn ohne_meldung_zaehlt_der_vordergrund() {
-        let alive = |playing| Report { game: "cs2".into(), playing, typing: false };
+        let alive = |playing| Report { game: "cs2".into(), told: Told { playing, ..Told::default() } };
         assert!(playing(Some("cs2"), Some(&alive(Some(true)))));
         assert!(!playing(Some("cs2"), Some(&alive(Some(false)))));
         assert!(!playing(Some("cs2"), None)); // CS2 meldet sich selbst

@@ -3,56 +3,56 @@ use crate::config::{Config, Part, Show, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
 use crate::i18n::tr;
 use crate::platform::{self, Usage};
+use crate::rules::Alarm;
 use crate::teamspeak::{Link, Status};
 use crate::voice::Grade;
-use crate::widgets::{DARK, bold};
-use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Layout, Margin, Mesh, Pos2, Rect, RichText, Stroke, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2,
-};
+use crate::widgets::{DARK, Icon, bold};
+use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, Margin, Mesh, Rect, RichText, Stroke, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 280.0;
 const HEIGHT: f32 = 460.0;
 pub const PREVIEW: Duration = Duration::from_secs(9);
 
+#[derive(Clone, PartialEq, Debug)]
 enum Row {
-    /// Farbe des Balkens, Titel, Zusatz
-    Text(Color32, String, String),
+    /// Symbol und seine Farbe, Titel, Zusatz
+    Text(Icon, Color32, String, String),
     Volume(AppVolume),
     Usage(Usage),
 }
 
-pub struct Content(Vec<Row>);
+/// Zeilen mit ihrer Deckkraft: Kurze Meldungen kommen und gehen weich.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Content(Vec<(Row, f32)>);
 
-fn recent<T: Clone>(event: &Option<(T, Instant)>, millis: u64) -> Option<T> {
-    event.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_millis(millis)).map(|(v, _)| v.clone())
+const FADE: f32 = 0.18;
+
+/// Deckkraft einer Meldung, die `age` Sekunden alt ist und `life` Sekunden bleibt
+fn fade(age: f32, life: f32) -> f32 {
+    (age / FADE).min((life - age) / FADE).clamp(0.0, 1.0)
 }
 
+fn recent<T: Clone>(event: &Option<(T, Instant)>, millis: u64) -> Option<(T, f32)> {
+    let life = millis as f32 / 1000.0;
+    event.as_ref().map(|(v, t)| (v, t.elapsed().as_secs_f32())).filter(|(_, age)| *age < life).map(|(v, age)| (v.clone(), fade(age, life).max(0.01)))
+}
+
+/// Wer spricht, steht vorn; der Name des Programms nur, wenn es um seinen Zustand geht.
 fn teamspeak(link: &Link, always: bool) -> Option<Row> {
     let Link::Online(s) = link else {
-        return (always && *link == Link::NoServer).then(|| Row::Text(DARK.weak, "TeamSpeak".into(), tr("Not connected to a server", "Mit keinem Server verbunden").into()));
+        return (always && *link == Link::NoServer)
+            .then(|| Row::Text(Icon::Voice, DARK.weak, "TeamSpeak".into(), tr("Not connected to a server", "Mit keinem Server verbunden").into()));
     };
-    let title = match (s.sound_muted, s.mic_muted) {
-        (true, _) => tr("TeamSpeak: sound off", "TeamSpeak: Ton aus"),
-        (_, true) => tr("TeamSpeak: mic off", "TeamSpeak: Mikro aus"),
-        _ => "TeamSpeak",
-    };
-    let muted = s.mic_muted || s.sound_muted;
-    if !always && !muted && s.talking.is_empty() {
-        return None;
+    let talking = s.talking.join(", ");
+    let row = |icon, color, title: &str, detail: String| Some(Row::Text(icon, color, title.into(), detail));
+    match (s.sound_muted, s.mic_muted) {
+        (true, _) => row(Icon::Silent, DARK.warning, tr("TeamSpeak: sound off", "TeamSpeak: Ton aus"), talking),
+        (_, true) => row(Icon::Muted, DARK.warning, tr("TeamSpeak: mic off", "TeamSpeak: Mikro aus"), talking),
+        _ if !talking.is_empty() => row(Icon::Voice, DARK.accent, &talking, String::new()),
+        _ if always => row(Icon::Voice, DARK.weak, "TeamSpeak", String::new()),
+        _ => None,
     }
-    let detail = if s.talking.is_empty() { String::new() } else { format!("{}: {}", tr("Talking", "Spricht"), s.talking.join(", ")) };
-    Some(Row::Text(
-        if muted {
-            DARK.warning
-        } else if s.talking.is_empty() {
-            DARK.weak
-        } else {
-            DARK.accent
-        },
-        title.into(),
-        detail,
-    ))
 }
 
 impl Content {
@@ -60,41 +60,42 @@ impl Content {
         let playing = live.situation.in_game || live.situation.playing || !config.overlay_only_in_game;
         let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off && (playing || !i.part.only_in_game())).filter_map(|item| {
             let always = item.show == Show::Always;
+            let steady = |row: Row| (row, 1.0);
             match item.part {
                 Part::Loud => (live.alarm > 0.0).then(|| {
-                    Row::Text(
-                        DARK.danger,
-                        match live.grade {
-                            Some(Grade::Extreme) => tr("Extremely loud", "Extrem laut"),
-                            Some(Grade::Much) => tr("Much too loud", "Viel zu laut"),
-                            _ => tr("A bit too loud", "Etwas zu laut"),
-                        }
-                        .into(),
-                        tr("Lower your voice", "Sprich leiser").into(),
-                    )
+                    let title = match live.grade {
+                        Some(Grade::Extreme) => tr("Extremely loud", "Extrem laut"),
+                        Some(Grade::Much) => tr("Much too loud", "Viel zu laut"),
+                        _ => tr("A bit too loud", "Etwas zu laut"),
+                    };
+                    (Row::Text(Icon::Sound, DARK.danger, title.into(), String::new()), (live.alarm / Alarm::START).clamp(0.01, 1.0))
                 }),
-                Part::MicMuted => (!live.muted_apps.is_empty())
-                    .then(|| Row::Text(DARK.warning, format!("{}: {}", tr("Mic muted", "Mikro stumm"), live.muted_apps.join(", ")), live.mute_reason.clone())),
+                Part::MicMuted => (!live.muted_apps.is_empty()).then(|| steady(Row::Text(Icon::Muted, DARK.warning, live.muted_apps.join(", "), live.mute_reason.clone()))),
                 Part::Volume => {
                     let player = || live.apps.iter().find(|a| a.app == config.music_player).cloned();
-                    recent(&live.volume_event, 2500).or_else(|| always.then(player).flatten()).map(Row::Volume)
+                    match recent(&live.volume_event, 2500) {
+                        // bleibt danach ohnehin stehen
+                        Some((v, _)) if always && v.app == config.music_player => Some((Row::Volume(v), 1.0)),
+                        Some((v, alpha)) => Some((Row::Volume(v), alpha)),
+                        None => always.then(player).flatten().map(|v| steady(Row::Volume(v))),
+                    }
                 }
                 Part::Music => {
-                    let track = if always { live.track.clone() } else { recent(&live.track_event, 5000) };
-                    track.map(|t| {
-                        let state = if t.playing { t.artist } else { format!("{} · {}", tr("Paused", "Pausiert"), t.artist) };
-                        Row::Text(if t.playing { DARK.accent } else { DARK.weak }, t.title, state)
+                    let track = if always { live.track.clone().map(|t| (t, 1.0)) } else { recent(&live.track_event, 5000) };
+                    track.map(|(t, alpha)| {
+                        let (icon, color) = if t.playing { (Icon::Music, DARK.accent) } else { (Icon::Pause, DARK.weak) };
+                        (Row::Text(icon, color, t.title, t.artist), alpha)
                     })
                 }
-                Part::TeamSpeak => teamspeak(&live.teamspeak, always),
+                Part::TeamSpeak => teamspeak(&live.teamspeak, always).map(steady),
                 Part::Discord => match live.discord {
-                    Some(true) => Some(Row::Text(DARK.warning, tr("Discord: mic muted", "Discord: Mikro stumm").into(), String::new())),
-                    Some(false) if always => Some(Row::Text(DARK.accent, tr("Discord uses your mic", "Discord benutzt dein Mikro").into(), String::new())),
+                    Some(true) => Some(steady(Row::Text(Icon::Muted, DARK.warning, tr("Discord: mic off", "Discord: Mikro aus").into(), String::new()))),
+                    Some(false) if always => Some(steady(Row::Text(Icon::Voice, DARK.weak, "Discord".into(), String::new()))),
                     _ => None,
                 },
-                Part::Recording => live.recording.map(|t| recording(t.elapsed())),
-                Part::Performance => Some(Row::Usage(live.perf)),
-                Part::Notices => recent(&live.toast, 3500).map(|t| Row::Text(DARK.weak, t, String::new())),
+                Part::Recording => live.recording.map(|t| steady(recording(t.elapsed()))),
+                Part::Performance => Some(steady(Row::Usage(live.perf))),
+                Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),
             }
         });
         Content(rows.collect())
@@ -120,46 +121,71 @@ impl Content {
             toast: Some((tr("Screenshot saved", "Screenshot gespeichert").into(), now)),
             ..Live::default()
         };
-        Content::new(config, &live)
+        // ein Standbild, also ohne Ein- und Ausblenden
+        Content(Content::new(config, &live).0.into_iter().map(|(row, _)| (row, 1.0)).collect())
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    pub fn show(&self, ui: &mut Ui, config: &Config) {
+    /// So deckend wie die deutlichste Zeile
+    fn alpha(&self) -> f32 {
+        self.0.iter().map(|(_, alpha)| *alpha).fold(0.0, f32::max)
+    }
+
+    pub fn show(&self, ui: &mut Ui, config: &Config) -> egui::Response {
         let scale = config.overlay_scale;
         let fill = Color32::from_rgba_unmultiplied(18, 18, 19, (config.overlay_opacity * 255.0) as u8);
         // duenne helle Kante, damit die Flaeche auch auf dunklem Spielbild erkennbar bleibt
         let edge = Stroke::new(1.0, Color32::from_white_alpha(22));
-        Frame::new().fill(fill).stroke(edge).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same((12.0 * scale) as i8)).show(ui, |ui| {
-            ui.set_width((WIDTH - 26.0) * scale);
-            ui.spacing_mut().item_spacing = vec2(8.0, 9.0) * scale;
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                for row in &self.0 {
-                    self.row(ui, row, scale);
+        ui.multiply_opacity(self.alpha());
+        let margin = Margin::symmetric((12.0 * scale) as i8, (10.0 * scale) as i8);
+        let frame = Frame::new().fill(fill).stroke(edge).corner_radius(CornerRadius::same(6)).inner_margin(margin);
+        frame
+            .show(ui, |ui| {
+                // so breit wie noetig; nur ein Regler braucht die ganze Breite
+                let width = (WIDTH - 26.0) * scale;
+                ui.set_max_width(width);
+                if self.0.iter().any(|(row, _)| matches!(row, Row::Volume(_))) {
+                    ui.set_width(width);
                 }
-            });
-        });
+                ui.spacing_mut().item_spacing = vec2(10.0, 8.0) * scale;
+                ui.spacing_mut().interact_size.y = 0.0;
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    for (row, alpha) in &self.0 {
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(alpha / self.alpha());
+                            self.row(ui, row, scale);
+                        });
+                    }
+                });
+            })
+            .response
     }
 
     fn row(&self, ui: &mut Ui, row: &Row, scale: f32) {
         let title = |ui: &mut Ui, text: &str| ui.add(egui::Label::new(bold(text, 14.5 * scale).color(DARK.text)).truncate());
-        match row {
-            Row::Text(color, text, detail) => {
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(3.0, if detail.is_empty() { 18.0 } else { 36.0 }) * scale, egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 1.0, *color);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
+        let small = |text: &str| RichText::new(text).size(12.5 * scale).color(DARK.weak);
+        // eine Spalte fuer die Symbole, alle Texte beginnen auf derselben Linie
+        ui.horizontal(|ui| match row {
+            Row::Text(icon, color, text, detail) => {
+                icon.show(ui, 20.0 * scale, *color);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if *icon == Icon::Notice || *icon == Icon::Camera {
+                        // Hinweise liest man nur einmal, die duerfen nicht abgeschnitten sein
+                        ui.add(egui::Label::new(bold(text, 14.5 * scale).color(DARK.text)).wrap());
+                    } else {
                         title(ui, text);
-                        if !detail.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(detail).size(12.5 * scale).color(DARK.weak)).truncate());
-                        }
-                    });
+                    }
+                    if !detail.is_empty() {
+                        ui.add(egui::Label::new(small(detail)).truncate());
+                    }
                 });
             }
             Row::Volume(v) => {
+                if v.muted { Icon::Silent } else { Icon::Sound }.show(ui, 20.0 * scale, if v.muted { DARK.warning } else { DARK.accent });
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 5.0 * scale;
                     ui.horizontal(|ui| {
@@ -169,29 +195,40 @@ impl Content {
                         });
                     });
                     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0 * scale), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 1.0, Color32::from_white_alpha(40));
-                    if !v.muted {
-                        ui.painter().rect_filled(rect.with_max_x(rect.left() + rect.width() * v.volume), 1.0, DARK.accent);
+                    ui.painter().rect_filled(rect, 2.0 * scale, Color32::from_white_alpha(40));
+                    if !v.muted && v.volume > 0.0 {
+                        ui.painter().rect_filled(rect.with_max_x(rect.left() + rect.width() * v.volume.min(1.0)), 2.0 * scale, DARK.accent);
                     }
                 });
             }
             Row::Usage(u) => {
-                ui.horizontal(|ui| {
-                    for (name, value) in [("GPU", u.gpu), ("CPU", Some(u.cpu)), ("RAM", Some(u.ram))] {
-                        if let Some(value) = value {
-                            ui.label(RichText::new(name).size(12.5 * scale).color(DARK.weak));
-                            ui.label(bold(format!("{value:.0} %"), 13.0 * scale).color(DARK.text));
-                        }
+                Icon::Load.show(ui, 20.0 * scale, DARK.weak);
+                for (i, (name, value)) in [("GPU", u.gpu), ("CPU", Some(u.cpu)), ("RAM", Some(u.ram))].into_iter().filter_map(|(n, v)| Some((n, v?))).enumerate() {
+                    if i > 0 {
+                        ui.add_space(4.0 * scale);
                     }
-                });
+                    ui.spacing_mut().item_spacing.x = 5.0 * scale;
+                    ui.label(small(name));
+                    ui.label(bold(format!("{value:.0} %"), 13.0 * scale).color(DARK.text));
+                }
             }
-        }
+        });
     }
+}
+
+/// Ueber dem Spiel ohne Dateipfad: Er ist lang und verraet im Stream den Namen des Nutzers.
+fn notice(text: String) -> Row {
+    let text = match text.split_once(": ") {
+        Some((what, path)) if std::path::Path::new(path).is_absolute() => what.to_string(),
+        _ => text,
+    };
+    let icon = if text.starts_with("Screenshot") { Icon::Camera } else { Icon::Notice };
+    Row::Text(icon, DARK.weak, text, String::new())
 }
 
 fn recording(time: Duration) -> Row {
     let seconds = time.as_secs();
-    Row::Text(DARK.danger, format!("{} {:02}:{:02}", tr("Recording", "Aufnahme"), seconds / 60, seconds % 60), String::new())
+    Row::Text(Icon::Record, DARK.danger, format!("{:02}:{:02}", seconds / 60, seconds % 60), String::new())
 }
 
 // ---------------------------------------------------------------- Warnung
@@ -210,7 +247,8 @@ struct Glow {
 /// Anfaelle ausloesen.
 fn glow(level: f32, strength: f32, time: f32) -> Glow {
     let pulse = 0.5 - 0.5 * (time * std::f32::consts::TAU / 1.1).cos();
-    let edge = strength * (0.55 + 0.4 * level) * pulse;
+    // am Ende klingt es aus, statt zu verschwinden
+    let edge = strength * (0.55 + 0.4 * level) * pulse * (level / Alarm::START).min(1.0);
     Glow { reach: 0.10 + 0.90 * level, edge, center: edge * 0.5 * ((level - 0.6) / 0.4).clamp(0.0, 1.0) }
 }
 
@@ -219,22 +257,39 @@ fn preview_level(time: f32) -> f32 {
     if time < 7.0 { (time / 6.0).clamp(0.08, 1.0) } else { (1.0 - (time - 7.0) / 1.5).max(0.0) }
 }
 
+/// Wie stark es an einer Stelle leuchtet: 1 am Rand, 0 ab `reach` davon entfernt. In den Ecken
+/// gehen beide Raender ineinander ueber, ohne Naht.
+fn falloff(x: f32, y: f32, reach: f32) -> f32 {
+    let near = |distance: f32| (1.0 - distance / reach).clamp(0.0, 1.0).powi(2);
+    1.0 - (1.0 - near(x)) * (1.0 - near(y))
+}
+
 fn paint_glow(ui: &Ui, g: Glow) {
-    let outer = ui.max_rect();
-    let inner = outer.shrink(outer.height().min(outer.width()) / 2.0 * g.reach * 0.98);
-    let color = |alpha: f32| Color32::from_rgba_unmultiplied(235, 50, 45, (alpha.clamp(0.0, 1.0) * 255.0) as u8);
-    let (edge, center) = (color(g.edge), color(g.center));
+    const STEPS: usize = 14;
+    let area = ui.max_rect();
+    let half = area.size() / 2.0;
+    let reach = half.x.min(half.y) * g.reach;
+    // Linien liegen dort dicht, wo sich etwas aendert
+    let lines = |size: f32| -> Vec<f32> {
+        let side = (0..=STEPS).map(|i| reach * i as f32 / STEPS as f32);
+        side.clone().chain(side.rev().map(|d| size - d)).collect()
+    };
+    let (columns, rows) = (lines(area.width()), lines(area.height()));
     let mut mesh = Mesh::default();
-    let corners = |r: Rect| [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
-    corners(outer).into_iter().for_each(|p: Pos2| mesh.colored_vertex(p, edge));
-    corners(inner).into_iter().for_each(|p: Pos2| mesh.colored_vertex(p, center));
-    for i in 0..4 {
-        let next = (i + 1) % 4;
-        mesh.add_triangle(i, next, 4 + next);
-        mesh.add_triangle(i, 4 + next, 4 + i);
+    for y in &rows {
+        for x in &columns {
+            let alpha = g.center + (g.edge - g.center) * falloff(x.min(area.width() - x), y.min(area.height() - y), reach);
+            mesh.colored_vertex(area.min + vec2(*x, *y), Color32::from_rgba_unmultiplied(235, 50, 45, (alpha.clamp(0.0, 1.0) * 255.0) as u8));
+        }
     }
-    mesh.add_triangle(4, 5, 6);
-    mesh.add_triangle(4, 6, 7);
+    let width = columns.len() as u32;
+    for row in 0..rows.len() as u32 - 1 {
+        for column in 0..width - 1 {
+            let a = row * width + column;
+            mesh.add_triangle(a, a + 1, a + width);
+            mesh.add_triangle(a + 1, a + width + 1, a + width);
+        }
+    }
     ui.painter().add(mesh);
 }
 
@@ -285,16 +340,86 @@ fn place(screen: Rect, dpi: f32, config: &Config) -> (Rect, f32) {
 fn fit(ui: &Ui, pixels: Rect, assumed: f32) {
     let ctx = ui.ctx();
     let dpi = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(assumed);
-    let id = egui::Id::unique("fitted").with(ctx.viewport_id());
-    let known = ctx.data(|d| d.get_temp::<(Rect, f32)>(id)).unwrap_or((pixels, assumed));
-    if known != (pixels, dpi) {
-        ctx.data_mut(|d| d.insert_temp(id, (pixels, dpi)));
+    let id = fitted(ctx.viewport_id());
+    let known = ctx.data(|d| d.get_temp::<(Rect, f32, f32)>(id)).unwrap_or((pixels, assumed, assumed));
+    let now = (pixels, dpi, assumed);
+    if known != now {
+        ctx.data_mut(|d| d.insert_temp(id, now));
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pixels.min / dpi));
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(pixels.size() / dpi));
     }
 }
 
 /// Die Fenster gibt es nur, solange etwas zu sehen ist; sonst kosten sie im Spiel nichts.
+/// Windows spielt fuer jedes neue Fenster eine Animation ab, mitten im Spiel. Darum bleiben die
+/// Fenster dort bestehen und werden nur verhuellt; unter X11 gibt es die Animation nicht.
+const KEEP: bool = cfg!(windows);
+/// So lange bleibt der Leuchtrand bereit, nachdem er zuletzt gebraucht wurde
+const GLOW_KEEPS: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+struct Stage {
+    /// Beginn; die Animation des neuen Fensters laeuft ab, solange noch nichts darin steht
+    born: Instant,
+    shown: bool,
+}
+
+fn stage(id: ViewportId) -> egui::Id {
+    egui::Id::unique("stage").with(id)
+}
+
+/// Lage und Skalierungen, fuer die das Fenster zuletzt eingepasst wurde
+fn fitted(id: ViewportId) -> egui::Id {
+    egui::Id::unique("fitted").with(id)
+}
+
+/// Das Fenster gibt es nicht mehr; das naechste mit diesem Namen beginnt von vorn
+fn forget(ctx: &egui::Context, id: ViewportId) {
+    ctx.data_mut(|d| {
+        d.remove::<Stage>(stage(id));
+        d.remove::<(Rect, f32, f32)>(fitted(id));
+    });
+}
+
+/// Am Ende eines Bildes: enthuellt das Fenster, sobald etwas darin steht. false = noch nichts zeichnen
+fn on_stage(ctx: &egui::Context, title: &str, wanted: bool) -> bool {
+    if !KEEP {
+        return wanted;
+    }
+    let key = stage(ctx.viewport_id());
+    let new = ctx.data(|d| d.get_temp::<Stage>(key));
+    let mut now = new.unwrap_or(Stage { born: Instant::now(), shown: true });
+    let ready = now.born.elapsed() > Duration::from_millis(350);
+    if wanted && !ready {
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+    if wanted && ready && !now.shown {
+        platform::cloak(title, false);
+        now.shown = true;
+    } else if new.is_none() {
+        platform::cloak(title, true);
+        now.shown = false;
+    }
+    ctx.data_mut(|d| d.insert_temp(key, now));
+    wanted && ready
+}
+
+/// Verhuellt ein Fenster, das gerade nicht gebraucht wird. Vorher zeichnet es einmal leer, damit
+/// beim naechsten Mal kein altes Bild aufblitzt.
+fn rest(ctx: &egui::Context, id: ViewportId, title: &str) {
+    let (key, cleared) = (stage(id), egui::Id::unique("cleared").with(id));
+    let Some(now) = ctx.data(|d| d.get_temp::<Stage>(key)).filter(|s| s.shown) else { return };
+    if ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(cleared), true)) {
+        platform::cloak(title, true);
+        ctx.data_mut(|d| {
+            d.insert_temp(key, Stage { shown: false, ..now });
+            d.insert_temp(cleared, false);
+        });
+    } else {
+        ctx.request_repaint_of(id);
+    }
+}
+
 pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
     let (config, content, alarm) = {
         let s = lock(state);
@@ -303,50 +428,113 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
     };
     let glowing = alarm || preview.is_some() && config.flash;
     let visible = (config.overlay || preview.is_some()) && !content.is_empty();
-    if !glowing && !visible {
-        return;
+    let used = egui::Id::unique("glow used");
+    if glowing {
+        ctx.data_mut(|d| d.insert_temp(used, Instant::now()));
     }
+    let glow_stays = glowing || KEEP && ctx.data(|d| d.get_temp::<Instant>(used)).is_some_and(|t| t.elapsed() < GLOW_KEEPS);
+    let overlay_stays = visible || KEEP && config.overlay;
+    let id = ViewportId::from_hash_of("overlay");
+    if !overlay_stays {
+        forget(ctx, id);
+    }
+    let missing = overlay_stays && KEEP && ctx.data(|d| d.get_temp::<Stage>(stage(id))).is_none();
     // Ist das Hauptfenster minimiert oder im Infobereich, zeichnet eframe sonst auch keine anderen Fenster.
-    if ctx.input(|i| i.viewport().visible()) == Some(false) {
+    if (glowing || visible || missing) && ctx.input(|i| i.viewport().visible()) == Some(false) {
         ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+    }
+    if !glow_stays {
+        (0..16).for_each(|i| forget(ctx, ViewportId::from_hash_of(("glow", i))));
+    }
+    if !glow_stays && !overlay_stays {
+        return;
     }
     let dpi = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.0);
     let [x, y, w, h] = platform::game_screen().unwrap_or([0.0, 0.0, 1920.0, 1080.0]);
     let screen = Rect::from_min_size(pos2(x, y), vec2(w, h));
 
-    if glowing {
-        // ein Pixel weniger, damit Windows es nicht als Vollbild behandelt
-        let pixels = Rect::from_min_size(screen.min, screen.size() - vec2(0.0, 1.0));
-        let state = state.clone();
-        ctx.show_viewport_deferred(ViewportId::from_hash_of("glow"), window(GLOW, pixels / dpi), move |ui, _| {
-            fit(ui, pixels, dpi);
-            platform::no_frame(GLOW);
-            let (level, since, strength) = {
-                let s = lock(&state);
-                match preview {
-                    Some(t) => (preview_level(t.elapsed().as_secs_f32()), t, s.config.flash_strength),
-                    None => (s.live.alarm, s.live.alarm_since.unwrap_or_else(Instant::now), s.config.flash_strength),
-                }
-            };
-            if level > 0.0 {
-                paint_glow(ui, glow(level, strength, since.elapsed().as_secs_f32()));
+    if glow_stays {
+        let mut screens = if config.flash_everywhere { platform::screens() } else { Vec::new() };
+        if screens.is_empty() {
+            screens.push([x, y, w, h]);
+        }
+        // ein Bildschirm kann ausgehen und wiederkommen
+        (screens.len()..16).for_each(|i| forget(ctx, ViewportId::from_hash_of(("glow", i))));
+        for (i, [x, y, w, h]) in screens.into_iter().enumerate().take(16) {
+            // ein Pixel weniger, damit Windows es nicht als Vollbild behandelt
+            let pixels = Rect::from_min_size(pos2(x, y), vec2(w, h - 1.0));
+            let state = state.clone();
+            // jedes Fenster braucht seinen eigenen Titel, daran erkennt es `no_frame`
+            let title = if i == 0 { GLOW.to_string() } else { format!("{GLOW} {}", i + 1) };
+            let id = ViewportId::from_hash_of(("glow", i));
+            if glowing {
+                ctx.request_repaint_of(id);
+            } else {
+                rest(ctx, id, &title);
             }
-            ui.ctx().request_repaint_after(Duration::from_millis(16));
-        });
+            ctx.show_viewport_deferred(id, window(&title, pixels / dpi), move |ui, _| {
+                fit(ui, pixels, dpi);
+                platform::no_frame(&title);
+                if !on_stage(ui.ctx(), &title, glowing) {
+                    return;
+                }
+                let (level, since, strength) = {
+                    let s = lock(&state);
+                    match preview {
+                        Some(t) => (preview_level(t.elapsed().as_secs_f32()), t, s.config.flash_strength),
+                        None => (s.live.alarm, s.live.alarm_since.unwrap_or_else(Instant::now), s.config.flash_strength),
+                    }
+                };
+                if level > 0.0 {
+                    paint_glow(ui, glow(level, strength, since.elapsed().as_secs_f32()));
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
+            });
+        }
     }
 
-    if visible {
+    if overlay_stays {
         let mut config = config;
         config.overlay_scale *= grow(h, dpi);
         let (pixels, shrink) = place(screen, dpi, &config);
         config.overlay_scale *= shrink;
         let align = [Align::Min, Align::Center, Align::Max][(config.overlay_anchor % 3) as usize];
         let bottom = config.overlay_anchor >= 3;
-        ctx.show_viewport_deferred(ViewportId::from_hash_of("overlay"), window(OVERLAY, pixels / dpi), move |ui, _| {
+        if !visible {
+            rest(ctx, id, OVERLAY);
+        }
+        // das Fenster zeichnet nur auf Anforderung; ohne sie bliebe alter Inhalt stehen
+        let last = egui::Id::unique("overlay content");
+        let now = (content.clone(), pixels, config.overlay_opacity);
+        if ctx.data(|d| d.get_temp::<(Content, Rect, f32)>(last)).as_ref() != Some(&now) {
+            ctx.data_mut(|d| d.insert_temp(last, now));
+            ctx.request_repaint_of(id);
+        }
+        if content.0.iter().any(|(_, alpha)| *alpha < 1.0) {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        ctx.show_viewport_deferred(id, window(OVERLAY, pixels / dpi), move |ui, _| {
             fit(ui, pixels, dpi);
             platform::no_frame(OVERLAY);
-            let layout = if bottom { Layout::bottom_up(align) } else { Layout::top_down(align) };
-            ui.with_layout(layout, |ui| content.show(ui, &config));
+            if !on_stage(ui.ctx(), OVERLAY, visible) {
+                return;
+            }
+            ui.with_layout(Layout::top_down(align), |ui| {
+                // unten am Bildschirm: um die Hoehe von eben nach unten schieben
+                let known = egui::Id::unique("overlay height");
+                let height = ui.ctx().data(|d| d.get_temp::<f32>(known)).unwrap_or(0.0);
+                if bottom {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space((ui.available_height() - height).max(0.0));
+                }
+                let now = content.show(ui, &config).rect.height();
+                if (now - height).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(known, now));
+                    // dieses Bild stuende falsch, gleich noch einmal zeichnen statt es zu zeigen
+                    ui.ctx().request_discard("overlay height");
+                    ui.ctx().request_repaint();
+                }
+            });
         });
     }
 }
@@ -409,6 +597,38 @@ mod tests {
     }
 
     #[test]
+    fn the_glow_has_no_seams_and_fades_out() {
+        // entlang der Diagonale und quer dazu nirgends ein Sprung
+        for i in 0..200 {
+            let d = i as f32 / 100.0;
+            let step = (falloff(d, d, 1.0) - falloff(d + 0.01, d + 0.01, 1.0)).abs().max((falloff(d, 0.5, 1.0) - falloff(d + 0.01, 0.5, 1.0)).abs());
+            assert!(step < 0.045, "{d}: {step}");
+        }
+        assert_eq!((falloff(0.0, 5.0, 1.0), falloff(1.0, 1.0, 1.0)), (1.0, 0.0));
+        assert!(glow(0.002, 1.0, 0.55).edge < 0.05);
+    }
+
+    #[test]
+    fn notices_hide_file_paths_but_keep_reasons() {
+        let path = std::env::temp_dir().join("a.png");
+        assert!(matches!(notice(format!("Screenshot saved: {}", path.display())), Row::Text(Icon::Camera, _, t, _) if t == "Screenshot saved"));
+        assert!(matches!(notice("Recording failed: no disk".into()), Row::Text(Icon::Notice, _, t, _) if t == "Recording failed: no disk"));
+    }
+
+    #[test]
+    fn messages_come_and_go_softly() {
+        assert!(Content::sample(&Config::default()).0.iter().all(|(_, alpha)| *alpha == 1.0));
+        assert_eq!([fade(0.0, 2.5), fade(1.0, 2.5), fade(2.5, 2.5)], [0.0, 1.0, 0.0]);
+        assert!((fade(FADE / 2.0, 2.5) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_overlay_says_who_is_talking() {
+        let link = Link::Online(Status { talking: vec!["Anna".into(), "Ben".into()], ..Status::default() });
+        assert!(matches!(teamspeak(&link, false), Some(Row::Text(Icon::Voice, _, title, _)) if title == "Anna, Ben"));
+    }
+
+    #[test]
     fn warnung_blitzt_nie_schneller_als_einmal_je_sekunde() {
         let values: Vec<f32> = (0..1000).map(|i| glow(1.0, 1.0, i as f32 / 100.0).edge).collect();
         let peaks = values.windows(3).filter(|w| w[1] > w[0] && w[1] >= w[2]).count();
@@ -437,7 +657,7 @@ mod tests {
         assert!(Content::sample(&config).is_empty());
         config.overlay_items.iter_mut().filter(|i| matches!(i.part, Part::TeamSpeak | Part::Volume)).for_each(|i| i.show = Show::Events);
         assert_eq!(Content::sample(&config).0.len(), 2);
-        assert!(matches!(Content::sample(&config).0[0], Row::Volume(_)));
+        assert!(matches!(Content::sample(&config).0[0].0, Row::Volume(_)));
     }
 
     #[test]

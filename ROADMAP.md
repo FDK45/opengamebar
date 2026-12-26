@@ -23,7 +23,6 @@ What we want to build next, roughly in this order. Nothing here is promised. If 
 **Presets**
 - Ready-made presets for each game in this repository, so that everyone can contribute one
 - Save your own, for one game or for all
-- Party mode: the music goes on, quieter while you are alive and at full volume when you are out
 
 **More languages**
 - Spanish, Brazilian Portuguese, French, Russian, Polish, Turkish and Simplified Chinese

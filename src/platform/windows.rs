@@ -111,6 +111,18 @@ pub fn game_screen() -> Option<[f32; 4]> {
     monitor_rect(game_monitor()).map(|r| [r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32])
 }
 
+/// Alle Bildschirme, gleiche Angaben wie `game_screen`
+pub fn screens() -> Vec<[f32; 4]> {
+    unsafe extern "system" fn collect(_: HMONITOR, _: HDC, rect: *mut RECT, found: LPARAM) -> windows::core::BOOL {
+        let (found, r) = unsafe { (&mut *(found.0 as *mut Vec<[f32; 4]>), *rect) };
+        found.push([r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32]);
+        true.into()
+    }
+    let mut found = Vec::new();
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect), LPARAM(&raw mut found as isize)) };
+    found
+}
+
 // ---------------------------------------------------------------- Audio
 
 #[derive(Clone)]
@@ -596,6 +608,10 @@ pub fn cloak(title: &str, on: bool) {
     unsafe {
         if let Ok(window) = FindWindowW(None, &HSTRING::from(title)) {
             let _ = DwmSetWindowAttribute(window, DWMWA_CLOAK, &(on as u32) as *const u32 as *const _, 4);
+            if !on {
+                // inzwischen kann sich ein anderes Fenster davor gesetzt haben, zum Beispiel das Spiel
+                let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
         }
     }
 }
@@ -606,9 +622,12 @@ pub fn no_frame(title: &str) {
     use windows::Win32::Graphics::Dwm::*;
     unsafe {
         let Ok(window) = FindWindowW(None, &HSTRING::from(title)) else { return };
-        for (what, value) in
-            [(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32), (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32), (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE)]
-        {
+        for (what, value) in [
+            (DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32),
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
+            (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+            (DWMWA_TRANSITIONS_FORCEDISABLED, 1),
+        ] {
             let _ = DwmSetWindowAttribute(window, what, &value as *const u32 as *const _, 4);
         }
         // winit laesst auch rahmenlosen Fenstern den Stil eines Rahmens; oben bliebe eine feine Linie

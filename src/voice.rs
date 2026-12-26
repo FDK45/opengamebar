@@ -29,7 +29,8 @@ pub struct Block {
 pub fn analyze(samples: &[f32], rate: u32) -> Block {
     let db = decibel(samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32);
     let whistle = db > -50.0 && is_whistle(samples, rate);
-    let pitch = (db > -55.0 && !whistle).then(|| pitch(samples, rate)).flatten().map(|hz| 12.0 * (hz / 55.0).log2());
+    // nach dem Rauschfilter ist Stille fast still, leise Mikrofone zaehlen deshalb auch
+    let pitch = (db > -65.0 && !whistle).then(|| pitch(samples, rate)).flatten().map(|hz| 12.0 * (hz / 55.0).log2());
     let sound = pitch.map(|p| effort::sound(samples, rate, p));
     Block { db, pitch, sound, whistle, clipped: is_clipped(samples) }
 }
@@ -146,10 +147,43 @@ fn pitch(samples: &[f32], rate: u32) -> Option<f32> {
     (index > start && index + 1 < scores.len()).then(|| rate / (first + index) as f32)
 }
 
-/// Durchschnittlicher Klang der normalen Stimme; ab zwei Sekunden Stimme verlaesslich genug.
-pub fn learn(blocks: &[Block]) -> Option<Sound> {
-    let sounds: Vec<_> = blocks.iter().filter_map(|b| b.sound).collect();
-    (sounds.len() >= 40).then(|| effort::mean(sounds.iter())).flatten()
+/// Lernt die normale Stimme. Gezaehlt wird, was als Stimme ankommt, nicht die Zeit auf der Uhr:
+/// Wer Pausen macht oder ein leises Mikrofon hat, braucht nur etwas laenger.
+#[derive(Default)]
+pub struct Lesson {
+    sounds: Vec<Sound>,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Learned {
+    /// Anteil der noetigen Stimme
+    Listening(f32),
+    Done(Sound),
+    TooLittle,
+}
+
+impl Lesson {
+    /// drei Sekunden Stimme in Bloecken von 50 ms
+    const WANTED: usize = 60;
+    /// reicht zur Not, wenn die Zeit um ist
+    const ENOUGH: usize = 40;
+    pub const PATIENCE: Duration = Duration::from_secs(40);
+
+    pub fn push(&mut self, block: &Block) {
+        self.sounds.extend(block.sound);
+    }
+
+    pub fn state(&self, elapsed: Duration) -> Learned {
+        let voiced = self.sounds.len();
+        let over = elapsed >= Self::PATIENCE;
+        if voiced < Self::ENOUGH && over {
+            return Learned::TooLittle;
+        }
+        if voiced < Self::WANTED && !over {
+            return Learned::Listening(voiced as f32 / Self::WANTED as f32);
+        }
+        effort::mean(self.sounds.iter()).map_or(Learned::TooLittle, Learned::Done)
+    }
 }
 
 /// Wie weit jemand ueber seiner Grenze liegt
@@ -384,7 +418,33 @@ mod tests {
         assert!((0..5).all(|i| !at(i, &block).0));
         assert_eq!(at(5, &block), (true, true));
         assert!((6..30).any(|i| !at(i, &silent).0));
-        assert!(learn(&[block; 39]).is_none() && learn(&[block; 40]).is_some());
+    }
+
+    #[test]
+    fn learning_waits_for_enough_voice_instead_of_watching_the_clock() {
+        let voiced = analyze(&take(voice(150.0, 0.1, 0.5)), 48_000);
+        let silent = analyze(&[0.0; 2400], 48_000);
+        // like a user reported: normal talking, but only every third block is voice
+        let mut lesson = Lesson::default();
+        let mut blocks = 0;
+        while let Learned::Listening(part) = lesson.state(Duration::from_millis(blocks * 50)) {
+            assert!((0.0..1.0).contains(&part));
+            lesson.push(if blocks % 3 == 0 { &voiced } else { &silent });
+            blocks += 1;
+        }
+        assert!(matches!(lesson.state(Duration::from_secs(9)), Learned::Done(_)));
+        assert!((8_500..10_000).contains(&(blocks * 50)), "{} ms", blocks * 50);
+
+        let mut lesson = Lesson::default();
+        (0..39).for_each(|_| lesson.push(&voiced));
+        assert_eq!(lesson.state(Lesson::PATIENCE), Learned::TooLittle);
+        lesson.push(&voiced);
+        assert!(matches!(lesson.state(Lesson::PATIENCE), Learned::Done(_)));
+    }
+
+    #[test]
+    fn a_quiet_microphone_is_heard_too() {
+        assert!(analyze(&take(voice(150.0, 0.001, 0.6)), 48_000).sound.is_some());
     }
 
     #[test]

@@ -22,6 +22,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb mute list`, `ogb mute add\|remove <app>` | Voice chats muted while the user talks in game |
 | `ogb rule [--game <process>] list` | Mix rules for all games, or for one game |
 | `ogb rule [--game <process>] preset <Standard\|Focus\|Relaxed\|Friends>` | Replace the rules with a ready-made set |
+| `ogb rule --drunk preset <MusicFirst\|FiftyFifty>` | The same for the Drunk Mode; `list`, `add` and `remove` work too |
 | `ogb rule [--game <process>] add <when> <app> <percent\|pause> [--only InGame\|WhilePlaying]` | New rule |
 | `ogb rule [--game <process>] remove\|enable\|disable <number>` | Change a rule |
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
@@ -41,13 +42,17 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `music_player` | text | Process name of the music player, e.g. `spotify` (default) or `vlc`; any player the system's media controls know |
 | `rules` | `ogb rule` | Mix rules for all games |
 | `game_rules` | `ogb rule --game` | Games with their own rules instead |
+| `drunk` | on, off | Drunk Mode |
+| `drunk_rules` | `ogb rule --drunk` | Its mix rules |
 | `games` | `ogb game` | Programs that count as a game; found games are added by themselves |
 | `detect_games` | on, off | Recognise games: the list Windows keeps, launcher folders, or full screen with a busy graphics card |
 | `not_games` | `ogb game remove` | Never a game |
 | `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; needs the launch option `+exec opengamebar_music` once |
 | `voice` | a key | The key the user holds to talk in the game. Setting it turns `voice_from_game` off |
 | `voice_from_game` | on, off | Read that key from the settings of the game if known (CS2); otherwise `voice` applies |
-| `mute_apps` | `ogb mute` | Voice chats muted while that key is held |
+| `mute_all` | on, off | Mute every voice chat while that key is held, never the game or a recording program |
+| `mute_apps` | `ogb mute` | Only these voice chats instead of all |
+| `mute_except` | `ogb mute` | Voice chats that stay open while `mute_all` is on |
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: the user installs VB-CABLE. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
 | `mute_on_claude` | on, off | Mute them also while the Claude app uses the microphone |
@@ -55,6 +60,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `loud_limit` | 0.4 to 1.5 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier |
 | `loud_growth` | 2 to 30 | Seconds until the glow fills the screen |
 | `flash` | on, off | The red glow |
+| `flash_everywhere` | on, off | Glow on every screen instead of only the one with the game |
 | `flash_strength` | 0.2 to 1 | How opaque the glow may get |
 | `warn_beep` | on, off | Extra beep |
 | `overlay` | on, off | The overlay as a whole |
@@ -73,13 +79,15 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `bindings` | `ogb bind` | Shortcuts |
 | `voice_profile`, `cs2_kits_saved`, `tray_explained`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
-Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Panel` (open or hide the window), `Screenshot`, `Record`.
+Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Drunk`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Panel` (open or hide the window), `Screenshot`, `Record`.
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
 
-Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during warmup, half-time and after the match), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user). The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
+Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during warmup, half-time and after the match), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
 Presets, from the player's view: `Standard` music quieter in the round and when someone talks (default). `Focus` music pauses while alive. `Relaxed` music slightly quieter in the round. `Friends` music quieter whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
+
+Drunk Mode (`ogb set drunk on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (default) puts the music in front, `FiftyFifty` keeps both equally loud while the player is alive; in both the music drops sharply when someone talks or it gets tight.
 
 Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; combine as `Ctrl+Alt+F8`. Fn is handled inside the keyboard and never reaches the computer. If a user wants Fn combinations, they assign F13 to F24 in their keyboard software and you bind that key.
 
@@ -94,7 +102,7 @@ Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; c
 3. Say what you are about to change, then change it. Ask before `connect-cs2` (it writes a file into the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
 4. Run `ogb check` again and give the user the steps marked `user`.
 
-Only the user can: calibrate their voice (app > Voice, about 8 seconds of talking), copy the TeamSpeak key, restart CS2, and turn on autostart (app > Settings). Do not ask them to paste the TeamSpeak key into the chat; they can type it into the app under Overlay.
+Only the user can: calibrate their voice (app > Voice, a few seconds of talking), copy the TeamSpeak key, restart CS2, and turn on autostart (app > Settings). Do not ask them to paste the TeamSpeak key into the chat; they can type it into the app under Overlay.
 
 Example: "Quieter music while I play, and Discord should not hear my callouts":
 
@@ -117,7 +125,7 @@ Shortcuts only listen. They never press, change or combine a key for the game. D
 Rules never mention a particular game. They only know "a game is in front" and "the player is active". There are three ways to feed that, from easy to thorough:
 
 1. Nothing: most games are recognised by themselves. If not, `ogb game add <process>`. While the game is in front, it counts as playing.
-2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
+2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter, and `"tight": true` when it gets tight. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
 3. Teach the app the game's own format: add an entry to `ALL` in `src/games.rs` with a `parse` function that turns the game's JSON into "active or not", plus tests. CS2 (`src/gsi.rs`) is the example.
 
 ## Change the code

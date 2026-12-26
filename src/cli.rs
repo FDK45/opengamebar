@@ -1,5 +1,5 @@
 //! ogb: alles einstellen, was die App einstellen kann. Ausgabe immer JSON.
-use crate::config::{Action, Binding, Config, Item, MUSIC, Only, Part, Preset, Rule, Show, When, app_label, can_mute, conflict, file, voice_app};
+use crate::config::{Action, Binding, Config, DRUNK, Item, MUSIC, Only, Part, Preset, Rule, Show, When, app_label, can_mute, conflict, file, voice_app};
 use crate::keys::{chord_name, parse_chord};
 use crate::options::{self, OPTIONS};
 use crate::{gsi, i18n, platform};
@@ -17,7 +17,8 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   bind remove|enable|disable <keys>
   rule [--game <process>] list      general rules, or those of one game
   rule preset <Standard|Focus|Relaxed|Friends>
-  rule add <Playing|AnyoneTalks|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
+  rule --drunk preset <MusicFirst|FiftyFifty>  rules of the Drunk Mode; list, add, remove work too
+  rule add <Playing|Tight|Out|AnyoneTalks|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
   rule remove|enable|disable <number from rule list>
   rule --game <process> reset       use the general rules for this game again
   game list
@@ -99,12 +100,21 @@ fn rest_has_app(arguments: &[&str]) -> bool {
     arguments.contains(&"--app")
 }
 
+/// Die ausgewaehlten Voice-Chats, oder alle mit ihren Ausnahmen
+fn mutes(config: &Config) -> Value {
+    if config.mute_all { json!({ "all_except": config.mute_except }) } else { json!(config.mute_apps) }
+}
+
 fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     let (game, arguments) = match arguments {
         ["--game", game, rest @ ..] => (Some(voice_app(game)), rest),
+        ["--drunk", rest @ ..] => (Some(DRUNK.to_string()), rest),
         all => (None, all),
     };
     match (&game, arguments) {
+        (Some(game), ["reset"]) if game == DRUNK => config.drunk_rules = Preset::MusicFirst.rules(),
+        (Some(game), ["preset", name]) if game == DRUNK => config.drunk_rules = pick(name, &Preset::DRUNK)?.rules(),
+        (Some(game), _) if game == DRUNK => change_rules(&mut config.drunk_rules, &config.music_player, arguments)?,
         (Some(game), ["reset"]) => {
             config.game_rules.remove(game);
         }
@@ -123,9 +133,10 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     }
     config.clamp();
     let show = |(i, r): (usize, &Rule)| json!({ "number": i + 1, "enabled": r.enabled, "when": r.when, "app": r.app, "volume": if r.percent == 0 { json!("pause") } else { json!(r.percent) }, "only": r.only });
-    let own = game.as_ref().is_some_and(|g| config.game_rules.contains_key(g));
+    let own = game.as_ref().is_some_and(|g| g == DRUNK || config.game_rules.contains_key(g));
     Ok(json!({
         "auto_mix": config.auto_mix,
+        "drunk": config.drunk,
         "applies_to": if own { json!(game) } else { json!("all games without their own rules") },
         "rules": config.rules_for(game.as_deref()).iter().enumerate().map(show).collect::<Vec<_>>(),
         "games_with_own_rules": config.game_rules.keys().collect::<Vec<_>>(),
@@ -210,11 +221,13 @@ fn check(config: &Config) -> Value {
     let mut need = |who: &str, what: String| todo.push(json!({ "who": who, "what": what }));
     let cs2 = gsi::installed(&config.gsi_token);
     let playing = |r: &Rule| r.enabled && (r.when == When::Playing || r.only == Only::WhilePlaying);
-    if config.auto_mix && config.rules_for(Some("cs2")).iter().any(playing) && config.games.iter().any(|g| g == "cs2") && !cs2 {
+    let round = |r: &Rule| playing(r) || r.enabled && matches!(r.when, When::Tight | When::Out);
+    let depends = config.auto_mix && config.rules_for(Some("cs2")).iter().any(round) || config.drunk && config.drunk_rules.iter().any(round);
+    if depends && config.games.iter().any(|g| g == "cs2") && !cs2 {
         need("agent", "a rule depends on the round but CS2 is not connected: run `connect-cs2`, then ask the user to restart CS2".into());
     }
     if config.voice_profile.is_none() {
-        need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (8 seconds of normal talking)".into());
+        need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (a few seconds of normal talking)".into());
     }
     if config.noise_filter {
         need("user", format!("choose \"{}\" as the microphone in every voice chat and game; on Windows, VB-CABLE must be installed", crate::filter::OUTPUT_NAME));
@@ -291,18 +304,15 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         ["bind", rest @ ..] => bind(config, rest),
         ["rule", rest @ ..] => rules(config, rest),
         ["game", rest @ ..] => game(config, rest),
-        ["mute", "list"] => Ok(json!(config.mute_apps)),
+        ["mute", "list"] => Ok(mutes(config)),
         ["mute", verb @ ("add" | "remove"), app] => {
             let app = voice_app(app);
             if !can_mute(&app) {
                 return Err(format!("\"{app}\" cannot be muted; name a voice chat such as discord"));
             }
-            config.mute_apps.retain(|a| *a != app);
-            if *verb == "add" {
-                config.mute_apps.push(app);
-            }
+            config.set_mute(&app, *verb == "add");
             config.clamp();
-            Ok(json!(config.mute_apps))
+            Ok(mutes(config))
         }
         ["mute", ..] => Err("use mute list, mute add <app> or mute remove <app>".into()),
         ["overlay", rest @ ..] => overlay(config, rest),
@@ -384,6 +394,11 @@ mod tests {
         assert_eq!(go(&mut c, &["rule", "--game", "cs2", "list"]).unwrap()["applies_to"], "cs2");
         go(&mut c, &["rule", "--game", "cs2", "reset"]).unwrap();
         assert!(c.game_rules.is_empty());
+        go(&mut c, &["set", "drunk", "on"]).unwrap();
+        go(&mut c, &["rule", "--drunk", "preset", "fifty-fifty"]).unwrap();
+        assert!(c.drunk && c.drunk_rules == Preset::FiftyFifty.rules() && c.rules.len() == 3 && c.game_rules.is_empty());
+        assert!(go(&mut c, &["rule", "--drunk", "preset", "focus"]).is_err());
+        assert_eq!(go(&mut c, &["rule", "--drunk", "add", "Tight", "discord", "50"]).unwrap()["applies_to"], "drunk-mode");
         assert!(go(&mut c, &["rule", "remove", "0"]).is_err());
         go(&mut c, &["game", "add", "Dota2.exe"]).unwrap();
         assert_eq!(c.games, ["cs2", "dota2"]);

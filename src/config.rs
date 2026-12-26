@@ -22,6 +22,7 @@ pub enum Action {
     Next,
     Previous,
     AutoMix,
+    Drunk,
     LoudWarning,
     NoiseFilter,
     Overlay,
@@ -31,7 +32,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 13] = [
+    pub const ALL: [Action; 14] = [
         Action::VolumeUp,
         Action::VolumeDown,
         Action::Mute,
@@ -39,6 +40,7 @@ impl Action {
         Action::Next,
         Action::Previous,
         Action::AutoMix,
+        Action::Drunk,
         Action::LoudWarning,
         Action::NoiseFilter,
         Action::Overlay,
@@ -56,6 +58,7 @@ impl Action {
             Action::Next => tr("Next track", "Nächster Titel"),
             Action::Previous => tr("Previous track", "Voriger Titel"),
             Action::AutoMix => tr("Mix rules on/off", "Mix-Regeln an/aus"),
+            Action::Drunk => tr("Drunk Mode on/off", "Drunk Mode an/aus"),
             Action::LoudWarning => tr("Loudness warning on/off", "Lautstärke-Warnung an/aus"),
             Action::NoiseFilter => tr("Noise filter on/off", "Rauschfilter an/aus"),
             Action::Overlay => tr("Overlay on/off", "Overlay an/aus"),
@@ -112,6 +115,8 @@ pub fn conflict(bindings: &[Binding], candidate: &Binding, own: Option<usize>) -
 pub const GAME: &str = "game";
 /// Steht in Regeln und Kuerzeln fuer den eingestellten Musik-Player
 pub const MUSIC: &str = "music";
+/// Unter diesem Namen stehen die Regeln des Drunk Mode neben denen der Spiele
+pub const DRUNK: &str = "drunk-mode";
 /// Vorschlaege fuer die Auswahl. Es geht jeder Player, den die Mediensteuerung des Systems kennt.
 pub const PLAYERS: [&str; 7] = ["spotify", "applemusic", "deezer", "tidal", "foobar2000", "musicbee", "vlc"];
 
@@ -126,10 +131,20 @@ pub enum When {
     ITalk,
     /// Jemand spricht, man selbst oder andere
     AnyoneTalks,
+    /// Es wird eng: Man lebt, und die Bombe liegt oder es ist kaum noch Leben uebrig. Wie viele noch
+    /// leben, verraet CS2 nur Zuschauern.
+    Tight,
+    /// Im Spiel, aber gerade nicht in der Runde: tot, im Warmup, im Menue
+    Out,
 }
 
 impl When {
-    pub const ALL: [When; 4] = [When::Playing, When::AnyoneTalks, When::SomeoneTalks, When::ITalk];
+    pub const ALL: [When; 6] = [When::Playing, When::Tight, When::Out, When::AnyoneTalks, When::SomeoneTalks, When::ITalk];
+
+    /// Haengt nur vom Reden ab, laesst sich also auf Spiel oder Runde einschraenken
+    pub fn is_talk(self) -> bool {
+        matches!(self, When::AnyoneTalks | When::SomeoneTalks | When::ITalk)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -137,6 +152,8 @@ impl When {
             When::AnyoneTalks => tr("anyone talks, me or others", "jemand spricht, ich oder andere"),
             When::SomeoneTalks => tr("others talk in voice chat", "andere im Voice-Chat sprechen"),
             When::ITalk => tr("I am talking", "ich spreche"),
+            When::Tight => tr("it gets tight (bomb, low health)", "es eng wird (Bombe, kaum Leben)"),
+            When::Out => tr("I am dead or waiting", "ich tot bin oder warte"),
         }
     }
 }
@@ -185,10 +202,14 @@ pub enum Preset {
     Focus,
     Relaxed,
     Friends,
+    /// Drunk Mode
+    MusicFirst,
+    FiftyFifty,
 }
 
 impl Preset {
     pub const ALL: [Preset; 4] = [Preset::Standard, Preset::Focus, Preset::Relaxed, Preset::Friends];
+    pub const DRUNK: [Preset; 2] = [Preset::MusicFirst, Preset::FiftyFifty];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -196,6 +217,8 @@ impl Preset {
             Preset::Focus => tr("Focus", "Fokus"),
             Preset::Relaxed => tr("Relaxed", "Entspannt"),
             Preset::Friends => tr("With friends", "Mit Freunden"),
+            Preset::MusicFirst => tr("Music first", "Musik vorn"),
+            Preset::FiftyFifty => "50/50",
         }
     }
 
@@ -205,17 +228,42 @@ impl Preset {
             Preset::Focus => tr("Music pauses while you are alive", "Musik pausiert, solange du lebst"),
             Preset::Relaxed => tr("Music only gets a bit quieter in the round", "Musik wird in der Runde nur etwas leiser"),
             Preset::Friends => tr("Music only gets quieter while you or others talk", "Musik wird nur leiser, solange du oder andere sprechen"),
+            Preset::MusicFirst => tr(
+                "The game steps back, the music carries on. It drops sharply when someone talks or it gets tight",
+                "Das Spiel tritt zurück, die Musik läuft weiter. Sie fällt stark ab, wenn jemand spricht oder es eng wird",
+            ),
+            Preset::FiftyFifty => tr(
+                "Music and game equally loud while you are alive. The music drops sharply when someone talks or it gets tight",
+                "Musik und Spiel gleich laut, solange du lebst. Die Musik fällt stark ab, wenn jemand spricht oder es eng wird",
+            ),
         }
     }
 
     pub fn rules(self) -> Vec<Rule> {
         let music = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
+        let game = |when, percent, only| Rule { enabled: true, ..Rule::new(when, GAME, percent, only) };
         match self {
             // beim Sprechen noch leiser, sonst merkt man es in der Runde nicht
             Preset::Standard => vec![music(When::Playing, 40), music(When::AnyoneTalks, 20)],
             Preset::Focus => vec![music(When::Playing, 0), music(When::AnyoneTalks, 20)],
             Preset::Relaxed => vec![music(When::Playing, 65)],
             Preset::Friends => vec![music(When::AnyoneTalks, 20)],
+            Preset::MusicFirst => vec![
+                music(When::Playing, 75),
+                game(When::Playing, 45, Only::Anytime),
+                game(When::Out, 25, Only::Anytime),
+                music(When::Tight, 15),
+                music(When::AnyoneTalks, 10),
+                game(When::AnyoneTalks, 30, Only::InGame),
+            ],
+            Preset::FiftyFifty => vec![
+                music(When::Playing, 65),
+                game(When::Playing, 65, Only::Anytime),
+                game(When::Out, 45, Only::Anytime),
+                music(When::Tight, 15),
+                music(When::AnyoneTalks, 10),
+                game(When::AnyoneTalks, 45, Only::InGame),
+            ],
         }
     }
 }
@@ -316,6 +364,9 @@ pub struct Config {
     pub rules: Vec<Rule>,
     /// Spiele, fuer die stattdessen eigene Regeln gelten
     pub game_rules: BTreeMap<String, Vec<Rule>>,
+    /// Fuer den Abend mit Musik und Bier: eigene Regeln, die alle anderen ersetzen, solange Musik laeuft
+    pub drunk: bool,
+    pub drunk_rules: Vec<Rule>,
     /// Musikkits in CS2 stumm, solange der Musik-Player laeuft
     pub cs2_kits_off: bool,
     /// Lautstaerken der Musikkits, wie der Nutzer sie hatte
@@ -328,6 +379,10 @@ pub struct Config {
     pub not_games: Vec<String>,
     /// Programme, deren Mikrofon beim Sprechen im Spiel stumm wird (Namen wie aus `voice_app`)
     pub mute_apps: Vec<String>,
+    /// Statt einzelner Programme jeder Voice-Chat, auch einer, der spaeter dazukommt
+    pub mute_all: bool,
+    /// Ausnahmen von `mute_all`
+    pub mute_except: Vec<String>,
     pub mute_on_claude: bool,
     /// Rauschfilter fuers Mikrofon ueber ein virtuelles Mikrofon
     pub noise_filter: bool,
@@ -336,6 +391,8 @@ pub struct Config {
     pub warn_loud: bool,
     pub warn_beep: bool,
     pub flash: bool,
+    /// auf allen Bildschirmen, sonst nur auf dem mit dem Spiel
+    pub flash_everywhere: bool,
     pub flash_strength: f32,
     pub voice_profile: Option<Sound>,
     /// 0 = normale Stimme, 1 = gemessene laute Stimme
@@ -389,18 +446,23 @@ impl Default for Config {
             balance: false,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),
+            drunk: false,
+            drunk_rules: Preset::MusicFirst.rules(),
             cs2_kits_off: false,
             cs2_kits_saved: BTreeMap::new(),
             games: crate::games::ALL.iter().map(|g| g.process.into()).collect(),
             detect_games: true,
             not_games: Vec::new(),
             mute_apps: Vec::new(),
+            mute_all: false,
+            mute_except: Vec::new(),
             mute_on_claude: false,
             noise_filter: false,
             microphone: String::new(),
             warn_loud: false,
             warn_beep: false,
             flash: true,
+            flash_everywhere: true,
             flash_strength: 0.7,
             voice_profile: None,
             loud_limit: 1.0,
@@ -451,7 +513,7 @@ impl Config {
 
     /// 0.2.0 machte die Musik beim Sprechen nur so leise wie in der Runde. Unveraenderte Vorgaben ziehen mit.
     fn lower_talk_rules(&mut self) {
-        for rules in std::iter::once(&mut self.rules).chain(self.game_rules.values_mut()) {
+        for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
             for (preset, talk) in [(Preset::Standard, 40), (Preset::Focus, 40), (Preset::Friends, 30)] {
                 let mut before = preset.rules();
                 before.iter_mut().filter(|r| r.when == When::AnyoneTalks).for_each(|r| r.percent = talk);
@@ -465,7 +527,7 @@ impl Config {
     /// Bis 0.1.0 hatten die Vorgaben eigene Regeln fuer andere und fuer einen selbst. Wer sie nie
     /// geaendert hat, bekommt die gemeinsame; eigene Regeln bleiben, wie sie sind.
     fn join_talk_rules(&mut self) {
-        for rules in std::iter::once(&mut self.rules).chain(self.game_rules.values_mut()) {
+        for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
             let old = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
             for (preset, before) in [
                 (Preset::Standard, vec![old(When::Playing, 40), old(When::SomeoneTalks, 40)]),
@@ -498,9 +560,12 @@ impl Config {
         self.mute_apps = std::mem::take(&mut self.mute_apps).iter().map(|a| voice_app(a)).filter(|a| can_mute(a) && !self.games.contains(a)).collect();
         self.mute_apps.sort();
         self.mute_apps.dedup();
+        self.mute_except = std::mem::take(&mut self.mute_except).iter().map(|a| voice_app(a)).filter(|a| can_mute(a)).collect();
+        self.mute_except.sort();
+        self.mute_except.dedup();
         self.flash_strength = self.flash_strength.clamp(0.2, 1.0);
         self.loud_limit = self.loud_limit.clamp(0.4, 1.5);
-        for r in self.rules.iter_mut().chain(self.game_rules.values_mut().flatten()) {
+        for r in self.rules.iter_mut().chain(&mut self.drunk_rules).chain(self.game_rules.values_mut().flatten()) {
             r.app = voice_app(&r.app);
             if r.app == self.music_player {
                 r.app = MUSIC.into();
@@ -538,12 +603,43 @@ impl Config {
     }
 
     /// Die Regeln, die gerade gelten: eigene des Spiels oder die allgemeinen
+    /// Regeln eines Spiels, des Drunk Mode oder (None) die allgemeinen
     pub fn rules_for(&self, game: Option<&str>) -> &[Rule] {
+        if game == Some(DRUNK) {
+            return &self.drunk_rules;
+        }
         game.and_then(|g| self.game_rules.get(g)).unwrap_or(&self.rules)
     }
 
     pub fn rules_for_mut(&mut self, game: Option<&str>) -> &mut [Rule] {
+        if game == Some(DRUNK) {
+            return &mut self.drunk_rules;
+        }
         game.and_then(|g| self.game_rules.get_mut(g)).unwrap_or(&mut self.rules)
+    }
+
+    /// Soll das Mikrofon dieses Programms (Name wie aus `voice_app`) beim Sprechen im Spiel stumm werden?
+    pub fn mutes(&self, app: &str) -> bool {
+        let named = |list: &[String]| list.iter().any(|a| a == app);
+        if !self.mute_all {
+            return named(&self.mute_apps);
+        }
+        // Aufnahmen sollen einen weiter hoeren; ueber Steam laeuft bei manchen Spielen die Stimme ans Team.
+        // Wer sie selbst auswaehlt, bekommt sie trotzdem stumm.
+        const NO_CHAT: [&str; 8] = ["obs64", "obs32", "obs", "streamlabs obs", "audacity", "nvidia share", "steam", "parec"];
+        !named(&self.mute_except) && (named(&self.mute_apps) || can_mute(app) && !NO_CHAT.contains(&app) && !named(&self.games))
+    }
+
+    pub fn mutes_any(&self) -> bool {
+        self.mute_all || !self.mute_apps.is_empty()
+    }
+
+    pub fn set_mute(&mut self, app: &str, on: bool) {
+        self.mute_apps.retain(|a| a != app);
+        self.mute_except.retain(|a| a != app);
+        if self.mutes(app) != on {
+            if on { &mut self.mute_apps } else { &mut self.mute_except }.push(app.into());
+        }
     }
 
     pub fn set_game(&mut self, app: &str, is_game: bool) {
@@ -555,9 +651,10 @@ impl Config {
 
     /// Braucht irgendeine aktive Regel diesen Ausloeser?
     pub fn needs(&self, when: When) -> bool {
-        self.balance && when != When::Playing
-            || self.auto_mix
-                && self.rules.iter().chain(self.game_rules.values().flatten()).any(|r| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when != When::Playing))
+        let wants = |r: &Rule| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when.is_talk());
+        self.balance && when.is_talk()
+            || self.auto_mix && self.rules.iter().chain(self.game_rules.values().flatten()).any(wants)
+            || self.drunk && self.drunk_rules.iter().any(wants)
     }
 
     pub fn load() -> Self {
@@ -791,5 +888,31 @@ mod tests {
         config.warn_loud = true;
         let config = Config::from_json(&serde_json::to_string(&config).unwrap()).unwrap();
         assert_eq!((config.bindings[0].step, config.overlay_anchor, config.warn_loud), (50, 5, false));
+    }
+
+    #[test]
+    fn one_switch_mutes_every_voice_chat_but_never_the_game() {
+        let mut c = Config { games: vec!["cs2".into(), "valorant".into()], ..Config::default() };
+        assert!(!c.mutes_any() && !c.mutes("discord"));
+        c.mute_all = true;
+        for app in ["discord", "teamspeak", "a chat from next year"] {
+            assert!(c.mutes(app), "{app}");
+        }
+        // the team must still hear you, and so must your recording
+        for app in ["cs2", "valorant", "steam", "obs64", "claude", "opengamebar", ""] {
+            assert!(!c.mutes(app), "{app}");
+        }
+        c.set_mute("discord", false);
+        assert!(!c.mutes("discord") && c.mutes("teamspeak"));
+        c.set_mute("discord", true);
+        assert!(c.mutes("discord") && c.mute_except.is_empty());
+        // chosen by hand it counts, and can be taken back
+        c.set_mute("steam", true);
+        assert!(c.mutes("steam"));
+        c.set_mute("steam", false);
+        assert!(!c.mutes("steam") && c.mute_apps.is_empty() && c.mute_except.is_empty());
+        c.mute_all = false;
+        c.set_mute("mumble", true);
+        assert!(c.mutes("mumble") && !c.mutes("discord"));
     }
 }

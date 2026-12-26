@@ -1,6 +1,6 @@
 //! Macht aus dem, was die App beobachtet, eine Aussage: Wer spricht, laeuft die Runde, liegt das Spiel vorn?
 //! Ohne Betriebssystem, damit sich ganze Ablaeufe testen lassen.
-use crate::games::{self, Report};
+use crate::games::{self, Report, Told};
 use crate::rules::{Hold, Situation};
 use std::time::{Duration, Instant};
 
@@ -27,8 +27,8 @@ pub struct Scene {
 impl Scene {
     /// Meldung eines Spiels. Ohne Aussage gilt der letzte Stand weiter.
     pub fn report(&mut self, new: Report, now: Instant) {
-        let before = self.report.take().filter(|(r, _)| r.game == new.game).and_then(|(r, _)| r.playing);
-        self.report = Some((Report { playing: new.playing.or(before), ..new }, now));
+        let before = self.report.take().filter(|(r, _)| r.game == new.game).and_then(|(r, _)| r.told.playing);
+        self.report = Some((Report { told: Told { playing: new.told.playing.or(before), ..new.told }, ..new }, now));
     }
 
     /// Das laufende oder zuletzt gesehene Spiel
@@ -38,7 +38,7 @@ impl Scene {
 
     /// Wie das Spiel es meldet
     pub fn alive(&self) -> Option<bool> {
-        self.report.as_ref().and_then(|(r, _)| r.playing)
+        self.report.as_ref().and_then(|(r, _)| r.told.playing)
     }
 
     /// Liefert die Lage und ob gerade ueber die Sprechtaste im Spiel gesprochen wird.
@@ -51,11 +51,13 @@ impl Scene {
         // auch nach Alt+Tab ist das zuletzt gesehene Spiel gemeint
         self.game = last.map(|r| r.game.clone()).or(seen.front.map(Into::into)).or(self.game.take());
         // auf dem Desktop und beim Schreiben im Chat ist die Sprechtaste nur ein Buchstabe
-        let typing = last.is_some_and(|r| r.typing);
+        let typing = last.is_some_and(|r| r.told.typing);
         let key = seen.key && seen.front.is_some() && !typing;
         let talking = key || seen.my_voice;
         let situation = Situation {
             playing: games::playing(seen.front, last),
+            out: last.is_some_and(|r| r.told.playing == Some(false)),
+            tight: last.is_some_and(|r| r.told.tight),
             game: self.game.clone(),
             in_game: seen.front.is_some(),
             someone_talks: seen.others,
@@ -118,6 +120,47 @@ mod tests {
         assert_eq!(e.cs2("live", "playing", "me", 100).music().0, 40, "next round");
         assert_eq!(e.cs2("intermission", "playing", "me", 100).music().0, 100, "half-time");
         assert_eq!(e.cs2("gameover", "playing", "me", 100).music().0, 100, "match over");
+    }
+
+    /// (Musik, Spiel) in Prozent
+    fn drunk(preset: Preset, situation: &Situation) -> (u8, u8) {
+        let mix = mix(&preset.rules(), situation);
+        (mix.get(MUSIC).copied().unwrap_or(100), mix.get("cs2").copied().unwrap_or(100))
+    }
+
+    #[test]
+    fn a_drunk_evening() {
+        let mut scene = Scene::default();
+        let now = Instant::now();
+        let mut look = |phase: &str, round: &str, player: &str, health: u32, others: bool| {
+            let text = format!(
+                r#"{{"map":{{"phase":"{phase}"}},"round":{round},"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"{player}","activity":"playing","state":{{"health":{health}}}}}}}"#
+            );
+            scene.report(games::report(text.as_bytes(), "t").unwrap(), now);
+            scene.look(Seen { front: Some("cs2"), others, ..Seen::default() }, now).0
+        };
+        let live = r#"{"phase":"live"}"#;
+        let bomb = r#"{"phase":"live","bomb":"planted"}"#;
+        for preset in Preset::DRUNK {
+            let alive = drunk(preset, &look("live", live, "me", 100, false));
+            let dead = drunk(preset, &look("live", live, "mate", 100, false));
+            let talk = drunk(preset, &look("live", live, "me", 100, true));
+            assert!(alive.0 >= alive.1, "the music is at least as loud as the game: {alive:?}");
+            assert!(dead.0 == 100 && dead.1 < alive.1, "out: full music, the game steps back: {dead:?}");
+            assert!(talk.0 <= 10 && talk.1 < alive.1, "talking: everything drops sharply: {talk:?}");
+            for (round, health) in [(bomb, 100), (live, 20)] {
+                assert_eq!(drunk(preset, &look("live", round, "me", health, false)), (15, alive.1), "tight");
+            }
+            // die Bombe geht einen Toten nichts mehr an, und nach der Runde ist es vorbei
+            assert_eq!(drunk(preset, &look("live", bomb, "mate", 100, false)), dead);
+            assert_eq!(drunk(preset, &look("live", r#"{"phase":"over","bomb":"planted"}"#, "me", 100, false)), alive);
+            assert_eq!(drunk(preset, &look("warmup", live, "me", 100, false)), dead);
+            assert_eq!(drunk(preset, &Situation { game: Some("cs2".into()), ..Situation::default() }), (100, 100), "on the desktop");
+        }
+        // nicht verbunden: niemand weiss, ob man lebt, also bleibt das Spiel laut
+        let silent = Scene::default().look(Seen { front: Some("cs2"), ..Seen::default() }, now).0;
+        assert_eq!(drunk(Preset::MusicFirst, &silent), (100, 100), "no report from the game");
+        assert_eq!(drunk(Preset::FiftyFifty, &look("live", live, "me", 100, false)), (65, 65));
     }
 
     #[test]
@@ -183,7 +226,7 @@ mod tests {
         assert_eq!(e.after(11_000).music().0, 40, "a report every 10 seconds is enough");
         assert_eq!(e.after(3_000).music().0, 100);
         // andere Spiele duerfen sich seltener melden
-        e.scene.report(Report { game: "dota2".into(), playing: Some(true), typing: false }, e.now);
+        e.scene.report(Report { game: "dota2".into(), told: Told { playing: Some(true), typing: false, tight: false } }, e.now);
         assert_eq!(e.after(20_000).music().0, 40);
         assert_eq!(e.after(6_000).music().0, 100);
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/FDK45/opengamebar/compare/v0.2.0...v0.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* a volume you set stays, your own voice is heard, quiet start ([#6](https://github.com/FDK45/opengamebar/issues/6)) ([9d25514](https://github.com/FDK45/opengamebar/commit/9d255144470b435cb5d000328b64fada9cb55c81))
+
 ## [0.2.0](https://github.com/FDK45/opengamebar/compare/v0.1.0...v0.2.0) (2026-12-25)
 
 

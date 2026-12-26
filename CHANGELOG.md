@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/FDK45/opengamebar/compare/v0.4.0...v0.5.0) (2026-12-26)
+
+
+### Features
+
+* installers for Windows and Linux, and no release without them ([#12](https://github.com/FDK45/opengamebar/issues/12)) ([1c90b52](https://github.com/FDK45/opengamebar/commit/1c90b52712099fa9cc6f9ef74aac2ed890f3140d))
+* the music fades up while you watch the others, and all changes fade evenly ([#13](https://github.com/FDK45/opengamebar/issues/13)) ([2762442](https://github.com/FDK45/opengamebar/commit/2762442a677962c5361f888208fceed192e1a83b))
+
 ## [0.4.0](https://github.com/FDK45/opengamebar/compare/v0.3.0...v0.4.0) (2026-12-26)
 
 

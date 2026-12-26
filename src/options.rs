@@ -39,6 +39,7 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this, such as Counter-Strike 2.",
     ),
+    opt("restore_seconds", Kind::Number(0.3, 5.0), "Seconds from the last word until everything is back at its normal volume. Also how long the fades between rounds take."),
     opt("music_watching_volume", Kind::Number(0.0, 1.0), "Volume of the music then, 1 = full. Volume shortcuts used while watching change this."),
     opt(
         "music_player",
@@ -99,7 +100,7 @@ pub const OPTIONS: &[Opt] = &[
     ),
     opt("mute_on_claude", Kind::Switch, "Mute the same voice chats also while the Claude app uses the microphone."),
     opt("warn_loud", Kind::Switch, "Warn when the player talks too loudly for the room. Only possible after the user calibrated their voice in the app."),
-    opt("loud_limit", Kind::Number(0.4, 1.5), "When to warn: 0 = normal voice, 1 = loud, 2 = very loud. Lower warns earlier."),
+    opt("loud_limit", Kind::Number(0.1, 1.8), "When to warn: 0 = normal voice, 1 = loud, 2 = very loud. Lower warns earlier."),
     opt(
         "loud_growth",
         Kind::Number(2.0, 30.0),

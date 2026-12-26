@@ -87,12 +87,17 @@ struct App {
     /// GPU, CPU, RAM der letzten 30 Sekunden
     history: [VecDeque<f32>; 3],
     measured: Instant,
+    /// Wie laut die eigene Stimme zuletzt klang, solange die Seite offen ist
+    voice: VecDeque<f32>,
+    voice_at: Instant,
     /// None = noch nicht versucht
     glass: Option<bool>,
     #[cfg(feature = "shots")]
     shots: usize,
 }
 
+/// 12 Sekunden, zehn Werte je Sekunde
+const VOICE_LENGTH: usize = 120;
 const NAVIGATION: f32 = 188.0;
 /// Zeilen, die laenger werden, liest man schlechter
 const CONTENT: f32 = 760.0;
@@ -151,6 +156,8 @@ pub fn run() -> eframe::Result {
                 quitting: false,
                 history: Default::default(),
                 measured: Instant::now(),
+                voice: VecDeque::new(),
+                voice_at: Instant::now(),
                 glass: None,
                 #[cfg(feature = "shots")]
                 shots: 0,
@@ -699,16 +706,33 @@ impl App {
                     switch(ui, &mut s.config.warn_loud, tr("Warn me", "Warne mich"));
                 });
                 if s.config.warn_loud {
-                    meter(ui, s.live.score, s.config.loud_limit, s.live.speaking);
-                    if let Some(error) = &s.live.mic_error {
-                        ui.label(RichText::new(error).color(colors(ui).danger));
-                    }
+                    voice_graph(ui, &self.voice, VOICE_LENGTH, &mut s.config.loud_limit, crate::voice::LIMITS);
+                    let peak = self.voice.iter().copied().fold(0.0, f32::max);
+                    let (on, text) = if s.live.loud {
+                        (true, tr("Too loud, the warning is on", "Zu laut, die Warnung läuft"))
+                    } else if s.live.speaking {
+                        (true, tr("Fine", "In Ordnung"))
+                    } else {
+                        (false, tr("Say something, also loudly, and watch the bars", "Sag etwas, ruhig auch laut, und schau auf die Balken"))
+                    };
+                    lamp(ui, on, text);
+                    hint(ui, &format!("{} {:.2}", tr("Loudest moment of the last 12 seconds:", "Lautester Moment der letzten 12 Sekunden:"), peak / 2.0));
+                    ui.horizontal(|ui| {
+                        let heard = peak > 0.02;
+                        for (fine, text) in [(true, tr("That was still fine", "Das war noch okay")), (false, tr("That was too loud", "Das war zu laut"))] {
+                            if ui.add_enabled(heard, egui::Button::new(text)).clicked() {
+                                s.config.loud_limit = crate::voice::judged(s.config.loud_limit, peak, fine);
+                                self.voice.clear();
+                            }
+                        }
+                    });
+                    hint(ui, tr("Drag the line, or talk and then tell the app how it was.", "Zieh die Linie, oder sprich und sag der App danach, wie es war."));
                 }
-                row(ui, tr("Sensitivity", "Empfindlichkeit"), tr("Higher warns earlier", "Höher warnt früher"), |ui| {
-                    let mut value = 1.7 - s.config.loud_limit;
+                row(ui, tr("Limit", "Grenze"), tr("0 is your normal voice, 1 is very loud", "0 ist deine normale Stimme, 1 ist sehr laut"), |ui| {
+                    let mut value = s.config.loud_limit / 2.0;
                     slider(ui, |ui| {
-                        if percent(ui, &mut value, 0.2..=1.3) {
-                            s.config.loud_limit = 1.7 - value;
+                        if ui.add(egui::Slider::new(&mut value, crate::voice::LIMITS.start() / 2.0..=crate::voice::LIMITS.end() / 2.0).fixed_decimals(2)).changed() {
+                            s.config.loud_limit = value * 2.0;
                         }
                     });
                 });
@@ -962,6 +986,17 @@ impl App {
                 "When you are out of the round, the music fades up. When someone talks, it drops. For games that report it, such as CS2",
                 "Bist du aus der Runde, blendet die Musik auf. Spricht jemand, wird sie leiser. Für Spiele, die das melden, etwa CS2",
             );
+            row(
+                ui,
+                tr("Back to normal after", "Zurück auf normal nach"),
+                tr("From the last word until everything is as loud as before", "Vom letzten Wort, bis alles wieder so laut ist wie vorher"),
+                |ui| {
+                    slider(ui, |ui| {
+                        ui.add(egui::Slider::new(&mut s.config.restore_seconds, 0.3..=5.0).suffix(" s").fixed_decimals(1));
+                    });
+                },
+            );
+            line(ui);
             row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
                 let c = &mut s.config;
                 switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
@@ -1037,22 +1072,28 @@ impl App {
             };
             let mut back = false;
             group(ui, "", |ui| {
-                ui.horizontal(|ui| {
-                    let gaps = 8.0 * (presets.len() - 1) as f32;
-                    let width = (ui.available_width() - gaps) / presets.len() as f32;
-                    for &preset in presets {
-                        let selected = *rules == preset.rules();
-                        let p = colors(ui);
-                        let text = if selected { bold(preset.name(), 14.0).color(p.back) } else { RichText::new(preset.name()) };
-                        let button = egui::Button::new(text).fill(if selected { p.text } else { p.raised }).min_size(vec2(width, 32.0));
-                        if ui.add(button).on_hover_text(preset.detail()).clicked() {
-                            if presets.iter().all(|p| *rules != p.rules()) {
-                                self.own_mix = Some((game.clone(), rules.clone()));
+                for pair in presets.chunks(2) {
+                    ui.horizontal(|ui| {
+                        let width = (ui.available_width() - 8.0) / 2.0;
+                        for &preset in pair {
+                            let selected = *rules == preset.rules();
+                            let p = colors(ui);
+                            let mut text = egui::text::LayoutJob::default();
+                            let (color, weak) = if selected { (p.back, p.back) } else { (p.text, p.weak) };
+                            let align = egui::Align::Center;
+                            bold(preset.name(), 14.0).color(color).append_to(&mut text, ui.style(), egui::FontSelection::Default, align);
+                            RichText::new(format!("\n{}", preset.short())).size(12.0).color(weak).append_to(&mut text, ui.style(), egui::FontSelection::Default, align);
+                            text.halign = align;
+                            let button = egui::Button::new(text).fill(if selected { p.text } else { p.raised }).min_size(vec2(width, 48.0));
+                            if ui.add(button).on_hover_text(preset.detail()).clicked() {
+                                if presets.iter().all(|p| *rules != p.rules()) {
+                                    self.own_mix = Some((game.clone(), rules.clone()));
+                                }
+                                *rules = preset.rules();
                             }
-                            *rules = preset.rules();
                         }
-                    }
-                });
+                    });
+                }
                 let current = presets.iter().find(|p| *rules == p.rules());
                 hint(ui, current.map_or(tr("Your own mix", "Deine eigene Mischung"), |p| p.detail()));
                 ui.add_space(4.0);
@@ -1522,6 +1563,13 @@ impl eframe::App for App {
                 platform::cloak("OpenGameBar", false);
             }
         }
+        if self.page == Page::Voice && self.visible && self.voice_at.elapsed() > Duration::from_millis(100) {
+            self.voice_at = Instant::now();
+            self.voice.push_back(lock(&self.state).live.score);
+            if self.voice.len() > VOICE_LENGTH {
+                self.voice.pop_front();
+            }
+        }
         if self.measured.elapsed() > Duration::from_millis(500) {
             self.measured = Instant::now();
             let u = lock(&self.state).live.perf;
@@ -1690,6 +1738,10 @@ impl App {
         }
         if number == 2 * pages + 3 {
             self.page = Page::Voice;
+            let mut s = lock(&self.state);
+            s.config.voice_profile = Some([0.0; crate::effort::COUNT]);
+            s.config.warn_loud = true;
+            self.voice = (0..VOICE_LENGTH).map(|i| (i as f32 * 0.09).sin().max(0.0) * (0.75 + 0.6 * (i as f32 / 40.0).sin().abs() + 0.12 * (i as f32 * 2.1).sin())).collect();
         }
         if number == 2 * pages {
             self.page = Page::Shortcuts;

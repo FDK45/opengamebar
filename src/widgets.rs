@@ -1,5 +1,6 @@
 //! Das Erscheinungsbild: Farben, Schrift, Symbole und wiederkehrende Bausteine.
 //! Regeln: neutrale Grautoene, eine Akzentfarbe fuer Aktives, keine Verlaeufe, kleine Radien.
+use crate::i18n::tr;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin, Painter, Rect, Response, RichText, Role, Sense, Shape, Stroke,
     StrokeKind, TextStyle, Ui, WidgetInfo, pos2, vec2,
@@ -483,14 +484,35 @@ pub fn graph(ui: &mut Ui, width: f32, name: &str, values: &[f32]) {
     painter.add(Shape::line(points.collect(), Stroke::new(1.5, p.accent)));
 }
 
-pub fn meter(ui: &mut Ui, value: f32, limit: f32, active: bool) {
+/// Verlauf der eigenen Stimme mit der Grenze, die sich ziehen laesst. `history`: je Wert ein
+/// Balken, der neueste rechts; 0 = normale Stimme oder Stille, 2 = sehr laut.
+pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<f32>, length: usize, limit: &mut f32, range: std::ops::RangeInclusive<f32>) {
     let p = colors(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
-    // Skala von etwas unter "normal" bis etwas ueber "laut"
-    let x = |v: f32| rect.left() + rect.width() * ((v + 0.3) / 1.6).clamp(0.0, 1.0);
-    let shown = ui.ctx().animate_value_with_time(ui.scope_id().with("meter"), if active { value } else { -0.3 }, 0.12);
-    let painter = ui.painter();
-    painter.rect_filled(rect, 3.0, p.back);
-    painter.rect_filled(rect.with_max_x(x(shown)), 3.0, if active && value > limit { p.danger } else { p.accent });
-    painter.vline(x(limit), rect.expand(4.0).y_range(), Stroke::new(2.0, p.text));
+    let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::click_and_drag());
+    let response = response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+    let rect = outer.with_min_x(outer.left() + 74.0);
+    let (low, height) = (rect.bottom() - 4.0, rect.height() - 12.0);
+    let y = |v: f32| low - height * (v / 2.0).clamp(0.0, 1.0);
+    if let Some(at) = response.interact_pointer_pos() {
+        *limit = ((low - at.y) / height * 2.0).clamp(*range.start(), *range.end());
+    }
+    let painter = ui.painter_at(outer);
+    painter.rect_filled(rect, 4.0, p.back);
+    painter.rect_filled(rect.with_max_y(y(*limit)), 4.0, p.danger.gamma_multiply(0.10));
+    for (value, name) in [(0.0, tr("normal", "normal")), (1.0, tr("loud", "laut")), (2.0, tr("very loud", "sehr laut"))] {
+        painter.text(egui::pos2(outer.left(), y(value)), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(12.0), p.weak);
+        painter.hline(rect.x_range(), y(value), Stroke::new(1.0, p.line));
+    }
+    let step = rect.width() / length as f32;
+    for (i, value) in history.iter().rev().take(length).enumerate().filter(|(_, v)| **v > 0.02) {
+        let right = rect.right() - i as f32 * step;
+        let bar = egui::Rect::from_min_max(egui::pos2(right - step + 1.0, y(*value)), egui::pos2(right, low));
+        painter.rect_filled(bar, 1.0, if value > limit { p.danger } else { p.accent });
+    }
+    let at = y(*limit);
+    painter.hline(rect.x_range(), at, Stroke::new(2.0, p.text));
+    painter.circle_filled(egui::pos2(rect.right() - 12.0, at), 6.0, p.text);
+    // ueber der Linie, ganz oben darunter
+    let (side, gap) = if at - rect.top() > 22.0 { (egui::Align2::LEFT_BOTTOM, -4.0) } else { (egui::Align2::LEFT_TOP, 4.0) };
+    painter.text(egui::pos2(rect.left() + 8.0, at + gap), side, tr("Warns from here", "Ab hier Warnung"), egui::FontId::proportional(12.0), p.text);
 }

@@ -46,6 +46,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `auto_mix` | on, off | Master switch for the mix rules |
 | `balance` | on, off | Keep the game as audible as before while anyone talks (at most 6 dB) |
 | `music_watching` | on, off | Turn the music up while the user is out of the round and watches; fades evenly, drops when anyone talks |
+| `restore_seconds` | 0.3 to 5 | Seconds from the last word until everything is back at its normal volume, default 1. Also the length of the fades between rounds. Short values can make the music rise between two sentences |
 | `music_watching_volume` | 0 to 1 | How loud the music gets then; volume shortcuts used while watching change this |
 | `music_player` | text | Process name of the music player, e.g. `spotify` (default) or `vlc`; any player the system's media controls know |
 | `rules` | `ogb rule` | Mix rules for all games |
@@ -66,7 +67,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `mute_on_claude` | on, off | Mute them also while the Claude app uses the microphone |
 | `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
 | `warn_loud` | on, off | Too-loud warning; needs a calibrated voice |
-| `loud_limit` | 0.4 to 1.5 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier |
+| `loud_limit` | 0.1 to 1.8 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier. The app shows half of it, as 0 to 1, in a live view under Voice where the user can drag it |
 | `loud_growth` | 2 to 30 | Seconds until the glow fills the screen |
 | `flash` | on, off | The red glow |
 | `flash_everywhere` | on, off | Glow on every screen instead of only the one with the game |
@@ -94,9 +95,9 @@ Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `R
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during warmup, half-time and after the match), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat, and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
-Presets, from the player's view: `Standard` music quieter in the round and when someone talks (default). `Focus` music pauses while alive. `Relaxed` music slightly quieter in the round. `Friends` music quieter whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
+Presets, from the player's view, with their name in the app: `Standard` (Quieter in the round) music at 40 % in the round and 20 % when someone talks (default). `Focus` (Paused in the round) music pauses while alive. `Relaxed` (Only a bit quieter) music at 65 % in the round. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
 
-Drunk Mode (`ogb set drunk on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (default) puts the music in front, `FiftyFifty` keeps both equally loud while the player is alive; in both the music drops sharply when someone talks or it gets tight.
+Drunk Mode (`ogb set drunk on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (Music over game, default) puts the music in front, `FiftyFifty` (Both equally loud) keeps both equally loud while the player is alive; in both the music drops sharply when someone talks or it gets tight.
 
 Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; combine as `Ctrl+Alt+F8`. Fn is handled inside the keyboard and never reaches the computer. If a user wants Fn combinations, they assign F13 to F24 in their keyboard software and you bind that key.
 

@@ -44,6 +44,11 @@ jobs:
           if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'unexpected file' }
           7z e mesa.7z -otarget/debug x64/opengl32.dll x64/libgallium_wgl.dll -y | Out-Null
           ./tests/windows-ui.ps1 target/debug pictures
+      - name: Build the installer, install, update and remove
+        shell: pwsh
+        run: |
+          ./packaging/windows.ps1 target/debug installer
+          ./tests/windows-installer.ps1 (Get-Item installer/*-setup.exe)
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: windows-pictures, path: pictures, if-no-files-found: ignore }
@@ -60,3 +65,7 @@ jobs:
       - run: cargo test --locked
       - name: End-to-end test on virtual screens
         run: cargo build --locked && bash tests/linux-e2e.sh target/debug
+      - name: Install, update and remove
+        run: |
+          mkdir package && cp target/debug/{opengamebar,ogb} README.md AGENTS.md LICENSE docs/logo.svg packaging/install.sh package
+          bash tests/linux-installer.sh package

@@ -57,6 +57,8 @@ Only use interfaces the game offers officially. We do not accept anything that i
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `feat: …`, `fix: …`, `docs: …`, `chore: …`. `feat!:` marks a breaking change.
 
-From these, release-please keeps a pull request open with the next version and the changelog. To release, merge it. GitHub then runs all checks, builds for Windows and Linux, updates an old version with each finished package as a trial, and only then publishes.
+From these, release-please keeps a pull request open with the next version and the changelog. To release, merge it. GitHub then runs all checks, builds for Windows and Linux, updates an old version with each finished package as a trial, installs and removes the app with each installer, and only then publishes.
+
+**Every release has an installer.** `packaging/windows.iss` makes the one for Windows, `packaging/install.sh` is the one for Linux. Every pull request builds and tries them, and the release stops if one is missing. The `.zip` and `.tar.gz` stay as well, because installed versions update from them.
 
 The version lives in `Cargo.toml` and is changed by release-please only. Tag, package names and the updater (`src/update.rs`) follow from it, and `tests/update_package.rs` stops the release if they do not match. Never rename the packages: installed versions look for these names.

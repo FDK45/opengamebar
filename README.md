@@ -41,7 +41,7 @@ OpenGameBar puts all of it in one place. Set it up once, then control it from an
 | **Drunk Mode** | For evenings with music: the music comes first and the game steps back, or both 50/50 while you are alive. When someone talks or the round gets tight, the music drops sharply |
 | **Balance** | While someone talks, the game is raised just enough to stay as audible as before |
 | **Shortcuts** | Volume, play, skip, mute, screenshot and recording on any key or combination, for keyboards from any brand |
-| **Noise filter** | Removes fans, typing, blowing and whistling from your microphone, for TeamSpeak, Discord and everything else. Uses the free RNNoise model on your own computer. Windows needs a virtual audio cable such as [VB-CABLE](https://vb-audio.com/Cable/) for this |
+| **Noise filter** | Removes fans, typing, blowing and whistling from your microphone, for TeamSpeak, Discord and everything else. Uses the free RNNoise model on your own computer. Windows needs a virtual audio cable for this; the installer offers [VB-CABLE](https://vb-audio.com/Cable/) |
 | **No double talk** | Hold your in-game voice key, and Discord or TeamSpeak do not hear you |
 | **Open by talking** | Your microphone in Discord, TeamSpeak and others stays closed until you talk, the same way in every voice chat |
 | **Too-loud warning** | The screen edge glows and spreads the longer and louder you shout. It judges how your voice *sounds*, not the level, so moving closer to the microphone should not set it off. It is not perfect: loud laughter counts as loud, and some shouts slip through ([measured results](training/README.md)) |
@@ -62,7 +62,14 @@ OpenGameBar never injects into a game, reads its memory or sends input to it. Sh
 
 ## Install
 
-Download the archive from Releases, unpack it and start `opengamebar`. This is an early version. The Windows program is not signed yet, so Windows may ask before the first start.
+From [Releases](https://github.com/FDK45/opengamebar/releases):
+
+- **Windows:** open `…-windows-x64-setup.exe`. No administrator needed. Uninstall it like any other app. It is not signed yet, so Windows may ask before the first start.
+- **Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` uninstalls it.
+
+Prefer no installation on Windows? The `.zip` runs from any folder. This is an early version.
+
+The Windows installer can also set up [VB-CABLE](https://www.vb-cable.com) for the noise filter, if you tick it. VB-CABLE is made by VB-Audio and is donationware: if you find it useful, please support them.
 
 OpenGameBar keeps itself up to date: it asks GitHub for a new version, checks it and uses it from the next start on. If anything goes wrong, the old version stays. You can turn this off under Settings.
 

@@ -91,6 +91,14 @@ curl -s -d "{\"token\":\"$(python3 -c "import json;print(json.load(open('$OPENGA
 check "es wird eng: Musik faellt stark ab" "12 65" both
 echo Paused >"$T/status"; check "keine Musik: das Spiel tritt nicht zurueck" 50 volume dota2
 echo Playing >"$T/status"; ogb game report dota2 playing >/dev/null; check "Musik wieder an" "52 65" both
+"$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null
+ogb game report dota2 watching >/dev/null; check "aus der Runde: Musik voll" 100 volume spotify
+ogb bind add Ctrl+F8 VolumeDown --app music --step 30 >/dev/null; sleep 1; press_until ctrl+F8 100 volume spotify
+check "beim Zuschauen leiser gestellt" 70 volume spotify; sleep 2.5; check "und es bleibt so" 70 volume spotify
+ogb game report dota2 playing >/dev/null; check "naechste Runde: wie vorher" "52 65" both
+ogb game report dota2 watching >/dev/null; check "wieder aus der Runde: wie dort eingestellt" 70 volume spotify
+ogb set music_watching off >/dev/null; check "ausgeschaltet: normale Lautstaerke" 80 volume spotify
+kill $GAME
 ogb set drunk off >/dev/null; ogb game report dota2 idle >/dev/null; check "alles wieder wie vorher" "80 100" both
 ;;
 musik)

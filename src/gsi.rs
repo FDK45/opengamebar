@@ -61,7 +61,10 @@ pub fn parse(json: &serde_json::Value) -> Option<Told> {
     // Wie viele noch leben, meldet CS2 nur beim Zuschauen. Die Bombe und das eigene Leben kennt man selbst.
     let planted = json["round"]["bomb"] == "planted" && json["round"]["phase"] == "live";
     let tight = mine && alive == Some(true) && (planted || health.is_some_and(|h| h <= 25));
-    Some(Told { playing: alive, typing: activity == Some("textinput"), tight })
+    // Warmup, Pausen und das Hauptmenue sind kein Zuschauen
+    let match_runs = json["map"]["phase"].as_str().map_or(activity == Some("playing"), |p| !matches!(p, "warmup" | "intermission" | "gameover"));
+    let watching = match_runs && alive == Some(false);
+    Some(Told { playing: alive, typing: activity == Some("textinput"), tight, watching })
 }
 
 fn handle(mut stream: TcpStream, token: &str) -> Option<Report> {
@@ -101,8 +104,8 @@ pub fn serve(token: String, on_state: impl Fn(Report) + Send + 'static) -> std::
 }
 
 /// Schickt der laufenden App den Zustand eines Spiels (fuer `ogb game`).
-pub fn send(token: &str, game: &str, playing: bool) -> std::io::Result<()> {
-    let body = serde_json::json!({ "token": token, "game": game, "playing": playing }).to_string();
+pub fn send(token: &str, game: &str, state: &str) -> std::io::Result<()> {
+    let body = serde_json::json!({ "token": token, "game": game, "playing": state == "playing", "watching": state == "watching" }).to_string();
     let mut stream = TcpStream::connect(("127.0.0.1", port()))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     write!(stream, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{body}", body.len())?;

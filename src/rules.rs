@@ -37,6 +37,8 @@ pub struct Situation {
     pub out: bool,
     /// Man lebt, und es wird eng
     pub tight: bool,
+    /// Man ist aus der Runde und schaut den anderen zu
+    pub watching: bool,
     pub someone_talks: bool,
     pub i_talk: bool,
 }
@@ -65,6 +67,12 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
         }
     }
     result
+}
+
+/// Darf die Musik voll aufdrehen? Beim Zuschauen, solange niemand spricht und keine Regel sie
+/// leiser haben will. `music`: was die Regeln fuer sie ergeben.
+pub fn full_music(music: Option<u8>, now: &Situation) -> bool {
+    now.in_game && now.watching && !now.someone_talks && !now.i_talk && music.is_none_or(|percent| percent == 100)
 }
 
 /// Stellt die Regeln, die gerade fuer eines der Programme `apps` gelten, so ein, dass `percent` herauskommt.
@@ -139,6 +147,15 @@ impl Ducked {
     pub fn step(&mut self, target: f32, seconds: f32) {
         let speed = seconds * if target < self.factor { 6.0 } else { 2.0 };
         self.factor = if (target - self.factor).abs() <= speed { target } else { self.factor + speed * (target - self.factor).signum() };
+    }
+
+    /// Ein Schritt eines ruhigen Uebergangs, wenn niemand darauf wartet, etwas zu verstehen.
+    /// Gleiche Schritte der Wurzel klingen gleichmaessig; gleiche Schritte des Reglers wirken unten
+    /// wie ein Sprung und oben wie Stillstand. Von einem Drittel auf voll dauert es knapp 2 s.
+    pub fn glide(&mut self, target: f32, seconds: f32) {
+        let (from, to) = (self.volume().sqrt(), (self.normal * target).clamp(0.0, 1.0).sqrt());
+        let step = 0.25 * seconds;
+        self.factor = if (to - from).abs() <= step { target } else { (from + step * (to - from).signum()).powi(2) / self.normal };
     }
 
     pub fn volume(&self) -> f32 {
@@ -344,6 +361,26 @@ mod tests {
         assert!((d.normal - 0.8).abs() < 1e-6 && (d.volume() - 0.2).abs() < 1e-6);
         (0..20).for_each(|_| d.step(1.0, 0.05));
         assert!((d.volume() - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_calm_change_is_even_and_arrives() {
+        let mut d = Ducked { normal: 0.32, factor: 1.0 };
+        let mut heard = vec![d.volume().sqrt()];
+        while d.volume() < 1.0 {
+            d.glide(1.0 / 0.32, 0.04);
+            heard.push(d.volume().sqrt());
+            assert!(heard.len() < 100, "never arrives");
+        }
+        let seconds = heard.len() as f32 * 0.04;
+        assert!((1.5..2.5).contains(&seconds), "{seconds}");
+        assert!(heard.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] < 0.0101), "no jump: {heard:?}");
+        // und genauso wieder zurueck, genau auf die alte Lautstaerke
+        (0..100).for_each(|_| d.glide(1.0, 0.04));
+        assert_eq!((d.factor, d.volume()), (1.0, 0.32));
+        let mut silent = Ducked { normal: 0.0, factor: 1.0 };
+        silent.glide(0.4, 0.04);
+        assert_eq!(silent.volume(), 0.0);
     }
 
     #[test]

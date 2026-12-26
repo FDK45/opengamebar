@@ -947,6 +947,19 @@ impl App {
             row(ui, tr("Keep the game audible", "Spiel gleich gut hörbar halten"), detail, |ui| {
                 switch(ui, &mut s.config.balance, "Balance");
             });
+            line(ui);
+            let detail = tr(
+                "When you are out of the round, the music fades up. When someone talks, it drops. For games that report it, such as CS2",
+                "Bist du aus der Runde, blendet die Musik auf. Spricht jemand, wird sie leiser. Für Spiele, die das melden, etwa CS2",
+            );
+            row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
+                let c = &mut s.config;
+                switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
+                if c.music_watching {
+                    ui.spacing_mut().slider_width = 90.0;
+                    percent(ui, &mut c.music_watching_volume, 0.05..=1.0);
+                }
+            });
         });
         let mut apps: Vec<String> = [MUSIC, GAME, "discord", "teamspeak"].map(String::from).into();
         apps.extend(s.live.apps.iter().map(|a| crate::config::voice_app(&a.app)).chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).map(|r| r.app.clone())));

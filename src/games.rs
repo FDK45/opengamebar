@@ -17,6 +17,8 @@ pub struct Told {
     pub typing: bool,
     /// Es wird eng
     pub tight: bool,
+    /// Er ist aus der Runde und schaut den anderen zu
+    pub watching: bool,
 }
 
 pub struct Game {
@@ -124,7 +126,7 @@ pub struct Report {
 fn parse_open(json: &Value) -> Option<Report> {
     let game = json["game"].as_str()?.trim().trim_end_matches(".exe").to_lowercase();
     let is = |key: &str| json[key].as_bool();
-    let told = Told { playing: is("playing"), typing: is("typing").unwrap_or(false), tight: is("tight").unwrap_or(false) };
+    let told = Told { playing: is("playing"), typing: is("typing").unwrap_or(false), tight: is("tight").unwrap_or(false), watching: is("watching").unwrap_or(false) };
     (!game.is_empty()).then_some(Report { game, told })
 }
 

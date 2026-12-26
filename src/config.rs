@@ -360,6 +360,9 @@ pub struct Config {
     pub menu_entry: bool,
     /// Spiel gleich gut hoerbar halten, waehrend jemand spricht
     pub balance: bool,
+    /// Wer aus der Runde ist und zuschaut, bekommt die Musik in dieser Lautstaerke statt seiner normalen
+    pub music_watching: bool,
+    pub music_watching_volume: f32,
     /// Regeln fuer alle Spiele
     pub rules: Vec<Rule>,
     /// Spiele, fuer die stattdessen eigene Regeln gelten
@@ -446,6 +449,8 @@ impl Default for Config {
             menu_entry: true,
             music_player: "spotify".into(),
             balance: false,
+            music_watching: true,
+            music_watching_volume: 1.0,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),
             drunk: false,

@@ -23,7 +23,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   rule --game <process> reset       use the general rules for this game again
   game list
   game add|remove <process>         programs that count as a game (found automatically; remove = never)
-  game report <process> <playing|idle>  tell the running app what a game is doing (repeat every 20 s)
+  game report <process> <playing|watching|idle>  tell the running app what a game is doing (repeat every 20 s)
   mute list                         voice chats muted while talking in game
   mute add|remove <app>             discord, teamspeak, mumble, steam or any other
   overlay list
@@ -183,11 +183,11 @@ fn game(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     match arguments {
         ["list"] => {}
         [verb @ ("add" | "remove"), name] => config.set_game(name, *verb == "add"),
-        ["report", name, state @ ("playing" | "idle")] => {
-            gsi::send(&config.gsi_token, name, *state == "playing").map_err(|e| format!("the app did not accept the report; is it running? ({e})"))?;
+        ["report", name, state @ ("playing" | "watching" | "idle")] => {
+            gsi::send(&config.gsi_token, name, state).map_err(|e| format!("the app did not accept the report; is it running? ({e})"))?;
             return Ok(json!({ "reported": state, "valid_seconds": 25 }));
         }
-        _ => return Err("use game list, add, remove or report <process> <playing|idle>".into()),
+        _ => return Err("use game list, add, remove or report <process> <playing|watching|idle>".into()),
     }
     config.clamp();
     Ok(json!({ "games": config.games, "never": config.not_games }))

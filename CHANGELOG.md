@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.6](https://github.com/FDK45/opengamebar/compare/v0.5.5...v0.5.6) (2026-12-26)
+
+
+### Bug Fixes
+
+* alone in voice chat, talking no longer lowers the music ([#27](https://github.com/FDK45/opengamebar/issues/27)) ([6c23817](https://github.com/FDK45/opengamebar/commit/6c23817ee0f8159459778fd7b7c4dc457642c405))
+
 ## [0.5.5](https://github.com/FDK45/opengamebar/compare/v0.5.4...v0.5.5) (2026-12-26)
 
 

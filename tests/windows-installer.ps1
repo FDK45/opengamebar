@@ -23,7 +23,7 @@ function Invoke-Quiet($program, $more = @()) {
   if ($process.ExitCode) { throw "$program ended with $($process.ExitCode)" }
 }
 function Get-Target { if (Test-Path $link) { (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath } }
-function Get-Autostart { (Get-Item $run -ErrorAction SilentlyContinue).GetValue('OpenGameBar') }
+function Get-Autostart { if (Test-Path $run) { (Get-Item $run).GetValue('OpenGameBar') } }
 function Get-App { Get-Process opengamebar -ErrorAction SilentlyContinue }
 
 Invoke-Quiet $Setup

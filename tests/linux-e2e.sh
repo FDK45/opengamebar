@@ -171,6 +171,13 @@ check "nach dem Absturz noch stumm" True muted discord
 "$BIN/opengamebar" 2>>"$T/log" & APP=$!
 check "Neustart hebt Stummschaltung auf" False muted discord
 check "Neustart stellt Lautstaerke her" 80 volume spotify
+"$T/fakegame" 2>/dev/null & GAME=$!; check "Spiel ist wieder vorne" $GAME game_front; sleep 0.5
+ogb game report fakegame playing >/dev/null; check "wieder leiser" 32 volume spotify
+check "ogb restore stoert die laufende App nicht" 1 sh -c "'$BIN/ogb' restore >/dev/null 2>&1; echo \$?"
+xdotool keydown v; check "wieder stumm" True muted discord
+kill -9 $APP; wait $APP 2>/dev/null; xdotool keyup v; kill $GAME; ogb restore >/dev/null
+check "ogb restore ohne die App: Lautstaerke zurueck" 80 volume spotify; check "und das Mikrofon" False muted discord
+"$BIN/opengamebar" 2>>"$T/log" & APP=$!; sleep 1
 ;;
 filter)
 room
@@ -241,6 +248,8 @@ pkill -f "$T/spotify"; check "Player beendet: alte Lautstaerken zurueck" "mvp 0.
 volumes 0.16 0.2; check "zurueckgestellt: nichts mehr zu tun" "" kits
 "$T/spotify" --playback /dev/zero 2>/dev/null & check "Player wieder an: wieder stumm" "mvp 0 roundend 0" kits
 volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "im Spiel einen Regler geaendert: der andere kommt trotzdem zurueck" "mvp 0.5 roundend 0.2" kits
+volumes 0.5 0.2; sleep 6; ogb set cs2_kits_off on >/dev/null; check "wieder eingeschaltet" "mvp 0 roundend 0" kits; volumes 0 0
+kill $APP; wait $APP 2>/dev/null; check "App beendet: Musikkits kommen zurueck" "mvp 0.5 roundend 0.2" kits
 ;;
 esac
 check "Ausgabegeraet unveraendert" "$OUTPUT" output

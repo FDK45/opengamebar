@@ -11,6 +11,7 @@ use crate::voice::{self, Detector, Gate, Grade, Learned, Lesson, Message};
 use crate::{cs2_music, games, gsi, hearing};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -101,6 +102,8 @@ pub struct Live {
     pub kits_unloaded: bool,
     pub filter: filter::Status,
     pub cs2_ready: bool,
+    /// CS2 ist auf diesem PC installiert
+    pub cs2_found: bool,
     pub port_busy: bool,
     pub mic_error: Option<String>,
     /// letzte Stufe der Warnung
@@ -138,12 +141,67 @@ impl Shared {
 
 /// Was nach einem Absturz rueckgaengig gemacht werden muss.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
+#[serde(default)]
 struct Undo {
     muted: BTreeSet<String>,
     volumes: BTreeMap<String, Ducked>,
+    /// Ein Programm kann auf mehreren Geraeten spielen, je Geraet verschieden laut. Je Programm und
+    /// Sitzung das Verhaeltnis zur Lautstaerke in `volumes`, wenn es nicht 1 ist.
+    apart: BTreeMap<String, BTreeMap<String, f32>>,
+}
+
+/// Windows faehrt herunter: Die Engine soll sofort alles zurueckstellen. `ENDED` = erledigt.
+pub static ENDING: AtomicBool = AtomicBool::new(false);
+pub static ENDED: AtomicBool = AtomicBool::new(false);
+
+/// Stellt zurueck, was nach einem Absturz oder harten Ende verstellt blieb. Nur, wenn die App nicht laeuft.
+pub fn repair() -> bool {
+    let mut undo = Undo::load();
+    let before = undo.clone();
+    let sessions = platform::sessions(true);
+    let plain: Vec<MicSession> = sessions.iter().map(|s| MicSession { id: s.id.clone(), app: config::voice_app(&s.app), muted: s.muted }).collect();
+    for (i, _) in mute_changes(&plain, &undo.muted, &[]).into_iter().filter(|(_, mute)| !mute) {
+        if sessions[i].set_mute(false) {
+            undo.muted.remove(&sessions[i].id);
+        }
+    }
+    undo.volumes_back();
+    undo.save();
+    undo != before
 }
 
 impl Undo {
+    /// So laut soll die Sitzung sein, wenn das Programm insgesamt auf `volume` steht
+    fn of(&self, app: &str, session: &str, volume: f32) -> f32 {
+        (volume * self.apart.get(app).and_then(|a| a.get(session)).copied().unwrap_or(1.0)).clamp(0.0, 1.0)
+    }
+
+    /// Merkt sich ein Programm. Es zaehlt die Sitzung, die gerade spielt, nicht irgendeine alte.
+    fn remember(&mut self, app: &str, sessions: &[(&str, bool, f32)]) {
+        if self.volumes.contains_key(app) {
+            return;
+        }
+        let Some((_, _, normal)) = sessions.iter().find(|s| s.1).or(sessions.first()).copied() else { return };
+        let apart: BTreeMap<String, f32> = sessions.iter().filter(|s| normal > 0.01 && (s.2 - normal).abs() > 0.01).map(|s| (s.0.to_string(), s.2 / normal)).collect();
+        self.volumes.insert(app.into(), Ducked { normal, factor: 1.0 });
+        if apart.is_empty() { drop(self.apart.remove(app)) } else { drop(self.apart.insert(app.into(), apart)) }
+    }
+
+    fn volumes_back(&mut self) {
+        let sessions = platform::sessions(false);
+        for (app, ducked) in std::mem::take(&mut self.volumes) {
+            let mut found = false;
+            for s in sessions.iter().filter(|s| same(&s.app, &app)) {
+                found |= s.set_volume(self.of(&app, &s.id, ducked.normal));
+            }
+            if found {
+                self.apart.remove(&app);
+            } else {
+                self.volumes.insert(app, ducked); // Programm ist zu, spaeter nachholen
+            }
+        }
+    }
+
     fn load() -> Self {
         std::fs::read_to_string(file("undo.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
@@ -373,6 +431,7 @@ impl Engine {
     /// Merkt sich, dass der Nutzer selbst geregelt hat, waehrend eine Regel wirkt.
     fn user_set(&mut self, app: &str, volume: f32) {
         let app = config::voice_app(app);
+        self.undo.apart.remove(&app); // ab jetzt gilt ueberall dieselbe
         let Some(ducked) = self.undo.volumes.get_mut(&app) else { return };
         let mut shared = lock(&self.state);
         let Shared { config, live } = &mut *shared;
@@ -520,13 +579,13 @@ impl Engine {
         self.mixed = Instant::now();
         let sessions = platform::sessions(false);
         for app in wanted.keys() {
-            if let Some(s) = sessions.iter().find(|s| same(&s.app, app)) {
-                self.undo.volumes.entry(app.clone()).or_insert(Ducked { normal: s.volume, factor: 1.0 });
-            }
+            let all: Vec<_> = sessions.iter().filter(|s| same(&s.app, app)).map(|s| (s.id.as_str(), s.active, s.volume)).collect();
+            self.undo.remember(app, &all);
         }
         let before = self.undo.clone();
         self.undo.save(); // zuerst merken, dann aendern
-        self.undo.volumes.retain(|app, ducked| {
+        let mut volumes = std::mem::take(&mut self.undo.volumes);
+        volumes.retain(|app, ducked| {
             let target = target(app, ducked);
             let seconds = elapsed.as_secs_f32().min(0.1);
             if calm {
@@ -537,12 +596,15 @@ impl Engine {
             let mut found = false;
             for s in sessions.iter().filter(|s| same(&s.app, app)) {
                 // auch neue Sitzungen desselben Programms angleichen
-                found |= (s.volume - ducked.volume()).abs() < 0.004 || s.set_volume(ducked.volume());
+                let volume = self.undo.of(app, &s.id, ducked.volume());
+                found |= (s.volume - volume).abs() < 0.004 || s.set_volume(volume);
             }
             // beim Zuschauen bleibt der Eintrag, sonst gaelte jede Aenderung als normale Lautstaerke
             let watching = full.is_some() && *app == self.player;
             !(found && target == 1.0 && ducked.factor == 1.0 && !watching)
         });
+        self.undo.apart.retain(|app, _| volumes.contains_key(app));
+        self.undo.volumes = volumes;
         if self.undo != before && self.undo.volumes.values().all(|d| d.factor == 1.0) {
             self.undo.save();
         }
@@ -664,16 +726,7 @@ impl Engine {
     /// Alles zurueckstellen, was wir veraendert haben.
     fn restore(&mut self) {
         self.mute(&Config::default(), false);
-        let volumes = std::mem::take(&mut self.undo.volumes);
-        for (app, ducked) in volumes {
-            let mut found = false;
-            for s in platform::sessions(false).iter().filter(|s| same(&s.app, &app)) {
-                found |= s.set_volume(ducked.normal);
-            }
-            if !found {
-                self.undo.volumes.insert(app, ducked); // Programm ist zu, spaeter nachholen
-            }
-        }
+        self.undo.volumes_back();
         self.undo.save();
         if self.music.paused_by_us {
             self.media.set_playing(&self.player, true);
@@ -789,6 +842,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         let mut s = lock(&state);
         s.live.port_busy = port_busy;
         s.live.cs2_ready = gsi::installed(&token);
+        s.live.cs2_found = gsi::folder().is_some();
         if gsi::refresh(&token) {
             s.toast(tr("CS2 connection updated. Restart CS2 once", "CS2-Verbindung erneuert. Bitte CS2 einmal neu starten"));
         }
@@ -847,8 +901,11 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
     }));
     engine.restore();
     let mut s = lock(&state);
+    // sonst blieben die Musikkits in CS2 auch ohne diese App stumm
+    let _ = cs2_music::give_back(&mut s.config.cs2_kits_saved);
     let _ = s.config.save();
     s.live.stopped = result.is_err();
+    ENDED.store(true, Ordering::Release);
 }
 
 impl Engine {
@@ -927,7 +984,7 @@ impl Engine {
 
             let (config, capturing, quit) = {
                 let s = lock(&state);
-                (s.config.clone(), matches!(s.live.capture, Capture::Waiting(_)), s.live.quit)
+                (s.config.clone(), matches!(s.live.capture, Capture::Waiting(_)), s.live.quit || ENDING.load(Ordering::Relaxed))
             };
             if quit {
                 return;
@@ -1047,7 +1104,7 @@ impl Engine {
                 if (kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
-                    let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player));
+                    let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player), apps.iter().any(|a| a.app == "cs2"));
                     let unloaded = kits_off && result.is_ok() && cs2_music::loaded_at_start() == Some(false);
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();
@@ -1105,5 +1162,27 @@ impl Engine {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::*;
+
+    #[test]
+    fn a_player_on_two_devices_keeps_both_volumes() {
+        let mut undo = Undo::default();
+        // eine alte Sitzung auf den Boxen, gehoert wird das Headset
+        undo.remember("spotify", &[("speakers", false, 1.0), ("headset", true, 0.3)]);
+        assert_eq!(undo.volumes["spotify"].normal, 0.3, "what plays counts");
+        assert!((undo.of("spotify", "headset", 0.3 * 0.4) - 0.12).abs() < 1e-4, "never louder than before");
+        assert!((undo.of("spotify", "headset", 0.3) - 0.3).abs() < 1e-4 && (undo.of("spotify", "speakers", 0.3) - 1.0).abs() < 1e-4, "both back");
+        assert_eq!(undo.of("spotify", "new session", 0.12), 0.12);
+    }
+
+    #[test]
+    fn the_file_of_an_older_version_still_counts() {
+        let undo: Undo = serde_json::from_str(r#"{"muted":["a"],"volumes":{"spotify":{"normal":0.8,"factor":0.2}}}"#).unwrap();
+        assert_eq!((undo.muted.len(), undo.volumes["spotify"].normal), (1, 0.8));
     }
 }

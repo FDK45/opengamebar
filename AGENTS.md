@@ -37,6 +37,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb overlay set <part> <off\|events\|always>` | When a part is shown |
 | `ogb overlay move <part> <position>` | Order, starting at 1 |
 | `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
+| `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same |
 | `ogb disconnect-cs2` | Removes that file again; uninstalling does this by itself |
 
 ### Settings

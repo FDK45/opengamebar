@@ -34,7 +34,8 @@ fn is_zero(value: &str) -> bool {
 
 /// Bestimmt den Inhalt der Config-Datei und merkt sich in `saved`, was der Nutzer eingestellt hatte.
 /// `ours`: Die Datei war bisher nicht leer, Nullen in CS2 stammen also vermutlich von ihr.
-fn plan(current: &Volumes, saved: &mut Volumes, off: bool, ours: bool) -> String {
+/// `running`: CS2 speichert erst beim Beenden, bis dahin sagt `current` nichts ueber unsere Nullen.
+fn plan(current: &Volumes, saved: &mut Volumes, off: bool, ours: bool, running: bool) -> String {
     if current.values().any(|v| !is_zero(v)) {
         if !ours {
             saved.clear();
@@ -50,7 +51,7 @@ fn plan(current: &Volumes, saved: &mut Volumes, off: bool, ours: bool) -> String
     let still_silent = |(name, value): (&String, &String)| !is_zero(value) && current.get(name).is_some_and(|v| is_zero(v));
     if off && !saved.is_empty() {
         saved.keys().map(|name| line((name, "0"))).collect()
-    } else if !off && ours && saved.iter().any(still_silent) {
+    } else if !off && ours && !saved.is_empty() && (running || saved.iter().any(still_silent)) {
         saved.iter().map(|(name, value)| line((name, value))).collect()
     } else {
         EMPTY.into()
@@ -89,16 +90,24 @@ fn launch_options(vdf: &str) -> &str {
 }
 
 /// Bringt die Datei auf den neuen Stand. `off` = Musikkits sollen beim naechsten Laden stumm sein.
-pub fn update(saved: &mut Volumes, off: bool) -> Result<(), String> {
+pub fn update(saved: &mut Volumes, off: bool, running: bool) -> Result<(), String> {
     let folder = crate::gsi::folder().ok_or(crate::i18n::tr("CS2 was not found", "CS2 wurde nicht gefunden"))?;
     let current = read(&crate::cs2_keys::settings("cs2_machine_convars.vcfg"));
     let path = folder.join(FILE);
     let old = std::fs::read_to_string(&path).ok();
-    let text = plan(&current, saved, off, old.as_ref().is_some_and(|t| t != EMPTY));
+    let text = plan(&current, saved, off, old.as_ref().is_some_and(|t| t != EMPTY), running);
     if old.as_deref() != Some(&text) {
         std::fs::write(path, text).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Beim Beenden der App: Die Musikkits sollen ohne sie wieder zu hoeren sein.
+pub fn give_back(saved: &mut Volumes) -> Result<(), String> {
+    if saved.is_empty() {
+        return Ok(());
+    }
+    update(saved, false, crate::platform::sessions(false).iter().any(|s| s.app == "cs2"))
 }
 
 #[cfg(test)]
@@ -118,36 +127,47 @@ mod tests {
     fn aus_und_wieder_zurueck() {
         let mut saved = Volumes::new();
         let loud = read(LOUD);
-        let off = plan(&loud, &mut saved, true, false);
+        let off = plan(&loud, &mut saved, true, false, false);
         assert!(off.contains("snd_mvp_volume \"0\"\n") && !off.contains("tensecond"));
         // CS2 hat die Nullen uebernommen und gespeichert
         let silent = loud.keys().map(|k| (k.clone(), "0.000000".to_string())).collect();
-        assert_eq!(plan(&silent, &mut saved, true, true), off);
-        assert!(plan(&silent, &mut saved, false, true).contains("snd_mvp_volume \"0.16\"\n"));
+        assert_eq!(plan(&silent, &mut saved, true, true, false), off);
+        assert!(plan(&silent, &mut saved, false, true, false).contains("snd_mvp_volume \"0.16\"\n"));
         // alles wieder hoerbar: eigene Aenderungen im Spiel nicht mehr ueberschreiben
-        assert_eq!(plan(&loud, &mut saved, false, true), EMPTY);
+        assert_eq!(plan(&loud, &mut saved, false, true, false), EMPTY);
+    }
+
+    #[test]
+    fn switched_off_while_cs2_runs() {
+        // CS2 hat die Nullen geladen, sie aber noch nicht gespeichert
+        let (mut saved, loud) = (Volumes::new(), read(LOUD));
+        plan(&loud, &mut saved, true, false, true);
+        assert!(plan(&loud, &mut saved, false, true, true).contains("snd_mvp_volume \"0.16\"\n"), "must not forget the old volumes yet");
+        let silent = loud.keys().map(|k| (k.clone(), "0".to_string())).collect();
+        assert!(plan(&silent, &mut saved, false, true, false).contains("snd_mvp_volume \"0.16\"\n"));
+        assert_eq!(plan(&loud, &mut saved, false, true, false), EMPTY);
     }
 
     #[test]
     fn wer_ohnehin_alles_stumm_hat_behaelt_das() {
         let mut saved = Volumes::new();
         let silent = Volumes::from([("snd_mvp_volume".into(), "0".into())]);
-        assert_eq!(plan(&silent, &mut saved, false, false), EMPTY);
-        assert_eq!(plan(&silent, &mut saved, true, false), EMPTY);
+        assert_eq!(plan(&silent, &mut saved, false, false, false), EMPTY);
+        assert_eq!(plan(&silent, &mut saved, true, false, false), EMPTY);
     }
 
     #[test]
     fn one_volume_changed_in_game_keeps_the_others() {
         let volumes = |mvp: &str, end: &str| Volumes::from([("snd_mvp_volume".to_string(), mvp.to_string()), ("snd_roundend_volume".to_string(), end.to_string())]);
         let mut saved = Volumes::new();
-        plan(&volumes("0.16", "0.2"), &mut saved, true, false);
+        plan(&volumes("0.16", "0.2"), &mut saved, true, false, false);
         // alles stumm, dann stellt der Nutzer im Spiel nur die MVP-Musik an
-        plan(&volumes("0.5", "0"), &mut saved, true, true);
+        plan(&volumes("0.5", "0"), &mut saved, true, true, false);
         assert_eq!(saved, volumes("0.5", "0.2"));
-        let back = plan(&volumes("0.5", "0"), &mut saved, false, true);
+        let back = plan(&volumes("0.5", "0"), &mut saved, false, true, false);
         assert!(back.contains("snd_mvp_volume \"0.5\"\n") && back.contains("snd_roundend_volume \"0.2\"\n"), "{back}");
         // ohne uns stummgestellt ist sein Wunsch
-        assert_eq!(plan(&volumes("0.5", "0"), &mut saved, false, false), EMPTY);
+        assert_eq!(plan(&volumes("0.5", "0"), &mut saved, false, false, false), EMPTY);
         assert_eq!(saved, volumes("0.5", "0"));
     }
 

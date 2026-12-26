@@ -78,6 +78,7 @@ Filename: "{app}\opengamebar.exe"; Description: "{cm:LaunchProgram,OpenGameBar}"
 Filename: "{app}\opengamebar.exe"; Parameters: "--tray"; Flags: nowait; Check: RestartQuietly
 
 [UninstallRun]
+Filename: "{app}\ogb.exe"; Parameters: "restore"; Flags: runhidden; RunOnceId: "restore"
 Filename: "{app}\ogb.exe"; Parameters: "disconnect-cs2"; Flags: runhidden; RunOnceId: "cs2"
 
 [UninstallDelete]

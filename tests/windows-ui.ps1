@@ -15,6 +15,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
   public struct Limits { public int A, B, C, D, E, F, MinWidth, MinHeight, MaxWidth, MaxHeight; }
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, ref Limits l);
+  [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr Ask(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
 }
@@ -126,7 +127,12 @@ Test-That 'and the game keeps the focus all the time' { -not $stolen }
 $game.Close()
 [void][Win]::PostMessage((Get-Tray), 0x8001, 0, 0x202)
 Test-That 'a click on the icon opens it' { Test-Shown (Get-Main) }
-[void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)
+# what Windows sends on shutdown; the process may be gone as soon as this returns
+$tray = Get-Tray
+Test-That 'agrees to a shutdown' { [Win]::Ask($tray, 0x11, 0, 0) -eq 1 }
+$took = Measure-Command { [void][Win]::Ask($tray, 0x16, 1, 0) }
+"        put everything back in $([int]$took.TotalMilliseconds) ms"
+Test-That 'puts everything back before the shutdown goes on' { $took.TotalSeconds -lt 3 }
 Test-That 'quits cleanly' { $quiet.HasExited -and $quiet.ExitCode -eq 0 }
 if (-not $quiet.HasExited) { $quiet.Kill() }
 if (-not $process.HasExited) { $process.Kill() }

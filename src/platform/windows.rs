@@ -590,6 +590,16 @@ pub fn glass(title: &str) -> bool {
     }
 }
 
+/// Unsichtbar, auch wenn das Fenster als offen gilt
+pub fn cloak(title: &str, on: bool) {
+    use windows::Win32::Graphics::Dwm::*;
+    unsafe {
+        if let Ok(window) = FindWindowW(None, &HSTRING::from(title)) {
+            let _ = DwmSetWindowAttribute(window, DWMWA_CLOAK, &(on as u32) as *const u32 as *const _, 4);
+        }
+    }
+}
+
 /// Windows 11 zeichnet jedem Fenster Rand, Schatten und runde Ecken, auch einem durchsichtigen.
 /// Beim Overlay saehe man dadurch einen leeren Kasten.
 pub fn no_frame(title: &str) {

@@ -77,7 +77,7 @@ Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
 
-Rule triggers: `Playing` (the player is alive or otherwise active), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user). The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. The app `music` means the player set in `music_player`; only that can be paused.
+Rule triggers: `Playing` (the player is alive or otherwise active), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user). The app `game` means whatever game is running. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
 Presets, from the player's view: `Standard` music quieter in the round and when someone talks (default). `Focus` music pauses while alive. `Relaxed` music slightly quieter in the round. `Friends` music quieter whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
 

@@ -114,16 +114,23 @@ pub fn sha256(file: &Path) -> Option<String> {
     text.split_whitespace().find(|w| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_lowercase)
 }
 
+/// Platz fuer die alte Fassung einer Datei. Laeuft die noch, ist sie gesperrt und der naechste Name dran.
+fn spare(app: &Path, name: &str) -> PathBuf {
+    let mut names = OLD.iter().map(|end| app.join(format!("{name}{end}")));
+    names.find(|old| !old.exists() || std::fs::remove_file(old).is_ok()).unwrap_or_else(|| app.join(format!("{name}{}", OLD[0])))
+}
+
+const OLD: [&str; 4] = [".old", ".old1", ".old2", ".old3"];
+
 /// Tauscht die Dateien aus. Geht etwas schief, ist danach alles wie vorher.
 /// Laufende Programme lassen sich umbenennen, aber nicht ueberschreiben.
 fn swap(new: &Path, app: &Path) -> std::io::Result<()> {
     let mut done: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
     for name in FILES.iter().filter(|n| new.join(n).is_file()) {
-        let (target, old) = (app.join(name), app.join(format!("{name}.old")));
+        let (target, old) = (app.join(name), spare(app, name));
         let had = target.exists();
         let step = || {
             if had {
-                let _ = std::fs::remove_file(&old);
                 std::fs::rename(&target, &old)?;
             }
             std::fs::rename(new.join(name), &target).inspect_err(|_| {
@@ -153,7 +160,9 @@ fn app_folder() -> Result<PathBuf, String> {
 /// Raeumt auf, was der letzte Austausch uebrig gelassen hat.
 fn clean(app: &Path) {
     for name in FILES {
-        let _ = std::fs::remove_file(app.join(format!("{name}.old")));
+        for end in OLD {
+            let _ = std::fs::remove_file(app.join(format!("{name}{end}")));
+        }
     }
 }
 
@@ -198,10 +207,19 @@ impl Drop for Work {
     }
 }
 
+/// Liegt diese oder eine neuere Fassung schon da und wartet nur auf den Neustart?
+fn waiting(answer: &str, tag: &str) -> bool {
+    let there = serde_json::from_str::<Value>(answer).ok().and_then(|v| version(v["version"].as_str()?));
+    there.is_some_and(|there| Some(there) >= version(tag))
+}
+
 /// Sucht, laedt, prueft und tauscht aus. Liefert die neue Version.
 pub fn install() -> Result<Option<String>, String> {
     let Some(package) = newest(&releases()?, CURRENT) else { return Ok(None) };
     let app = app_folder()?;
+    if waiting(&output(tool_at(&app.join(format!("ogb{}", std::env::consts::EXE_SUFFIX))).arg("version")).unwrap_or_default(), &package.tag) {
+        return Ok(Some(package.tag));
+    }
     let work = Work::new(&app)?;
     let file = download(&package, &work.0)?;
     install_file(&file, &package.tag, &package.sha256, &app)?;
@@ -311,9 +329,27 @@ mod tests {
         std::fs::write(app.join("new/README.md"), "neu").unwrap();
         // laesst sich nicht wegraeumen, der Austausch scheitert also mittendrin
         std::fs::create_dir_all(app.join("README.md")).unwrap();
-        std::fs::create_dir_all(app.join("README.md.old/voll")).unwrap();
+        for end in OLD {
+            std::fs::create_dir_all(app.join(format!("README.md{end}/voll"))).unwrap();
+        }
         assert!(swap(&app.join("new"), &app).is_err());
         assert_eq!(std::fs::read_to_string(app.join("ogb")).unwrap(), "alt");
+        std::fs::remove_dir_all(app).unwrap();
+    }
+
+    #[test]
+    fn noch_einmal_suchen_vor_dem_neustart_ist_kein_fehler() {
+        assert!(waiting(r#"{"version":"0.2.0"}"#, "v0.2.0") && waiting(r#"{"version":"0.10.0"}"#, "v0.9.0"));
+        assert!(!waiting(r#"{"version":"0.1.0"}"#, "v0.2.0") && !waiting("", "v0.2.0"));
+        // die alte Fassung laeuft noch und laesst sich nicht wegraeumen
+        let app = folder("again");
+        std::fs::write(app.join("ogb"), "0.2").unwrap();
+        std::fs::create_dir_all(app.join("ogb.old/gesperrt")).unwrap();
+        std::fs::write(app.join("new/ogb"), "0.3").unwrap();
+        swap(&app.join("new"), &app).unwrap();
+        assert_eq!(std::fs::read_to_string(app.join("ogb")).unwrap(), "0.3");
+        clean(&app);
+        assert!(!app.join("ogb.old1").exists());
         std::fs::remove_dir_all(app).unwrap();
     }
 

@@ -15,6 +15,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
   public struct Limits { public int A, B, C, D, E, F, MinWidth, MinHeight, MaxWidth, MaxHeight; }
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, ref Limits l);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
 }
 '@
@@ -30,7 +31,10 @@ function Test-That($name, [scriptblock]$ok) {
 function Get-Main { [Win]::FindWindow([NullString]::Value, 'OpenGameBar') }
 function Get-Tray { [Win]::FindWindow('OpenGameBarTray', [NullString]::Value) }
 function Get-Overlay { [Win]::FindWindow([NullString]::Value, 'OpenGameBar Overlay') }
-function Test-Shown($window) { $window -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($window) }
+function Test-Shown($window) {
+  $cloaked = 0; [void][Win]::DwmGetWindowAttribute($window, 14, [ref]$cloaked, 4)
+  $window -ne [IntPtr]::Zero -and $cloaked -eq 0 -and [Win]::IsWindowVisible($window)
+}
 function Get-Picture($name) {
   $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   $picture = [Drawing.Bitmap]::new($area.Width, $area.Height)
@@ -94,6 +98,26 @@ $game.Close()
 [void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)
 Test-That 'quits cleanly while hidden' { $process.HasExited }
 Test-That 'without an error' { $process.ExitCode -eq 0 }
+
+# started with Windows: only the icon, no window
+$game = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; WindowState = 'Maximized'; BackColor = 'White'; Text = 'Game' }
+$game.Show(); $game.Activate(); [Windows.Forms.Application]::DoEvents(); Start-Sleep 1
+$front = [Win]::GetForegroundWindow()
+if ($front -ne $game.Handle) { "        note: the game window did not get the focus" }
+# without a console of its own, which would take the focus and only exists in this debug build
+$quiet = Start-Process $app -ArgumentList '--tray' -PassThru -NoNewWindow; $null = $quiet.Handle
+Test-That 'the tray icon is there after a quiet start' { (Get-Tray) -ne [IntPtr]::Zero }
+$seen = $false; $stolen = $false
+foreach ($i in 1..60) { if (Test-Shown (Get-Main)) { $seen = $true }; if ([Win]::GetForegroundWindow() -ne $front) { $stolen = $true }; [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+Test-That 'and no window appears' { -not $seen }
+Test-That 'it is really hidden, not only invisible' { -not [Win]::IsWindowVisible((Get-Main)) }
+Test-That 'and the game keeps the focus all the time' { -not $stolen }
+$game.Close()
+[void][Win]::PostMessage((Get-Tray), 0x8001, 0, 0x202)
+Test-That 'a click on the icon opens it' { Test-Shown (Get-Main) }
+[void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)
+Test-That 'quits cleanly' { $quiet.HasExited -and $quiet.ExitCode -eq 0 }
+if (-not $quiet.HasExited) { $quiet.Kill() }
 if (-not $process.HasExited) { $process.Kill() }
 Get-Content $log
 Remove-Item -Recurse -Force $env:OPENGAMEBAR_DIR

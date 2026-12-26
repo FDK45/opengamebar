@@ -211,10 +211,11 @@ impl Preset {
     pub fn rules(self) -> Vec<Rule> {
         let music = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
         match self {
-            Preset::Standard => vec![music(When::Playing, 40), music(When::AnyoneTalks, 40)],
-            Preset::Focus => vec![music(When::Playing, 0), music(When::AnyoneTalks, 40)],
+            // beim Sprechen noch leiser, sonst merkt man es in der Runde nicht
+            Preset::Standard => vec![music(When::Playing, 40), music(When::AnyoneTalks, 20)],
+            Preset::Focus => vec![music(When::Playing, 0), music(When::AnyoneTalks, 20)],
             Preset::Relaxed => vec![music(When::Playing, 65)],
-            Preset::Friends => vec![music(When::AnyoneTalks, 30)],
+            Preset::Friends => vec![music(When::AnyoneTalks, 20)],
         }
     }
 }
@@ -368,7 +369,7 @@ impl Default for Config {
         // Das Lautstaerkerad braucht einen Tastatur-Hook. Der soll nicht ungefragt laufen.
         let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
-            version: 2,
+            version: 3,
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
@@ -441,8 +442,24 @@ impl Config {
             // eine selbst gewaehlte Sprachtaste bleibt gueltig
             config.voice_from_game = config.voice == Config::default().voice;
         }
-        config.version = 2;
+        if config.version < 3 {
+            config.lower_talk_rules();
+        }
+        config.version = 3;
         Some(config)
+    }
+
+    /// 0.2.0 machte die Musik beim Sprechen nur so leise wie in der Runde. Unveraenderte Vorgaben ziehen mit.
+    fn lower_talk_rules(&mut self) {
+        for rules in std::iter::once(&mut self.rules).chain(self.game_rules.values_mut()) {
+            for (preset, talk) in [(Preset::Standard, 40), (Preset::Focus, 40), (Preset::Friends, 30)] {
+                let mut before = preset.rules();
+                before.iter_mut().filter(|r| r.when == When::AnyoneTalks).for_each(|r| r.percent = talk);
+                if *rules == before {
+                    *rules = preset.rules();
+                }
+            }
+        }
     }
 
     /// Bis 0.1.0 hatten die Vorgaben eigene Regeln fuer andere und fuer einen selbst. Wer sie nie
@@ -523,6 +540,10 @@ impl Config {
     /// Die Regeln, die gerade gelten: eigene des Spiels oder die allgemeinen
     pub fn rules_for(&self, game: Option<&str>) -> &[Rule] {
         game.and_then(|g| self.game_rules.get(g)).unwrap_or(&self.rules)
+    }
+
+    pub fn rules_for_mut(&mut self, game: Option<&str>) -> &mut [Rule] {
+        game.and_then(|g| self.game_rules.get_mut(g)).unwrap_or(&mut self.rules)
     }
 
     pub fn set_game(&mut self, app: &str, is_game: bool) {
@@ -671,6 +692,9 @@ mod tests {
         let rule = |when: &str, percent: u8| format!(r#"{{"enabled": true, "when": "{when}", "app": "spotify", "percent": {percent}, "only": "Anytime"}}"#);
         let load = |version: u32, a: String, b: String| Config::from_json(&format!(r#"{{"version": {version}, "rules": [{a}, {b}]}}"#)).unwrap().rules;
         assert_eq!(load(1, rule("Playing", 40), rule("SomeoneTalks", 40)), Preset::Standard.rules());
+        assert_eq!(load(2, rule("Playing", 40), rule("AnyoneTalks", 40)), Preset::Standard.rules());
+        assert_eq!(load(2, rule("Playing", 40), rule("AnyoneTalks", 45))[1].percent, 45, "own values stay");
+        assert_eq!(load(3, rule("Playing", 40), rule("AnyoneTalks", 40))[1].percent, 40);
         assert_eq!(load(1, rule("SomeoneTalks", 30), rule("ITalk", 30)), Preset::Friends.rules());
         assert_eq!(load(1, rule("Playing", 40), rule("SomeoneTalks", 50))[1].when, When::SomeoneTalks, "eigene Werte bleiben");
         assert_eq!(load(2, rule("Playing", 40), rule("SomeoneTalks", 40))[1].when, When::SomeoneTalks, "getrennt gewollt bleibt getrennt");

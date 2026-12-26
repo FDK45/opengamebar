@@ -61,6 +61,18 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
     result
 }
 
+/// Stellt die Regeln, die gerade fuer eines der Programme `apps` gelten, so ein, dass `percent` herauskommt.
+pub fn retune(rules: &mut [Rule], now: &Situation, apps: &[&str], percent: u8) {
+    let applies = |r: &Rule| r.percent > 0 && mix(std::slice::from_ref(r), now).keys().any(|a| apps.contains(&a.as_str()));
+    let Some(quietest) = rules.iter().filter(|r| applies(r)).map(|r| r.percent).min() else { return };
+    // lauter: keine darf mehr leiser sein; leiser: es genuegt die, die sich durchsetzt
+    for rule in rules.iter_mut().filter(|r| applies(r)) {
+        if if percent > quietest { rule.percent < percent } else { rule.percent == quietest } {
+            rule.percent = percent;
+        }
+    }
+}
+
 /// Warum ein Programm gerade leiser ist: der Ausloeser der Regel, die sich durchgesetzt hat.
 /// Statt der gemeinsamen Sprech-Regel kommt die genaue Antwort, wer spricht.
 pub fn reason(rules: &[Rule], now: &Situation, app: &str) -> Option<When> {
@@ -127,9 +139,21 @@ impl Ducked {
         (self.normal * self.factor).clamp(0.0, 1.0)
     }
 
-    /// Der Nutzer regelt selbst nach, waehrend es leiser ist: Das gilt auch fuer danach.
-    pub fn user_set(&mut self, volume: f32) {
-        self.normal = (volume / self.factor.max(0.05)).clamp(0.0, 1.0);
+    /// Der Nutzer regelt selbst. Was er einstellt, gilt sofort und bleibt.
+    /// Waehrend eine Regel wirkt, stellt er damit deren Staerke ein (Ergebnis: neue Prozent der
+    /// Regel); danach ist es wieder so laut wie zuvor. Ohne Regel gilt es als normale Lautstaerke.
+    pub fn user_set(&mut self, volume: f32, ruled: bool) -> Option<u8> {
+        let louder = volume > self.volume();
+        if ruled {
+            self.normal = self.normal.max(volume);
+            let percent = (volume / self.normal.max(0.01) * 100.0).round().clamp(5.0, 100.0) as u8;
+            self.factor = percent as f32 / 100.0;
+            return Some(percent);
+        }
+        // auf dem Weg zurueck nach oben: lauter stellen darf das Ziel nicht senken
+        self.normal = if louder { self.normal.max(volume) } else { volume };
+        self.factor = if self.normal > 0.0 { volume / self.normal } else { 1.0 };
+        None
     }
 }
 
@@ -224,8 +248,8 @@ mod tests {
         let rules = crate::config::Preset::Standard.rules();
         let music = |now: &Situation| (mix(&rules, now).get("music").copied(), reason(&rules, now, "music"));
         assert_eq!(music(&Situation::default()), (None, None));
-        assert_eq!(music(&Situation { i_talk: true, ..Default::default() }), (Some(40), Some(When::ITalk)));
-        assert_eq!(music(&Situation { someone_talks: true, ..Default::default() }), (Some(40), Some(When::SomeoneTalks)));
+        assert_eq!(music(&Situation { i_talk: true, ..Default::default() }), (Some(20), Some(When::ITalk)));
+        assert_eq!(music(&Situation { someone_talks: true, ..Default::default() }), (Some(20), Some(When::SomeoneTalks)));
         assert_eq!(music(&Situation { playing: true, ..Default::default() }), (Some(40), Some(When::Playing)));
     }
 
@@ -273,10 +297,52 @@ mod tests {
         assert!(d.factor < 1.0 && d.factor > 0.5);
         (0..10).for_each(|_| d.step(0.5, 0.05));
         assert_eq!((d.factor, d.volume()), (0.5, 0.4));
-        d.user_set(0.3);
-        assert!((d.normal - 0.6).abs() < 1e-6);
+        // waehrend die Regel wirkt, aendert man ihre Staerke, nicht die normale Lautstaerke
+        assert_eq!(d.user_set(0.2, true), Some(25));
+        assert!((d.normal - 0.8).abs() < 1e-6 && (d.volume() - 0.2).abs() < 1e-6);
         (0..20).for_each(|_| d.step(1.0, 0.05));
-        assert!((d.volume() - 0.6).abs() < 1e-6);
+        assert!((d.volume() - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn louder_stays_louder_while_a_rule_lowers_the_music() {
+        // reported by a user: normal volume at 100 %, rule at 40 %, every step up jumped back
+        let mut d = Ducked { normal: 1.0, factor: 0.4 };
+        assert_eq!(d.user_set(0.5, true), Some(50));
+        assert!((d.volume() - 0.5).abs() < 1e-6 && d.normal == 1.0);
+        let mut d = Ducked { normal: 0.5, factor: 0.4 };
+        assert_eq!(d.user_set(0.9, true), Some(100));
+        assert!((d.volume() - 0.9).abs() < 1e-6, "even above the former normal volume");
+        // the rule just ended and the volume is on its way back to 100 %
+        let mut d = Ducked { normal: 1.0, factor: 0.6 };
+        assert_eq!(d.user_set(0.65, false), None);
+        assert!((d.volume() - 0.65).abs() < 1e-6 && d.normal == 1.0);
+        d.user_set(0.3, false);
+        assert_eq!((d.normal, d.volume()), (0.3, 0.3));
+        d.user_set(0.0, false);
+        assert_eq!(d.volume(), 0.0);
+    }
+
+    #[test]
+    fn turning_the_volume_changes_the_rules_that_apply() {
+        let rules = || vec![on(When::Playing, "music", 40, Only::Anytime), on(When::AnyoneTalks, "music", 20, Only::Anytime), on(When::Playing, "discord", 50, Only::Anytime)];
+        let percents = |r: &[Rule]| r.iter().map(|r| r.percent).collect::<Vec<_>>();
+        let both = Situation { playing: true, i_talk: true, ..Default::default() };
+        let mut r = rules();
+        retune(&mut r, &both, &["spotify", "music"], 60);
+        assert_eq!(percents(&r), [60, 60, 50], "louder: no rule may pull it back");
+        let mut r = rules();
+        retune(&mut r, &both, &["spotify", "music"], 30);
+        assert_eq!(percents(&r), [40, 30, 50]);
+        let mut r = rules();
+        retune(&mut r, &both, &["spotify", "music"], 10);
+        assert_eq!(percents(&r), [40, 10, 50]);
+        let mut r = rules();
+        retune(&mut r, &Situation { playing: true, ..Default::default() }, &["spotify", "music"], 60);
+        assert_eq!(percents(&r), [60, 20, 50]);
+        let mut pause = vec![on(When::Playing, "music", 0, Only::Anytime)];
+        retune(&mut pause, &both, &["music"], 60);
+        assert_eq!(pause[0].percent, 0, "a pause stays a pause");
     }
 
     #[test]

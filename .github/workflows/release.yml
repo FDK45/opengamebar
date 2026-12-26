@@ -72,7 +72,7 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/download-artifact@v8
-        with: { path: out, merge-multiple: true }
+        with: { path: out, pattern: "*-x64", merge-multiple: true }
       - run: |
           cd out && sha256sum --check *.sha256 && [ "$(ls | wc -l)" = 4 ]
           gh release upload "$TAG" * --clobber

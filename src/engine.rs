@@ -312,10 +312,19 @@ impl Engine {
 
     /// Merkt sich, dass der Nutzer selbst geregelt hat, waehrend eine Regel wirkt.
     fn user_set(&mut self, app: &str, volume: f32) {
-        if let Some(ducked) = self.undo.volumes.get_mut(&config::voice_app(app)) {
-            ducked.user_set(volume);
-            self.undo.save();
+        let app = config::voice_app(app);
+        let Some(ducked) = self.undo.volumes.get_mut(&app) else { return };
+        let mut shared = lock(&self.state);
+        let Shared { config, live } = &mut *shared;
+        let now = &live.situation;
+        let game = now.game.as_deref().filter(|_| now.in_game || now.playing);
+        let names: &[&str] = if app == config.music_player { &[&app, MUSIC] } else { &[&app] };
+        let ruled = config.auto_mix && mix(config.rules_for(game), now).iter().any(|(a, percent)| *percent > 0 && names.contains(&a.as_str()));
+        if let Some(percent) = ducked.user_set(volume, ruled) {
+            rules::retune(config.rules_for_mut(game), now, names, percent);
         }
+        drop(shared);
+        self.undo.save();
     }
 
     /// Spricht im Voice-Chat jemand? Gemessen am Ausschlag des Programms, deshalb mit jedem Client.

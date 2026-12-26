@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.5](https://github.com/FDK45/opengamebar/compare/v0.5.4...v0.5.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* dying in deathmatch no longer makes the music jump ([#25](https://github.com/FDK45/opengamebar/issues/25)) ([87c1235](https://github.com/FDK45/opengamebar/commit/87c1235ab14b5cfddb645d2a5acd89143aebfcf4))
+
 ## [0.5.4](https://github.com/FDK45/opengamebar/compare/v0.5.3...v0.5.4) (2026-12-26)
 
 

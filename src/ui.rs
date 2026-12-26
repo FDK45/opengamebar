@@ -103,6 +103,7 @@ pub fn run() -> eframe::Result {
     // der Ordner kann umgezogen sein; Tests und Entwicklung lassen das Startmenue in Ruhe
     if !cfg!(debug_assertions) && std::env::var_os("OPENGAMEBAR_DIR").is_none() {
         platform::set_menu_entry(config.menu_entry);
+        platform::refresh_installed_version(crate::update::CURRENT);
     }
     let tray = std::env::args().any(|a| a == "--tray");
     let state: State = Arc::new(Mutex::new(Shared { config, live: Live::default() }));

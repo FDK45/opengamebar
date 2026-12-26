@@ -139,6 +139,23 @@ pub fn install(token: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Entfernt die Datei wieder, aber nur die eigene.
+pub fn uninstall(token: &str) -> Result<bool, String> {
+    match folder() {
+        Some(folder) if !token.is_empty() => remove_from(&folder, token).map_err(|e| e.to_string()),
+        _ => Ok(false),
+    }
+}
+
+fn remove_from(folder: &std::path::Path, token: &str) -> std::io::Result<bool> {
+    let path = folder.join(FILE);
+    let ours = std::fs::read_to_string(&path).is_ok_and(|t| t.contains(token));
+    if ours {
+        std::fs::remove_file(path)?;
+    }
+    Ok(ours)
+}
+
 fn text(token: &str) -> String {
     format!(
         "\"OpenGameBar\"\n{{\n    \"uri\"       \"http://127.0.0.1:{}\"\n    \"timeout\"   \"1.0\"\n    \"buffer\"    \"0.1\"\n    \"throttle\"  \"0.1\"\n    \"heartbeat\" \"10.0\"\n    \"auth\"\n    {{\n        \"token\" \"{token}\"\n    }}\n    \"data\"\n    {{\n        \"provider\"      \"1\"\n        \"map\"           \"1\"\n        \"round\"         \"1\"\n        \"player_id\"     \"1\"\n        \"player_state\"  \"1\"\n    }}\n}}\n",
@@ -159,6 +176,17 @@ mod tests {
             assert_eq!(r.game, "cs2");
             r.told.playing
         })
+    }
+
+    #[test]
+    fn only_our_own_file_is_removed() {
+        let folder = std::env::temp_dir().join(format!("ogb-gsi-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(FILE), text("mine")).unwrap();
+        assert!(!remove_from(&folder, "other").unwrap() && folder.join(FILE).exists());
+        assert!(remove_from(&folder, "mine").unwrap() && !folder.join(FILE).exists());
+        assert!(!remove_from(&folder, "mine").unwrap());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

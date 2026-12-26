@@ -4,6 +4,11 @@ This file is for AI agents: how to set OpenGameBar up for a user, and what to ke
 
 OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, music control, shortcuts, screenshots, recording, performance values, an in-game overlay, and rules that react to the game (Counter-Strike 2).
 
+## Install it
+
+- Windows: `OpenGameBar-v<version>-windows-x64-setup.exe` from the releases. For the current user, no administrator needed. Quiet: `/VERYSILENT /SUPPRESSMSGBOXES`, with `/TASKS=autostart` or `/TASKS=desktopicon` only if the user wants that. It takes over an unpacked version with its settings. Leave the task `cable` to the user: it installs the driver VB-CABLE by VB-Audio in a window of its own and needs a restart.
+- Linux: unpack `OpenGameBar-v<version>-linux-x64.tar.gz` and run `./install.sh`; `./install.sh --remove` uninstalls.
+
 ## Configure it with `ogb`
 
 `ogb` (`ogb.exe` on Windows) sits next to the app. It prints JSON to stdout. Errors go to stderr as `{"error": "..."}` with exit code 1 and say what is allowed. A running app picks up changes within a second. Never edit `config.json` by hand.
@@ -32,6 +37,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb overlay set <part> <off\|events\|always>` | When a part is shown |
 | `ogb overlay move <part> <position>` | Order, starting at 1 |
 | `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
+| `ogb disconnect-cs2` | Removes that file again; uninstalling does this by itself |
 
 ### Settings
 
@@ -53,7 +59,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `mute_all` | on, off | Mute every voice chat while that key is held, never the game or a recording program |
 | `mute_apps` | `ogb mute` | Only these voice chats instead of all |
 | `mute_except` | `ogb mute` | Voice chats that stay open while `mute_all` is on |
-| `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: the user installs VB-CABLE. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
+| `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: needs VB-CABLE, an option in the installer. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
 | `mute_on_claude` | on, off | Mute them also while the Claude app uses the microphone |
 | `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
@@ -148,6 +154,9 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
 | `src/filter.rs` | Noise filter and virtual microphone |
 | `src/voice.rs`, `src/effort.rs` | Hearing the voice; model that rates how loud it sounds |
+| `packaging/` | Installers for Windows and Linux; every release must have both |
 | `training/` | How that model was trained and tested |
+
+**No release without an installer.** The release workflow builds and tries both installers and publishes nothing if one is missing or fails. A new file the app needs at runtime belongs into `packaging/` and into the package in `release.yml`. The updater keeps using the `.zip` and `.tar.gz`, so these stay too.
 
 Check before committing: `cargo test`, `cargo clippy --all-targets -- -D warnings`. `cargo run --features shots` saves a picture of every page into the settings folder and quits; set `OPENGAMEBAR_DIR` to a scratch folder first.

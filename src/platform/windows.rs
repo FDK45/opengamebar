@@ -685,6 +685,21 @@ pub fn set_menu_entry(on: bool) {
     });
 }
 
+/// Nach einem Update nennt die Liste der installierten Programme die neue Version.
+/// Nur wenn der Installer diesen Ordner dort eingetragen hat (AppId aus packaging/windows.iss).
+pub fn refresh_installed_version(version: &str) {
+    const ENTRY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6B0F6D3B-5C0E-4E52-9A2D-0C1F4E7B8A35}_is1");
+    let mut buffer = [0u16; 1024];
+    let mut size = size_of_val(&buffer) as u32;
+    let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, ENTRY, w!("InstallLocation"), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr() as *mut _), Some(&mut size)) };
+    let folder = String::from_utf16_lossy(&buffer).trim_end_matches('\0').trim_end_matches('\\').to_lowercase();
+    let here = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.display().to_string().to_lowercase()));
+    if found.is_ok() && here == Some(folder) {
+        let value: Vec<u16> = format!("{version}\0").encode_utf16().collect();
+        let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, ENTRY, w!("DisplayVersion"), REG_SZ.0, Some(value.as_ptr() as *const _), value.len() as u32 * 2) };
+    }
+}
+
 pub fn steam_path() -> Option<String> {
     let mut buffer = [0u16; 512];
     let mut size = size_of_val(&buffer) as u32;

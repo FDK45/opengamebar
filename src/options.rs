@@ -76,7 +76,7 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "noise_filter",
         Kind::Switch,
-        "Remove fans, typing, blowing and whistling from the microphone. On Windows the user must install a virtual audio cable such as VB-CABLE first. Voice chats then have to use the microphone named CABLE Output (Windows) or OpenGameBar Microphone (Linux).",
+        "Remove fans, typing, blowing and whistling from the microphone. Windows needs a virtual audio cable such as VB-CABLE first, which the installer offers. Voice chats then have to use the microphone named CABLE Output (Windows) or OpenGameBar Microphone (Linux).",
     ),
     opt("voice_from_game", Kind::Switch, "Read the in-game voice key from the settings of the game, if OpenGameBar knows how (CS2). Otherwise `voice` applies."),
     opt("microphone", Kind::Text, "Name of the real microphone, used by the noise filter and the loudness warning. Empty: the system default. Windows only."),

@@ -620,6 +620,8 @@ fn menu_entry(program: &str) -> String {
     )
 }
 
+pub fn refresh_installed_version(_: &str) {}
+
 pub fn steam_path() -> Option<String> {
     [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
         .iter()

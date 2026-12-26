@@ -31,6 +31,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   overlay move <part> <position from 1>
   apps                              programs that have sound right now, for --app
   connect-cs2                       write the official Game State Integration file for CS2
+  disconnect-cs2                    remove that file again
   check                             what is ready, what is missing and what to do next
 A running OpenGameBar picks up changes within a second. See AGENTS.md.";
 
@@ -317,6 +318,7 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         ["mute", ..] => Err("use mute list, mute add <app> or mute remove <app>".into()),
         ["overlay", rest @ ..] => overlay(config, rest),
         ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
+        ["disconnect-cs2"] => gsi::uninstall(&config.gsi_token).map(|removed| json!({ "removed": removed })),
         ["check"] => Ok(check(config)),
         ["apps"] => {
             platform::init_thread();

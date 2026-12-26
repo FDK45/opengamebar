@@ -6,7 +6,8 @@ permissions:
   contents: read
 # One version for everything: Cargo.toml, set by release-please. The tag, the packages and the
 # updater in the app follow from it. Nothing is published before it passed all checks and a real
-# update from the finished package.
+# update from the finished package. There is no release without an installer: `publish` stops if one
+# of the files is missing.
 jobs:
   # keeps a pull request open with the next version and changelog; merging it creates a draft release
   plan:
@@ -53,11 +54,20 @@ jobs:
             cp target/release/{opengamebar,ogb}.exe "$folder"
             7z a "out/$folder.zip" "$folder" > /dev/null
           else
-            cp target/release/{opengamebar,ogb} "$folder"
+            cp target/release/{opengamebar,ogb} packaging/install.sh docs/logo.svg "$folder"
             tar czf "out/$folder.tar.gz" "$folder"
           fi
       - name: Update an old version with this package
         run: OPENGAMEBAR_PACKAGE="$(ls -d "$PWD"/out/*)" OPENGAMEBAR_TAG="$TAG" cargo test --locked --release --test update_package
+      - name: Installer for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/windows.ps1 target/release out
+          ./tests/windows-installer.ps1 (Get-Item out/*-setup.exe)
+      - name: Installer for Linux
+        if: runner.os == 'Linux'
+        run: bash tests/linux-installer.sh "OpenGameBar-$TAG-$NAME"
       - run: cd out && for file in *; do sha256sum "$file" > "$file.sha256"; done
       - uses: actions/upload-artifact@v7
         with: { name: "${{ matrix.name }}", path: out, if-no-files-found: error }
@@ -74,6 +84,18 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { path: out, pattern: "*-x64", merge-multiple: true }
       - run: |
-          cd out && sha256sum --check *.sha256 && [ "$(ls | wc -l)" = 4 ]
+          cd out
+          files="OpenGameBar-$TAG-windows-x64-setup.exe OpenGameBar-$TAG-windows-x64.zip OpenGameBar-$TAG-linux-x64.tar.gz"
+          for file in $files; do sha256sum --check "$file.sha256"; done
+          [ "$(ls | wc -l)" = 6 ]
           gh release upload "$TAG" * --clobber
+          link="https://github.com/$GH_REPO/releases/download/$TAG"
+          {
+            echo "**Windows:** [download the installer]($link/OpenGameBar-$TAG-windows-x64-setup.exe) and open it. It is not signed yet, so Windows may ask first."
+            echo
+            echo "**Linux:** [download the archive]($link/OpenGameBar-$TAG-linux-x64.tar.gz), unpack it and run \`./install.sh\`."
+            echo
+            gh release view "$TAG" --json body --jq .body
+          } > ../notes.md
+          gh release edit "$TAG" --notes-file ../notes.md
           gh release edit "$TAG" --draft=false

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/FDK45/opengamebar/compare/v0.6.0...v0.7.0) (2026-12-26)
+
+
+### Features
+
+* arrange the overlay with the mouse, seven more languages, Party Mode ([#33](https://github.com/FDK45/opengamebar/issues/33)) ([bfc14cb](https://github.com/FDK45/opengamebar/commit/bfc14cbdfbdbb92550eba3571e0528c79d3e99aa))
+
 ## [0.6.0](https://github.com/FDK45/opengamebar/compare/v0.5.6...v0.6.0) (2026-12-26)
 
 

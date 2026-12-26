@@ -1,0 +1,25 @@
+[
+  {
+    "name": "Hear footsteps",
+    "name_de": "Schritte hören",
+    "about": "For shooters. The music is very quiet while you are alive and pauses when it gets tight",
+    "about_de": "Für Shooter. Die Musik ist sehr leise, solange du lebst, und pausiert, wenn es eng wird",
+    "games": ["cs2", "valorant-win64-shipping", "r5apex", "r5apex_dx12", "rainbowsix", "tslgame"],
+    "rules": [
+      { "enabled": true, "when": "Playing", "app": "music", "percent": 20, "only": "Anytime" },
+      { "enabled": true, "when": "Tight", "app": "music", "percent": 0, "only": "Anytime" },
+      { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 10, "only": "Anytime" }
+    ]
+  },
+  {
+    "name": "Music and engine",
+    "name_de": "Musik und Motor",
+    "about": "For driving. Music and game stay level, only talking lowers the music",
+    "about_de": "Fürs Fahren. Musik und Spiel bleiben gleichauf, nur Reden macht die Musik leiser",
+    "games": ["rocketleague", "forzahorizon5", "eurotrucks2", "amtrucks", "f1_24", "acc"],
+    "rules": [
+      { "enabled": true, "when": "Playing", "app": "music", "percent": 80, "only": "Anytime" },
+      { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 25, "only": "Anytime" }
+    ]
+  }
+]

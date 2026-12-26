@@ -215,6 +215,12 @@ pub enum Grade {
 }
 
 /// Where the limit may be: just above the normal voice up to just short of the loudest shouting
+/// The limit that applies right now: lower at night, from the hour `from` until `to`
+pub fn limit_at(hour: u8, limit: f32, night: f32, from: u8, to: u8) -> f32 {
+    let dark = if from <= to { (from..to).contains(&hour) } else { hour >= from || hour < to };
+    if dark { (limit - night).max(*LIMITS.start()) } else { limit }
+}
+
 pub const LIMITS: std::ops::RangeInclusive<f32> = 0.1..=1.8;
 
 /// The user says how they found their loudest moment `peak`; the limit is adjusted to match.
@@ -343,6 +349,15 @@ pub fn listen(input: &str, sender: Sender<Message>) -> Result<cpal::Stream, Stri
 mod tests {
     use super::*;
     use std::f32::consts::TAU;
+
+    #[test]
+    fn the_limit_is_lower_at_night() {
+        let at = |hour, from, to| limit_at(hour, 1.0, 0.3, from, to);
+        assert_eq!([21, 22, 0, 6, 7].map(|h| at(h, 22, 7)), [1.0, 0.7, 0.7, 0.7, 1.0]);
+        assert_eq!([0, 1, 5].map(|h| at(h, 1, 5)), [1.0, 0.7, 1.0]);
+        assert_eq!(at(3, 8, 8), 1.0, "no night at all");
+        assert_eq!(limit_at(23, 0.2, 1.0, 22, 7), *LIMITS.start(), "never below what can be set");
+    }
 
     /// Voice-like sound: `press` close to 1 = many overtones
     fn voice(hz: f32, amplitude: f32, press: f32) -> impl FnMut(usize) -> f32 {

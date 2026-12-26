@@ -32,6 +32,11 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
+/// Hour of the local time
+pub fn hour() -> u8 {
+    output("date", &["+%H"]).and_then(|t| t.trim().parse().ok()).unwrap_or(12)
+}
+
 pub fn system_is_german() -> bool {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).is_some_and(|s| s.starts_with("de"))
 }

@@ -142,6 +142,14 @@ fn name(device: &cpal::Device) -> String {
     device.description().map(|d| d.name().to_string()).unwrap_or_default()
 }
 
+/// Name of the device that plays the sound of all programs. None: not known on this system
+pub fn output() -> Option<String> {
+    if cfg!(target_os = "linux") {
+        return None;
+    }
+    cpal::default_host().default_output_device().map(|d| name(&d)).filter(|n| !n.is_empty())
+}
+
 /// Real microphones to choose from
 pub fn microphones() -> Vec<String> {
     #[cfg(target_os = "linux")]

@@ -1,5 +1,5 @@
 //! The display on top of the game: normal, click-through windows. Nothing is injected into the game.
-use crate::config::{Config, Part, Show, app_label};
+use crate::config::{Config, Detail, Part, Show, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
 use crate::hearing::{Change, What};
 use crate::i18n::tr;
@@ -22,11 +22,30 @@ enum Row {
     /// Program and volume, plus the reason if the app changed it itself
     Volume(AppVolume, &'static str),
     Usage(Usage),
+    /// Icon and its colour, title, detail; all in one line
+    Line(Icon, Color32, String, String),
+    /// Only the icon, with a value if there is one
+    Icon(Icon, Color32, String),
 }
 
 /// Rows with their opacity: short notices fade in and out.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Content(Vec<(Row, f32)>);
+
+/// The same row with less in it
+fn shorten(row: Row, detail: Detail) -> Row {
+    let volume = |v: &AppVolume| if v.muted { tr("muted", "stumm").to_string() } else { format!("{:.0} %", v.volume * 100.0) };
+    let sign = |v: &AppVolume| if v.muted { (Icon::Silent, DARK.warning) } else { (Icon::Sound, DARK.accent) };
+    match (detail, row) {
+        (Detail::Full, row) | (_, row @ (Row::Usage(_) | Row::Line(..) | Row::Icon(..))) => row,
+        // a notice says nothing without its words
+        (_, Row::Text(icon @ (Icon::Notice | Icon::Camera), color, title, more)) => Row::Text(icon, color, title, more),
+        (Detail::Short, Row::Text(icon, color, title, more)) => Row::Line(icon, color, title, more),
+        (Detail::Short, Row::Volume(v, why)) => Row::Line(sign(&v).0, sign(&v).1, format!("{} {}", app_label(&v.app), volume(&v)), why.into()),
+        (Detail::Icon, Row::Text(icon, color, ..)) => Row::Icon(icon, color, String::new()),
+        (Detail::Icon, Row::Volume(v, _)) => Row::Icon(sign(&v).0, sign(&v).1, volume(&v)),
+    }
+}
 
 const FADE: f32 = 0.18;
 
@@ -97,7 +116,7 @@ impl Content {
                 && playing
                 && let Some(rows) = automatic(config, live, always)
             {
-                return rows;
+                return rows.into_iter().map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect::<Vec<_>>();
             }
             let steady = |row: Row| (row, 1.0);
             let row = match item.part {
@@ -142,7 +161,7 @@ impl Content {
                 Part::Performance => Some(steady(Row::Usage(live.perf))),
                 Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),
             };
-            row.into_iter().collect()
+            row.into_iter().map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect()
         });
         Content(rows.collect())
     }
@@ -199,10 +218,17 @@ impl Content {
                 ui.spacing_mut().item_spacing = vec2(10.0, 8.0) * scale;
                 ui.spacing_mut().interact_size.y = 0.0;
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    for (row, alpha) in &self.0 {
-                        ui.scope(|ui| {
-                            ui.multiply_opacity(alpha / self.alpha());
-                            self.row(ui, row, scale);
+                    // icons next to each other, everything else below each other
+                    for group in self.0.chunk_by(|(a, _), (b, _)| matches!((a, b), (Row::Icon(..), Row::Icon(..)))) {
+                        // one height for all, otherwise the icons climb down like stairs
+                        ui.spacing_mut().interact_size.y = if matches!(group[0].0, Row::Icon(..)) { 22.0 * scale } else { 0.0 };
+                        ui.horizontal(|ui| {
+                            for (row, alpha) in group {
+                                ui.scope(|ui| {
+                                    ui.multiply_opacity(alpha / self.alpha());
+                                    self.row(ui, row, scale);
+                                });
+                            }
                         });
                     }
                 });
@@ -249,6 +275,20 @@ impl Content {
                         ui.add(egui::Label::new(small(why)).truncate());
                     }
                 });
+            }
+            Row::Line(icon, color, text, detail) => {
+                icon.show(ui, 17.0 * scale, *color);
+                title(ui, text);
+                if !detail.is_empty() {
+                    ui.add(egui::Label::new(small(detail)).truncate());
+                }
+            }
+            Row::Icon(icon, color, value) => {
+                icon.show(ui, 20.0 * scale, *color);
+                if !value.is_empty() {
+                    ui.spacing_mut().item_spacing.x = 6.0 * scale;
+                    ui.label(bold(value, 14.5 * scale).color(DARK.text));
+                }
             }
             Row::Usage(u) => {
                 Icon::Load.show(ui, 20.0 * scale, DARK.weak);
@@ -469,11 +509,14 @@ fn rest(ctx: &egui::Context, id: ViewportId, title: &str) {
     }
 }
 
-pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
+/// `of`: the game whose settings the preview shows
+pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>, of: Option<&str>) {
     let (config, content, alarm) = {
         let s = lock(state);
-        let content = if preview.is_some() { Content::sample(&s.config) } else { Content::new(&s.config, &s.live) };
-        (s.config.clone(), content, s.live.alarm_since.filter(|_| s.config.flash).is_some())
+        let game = if preview.is_some() { of } else { s.live.situation.game.as_deref().filter(|_| s.live.situation.in_game) };
+        let config = s.config.clone().over(game);
+        let content = if preview.is_some() { Content::sample(&config) } else { Content::new(&config, &s.live) };
+        (config, content, s.live.alarm_since.filter(|_| s.config.flash).is_some())
     };
     let glowing = alarm || preview.is_some() && config.flash;
     let visible = (config.overlay || preview.is_some()) && !content.is_empty();
@@ -669,6 +712,20 @@ mod tests {
         assert!(Content::sample(&Config::default()).0.iter().all(|(_, alpha)| *alpha == 1.0));
         assert_eq!([fade(0.0, 2.5), fade(1.0, 2.5), fade(2.5, 2.5)], [0.0, 1.0, 0.0]);
         assert!((fade(FADE / 2.0, 2.5) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn less_detail_keeps_what_matters() {
+        crate::i18n::set("en");
+        let spotify = |muted| Row::Volume(AppVolume { app: "spotify".into(), volume: 0.32, muted }, "The round is on");
+        assert_eq!(shorten(spotify(false), Detail::Full), spotify(false));
+        assert_eq!(shorten(spotify(false), Detail::Short), Row::Line(Icon::Sound, DARK.accent, "Spotify 32 %".into(), "The round is on".into()));
+        assert_eq!(shorten(spotify(false), Detail::Icon), Row::Icon(Icon::Sound, DARK.accent, "32 %".into()));
+        assert_eq!(shorten(spotify(true), Detail::Icon), Row::Icon(Icon::Silent, DARK.warning, "muted".into()));
+        let muted = Row::Text(Icon::Muted, DARK.warning, "Discord".into(), "why".into());
+        assert_eq!(shorten(muted, Detail::Icon), Row::Icon(Icon::Muted, DARK.warning, String::new()));
+        let notice = notice("Screenshot saved".into());
+        assert_eq!(shorten(notice.clone(), Detail::Icon), notice, "useless without words");
     }
 
     #[test]

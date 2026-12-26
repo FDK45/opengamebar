@@ -62,3 +62,11 @@ From these, release-please keeps a pull request open with the next version and t
 **Every release has an installer.** `packaging/windows.iss` makes the one for Windows, `packaging/install.sh` is the one for Linux. Every pull request builds and tries them, and the release stops if one is missing. The `.zip` and `.tar.gz` stay as well, because installed versions update from them.
 
 The version lives in `Cargo.toml` and is changed by release-please only. Tag, package names and the updater (`src/update.rs`) follow from it, and `tests/update_package.rs` stops the release if they do not match. Never rename the packages: installed versions look for these names.
+
+## Add a preset for a game
+
+Add an entry to `presets/rules.json`: a name and one sentence in English and German, the process names of the games in lower case without `.exe`, and the rules as `ogb rule list` prints them. `cargo test shipped` checks it. Say in the pull request in which game you tried it.
+
+## Record the demo again
+
+`tests/demo/record.sh` films the real app on a virtual Linux screen, `tests/demo/compose.py` turns that into `docs/demo.gif` and `docs/demo.mp4`.

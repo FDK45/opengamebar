@@ -36,7 +36,11 @@ Screenshots, recording, skip and pause are there as well. Everything can be swit
 
 ![The main window](docs/home.png)
 
-**The overlay** says what just got quieter and why, whether you are muted, and in TeamSpeak also who is talking. It only shows up when something happens.
+**The mixer** shows how loud each program is, what a rule does to it right now and why. Move the slider and the rule remembers it. The level bars need Windows.
+
+![The mixer: level of each program, and that the music is lower because the round is on](docs/mixer.png)
+
+**The overlay** says what just got quieter and why, whether you are muted, and in TeamSpeak also who is talking. It only shows up when something happens. Each part can be a full entry, one line or just an icon, and every game can have its own corner and size.
 
 ![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
 
@@ -49,6 +53,8 @@ Screenshots, recording, skip and pause are there as well. Everything can be swit
 **The rules** are plain sentences you can change:
 
 ![Mix rules](docs/rules.png)
+
+Save your own mix as a preset, or take one made for your kind of game. More are welcome in [`presets/rules.json`](presets/rules.json).
 
 ## Which music and voice chat
 

@@ -65,6 +65,9 @@ impl Recorder {
 pub fn screenshot() -> Result<PathBuf, String> {
     Err("not supported on this system yet".into())
 }
+pub fn hour() -> u8 {
+    12
+}
 pub fn system_is_german() -> bool {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).is_some_and(|s| s.starts_with("de"))
 }

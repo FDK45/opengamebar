@@ -62,6 +62,7 @@ pub const OPTIONS: &[Opt] = &[
         "Drunk Mode: while music plays, `drunk_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
     ),
     opt("drunk_rules", Kind::Special("Use the `rule` commands with `--drunk` in front, e.g. `rule --drunk preset FiftyFifty`."), "Mix rules of the Drunk Mode."),
+    opt("own_presets", Kind::Special("Use `rule save <name>`, `rule preset <name>` and `rule forget <name>`."), "Mixes the user saved under a name."),
     opt("casual_rounds", Kind::Switch, "Use the round rules in warmup, deathmatch and arms race too. Off: the music stays even there and only talking lowers it."),
     opt(
         "cs2_kits_off",
@@ -102,6 +103,9 @@ pub const OPTIONS: &[Opt] = &[
     opt("mute_on_claude", Kind::Switch, "Mute the same voice chats also while the Claude app uses the microphone."),
     opt("warn_loud", Kind::Switch, "Warn when the player talks too loudly for the room. Only possible after the user calibrated their voice in the app."),
     opt("loud_limit", Kind::Number(0.1, 1.8), "When to warn: 0 = normal voice, 1 = loud, 2 = very loud. Lower warns earlier."),
+    opt("loud_night", Kind::Number(0.0, 1.0), "How much lower the limit is at night. 0 = the same all day."),
+    opt("loud_night_from", Kind::Whole(0, 23), "Hour at which the night begins for `loud_night`."),
+    opt("loud_night_to", Kind::Whole(0, 23), "Hour at which it ends."),
     opt(
         "loud_growth",
         Kind::Number(2.0, 30.0),
@@ -121,6 +125,7 @@ pub const OPTIONS: &[Opt] = &[
     opt("overlay_anchor", Kind::Index(&["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"]), "Where the overlay sits on the screen."),
     opt("overlay_margin", Kind::Number(0.0, 300.0), "Distance of the overlay from the screen edge."),
     opt("overlay_scale", Kind::Number(0.7, 1.6), "Overlay size, 1 = normal."),
+    opt("overlay_games", Kind::Special("Use `overlay place`."), "Games over which the overlay has its own corner, distance, size and detail."),
     opt("overlay_opacity", Kind::Number(0.3, 1.0), "Opacity of the overlay background."),
     opt(
         "teamspeak_key",

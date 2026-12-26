@@ -75,6 +75,16 @@ pub struct Live {
     pub heard: bool,
     /// In a call, but nobody else is there
     pub alone: bool,
+    /// The mixer page is open, so somebody looks at the levels
+    pub mixer_seen: Option<Instant>,
+    /// Level of each program that arrives at the ear, 0 to 1. Empty: cannot be measured here
+    pub levels: BTreeMap<String, f32>,
+    /// Programs that the mix changed right now, with their normal volume
+    pub mixed: BTreeMap<String, f32>,
+    /// The game in front is muted or turned all the way down
+    pub game_silent: Option<String>,
+    /// Limit of the too-loud warning that applies at this hour
+    pub loud_limit: f32,
     /// the same for voice chats only, without the game
     pub chat_hears: bool,
     /// One of them is a chat that "open by talking" really does close
@@ -251,6 +261,14 @@ struct Engine {
     talked: Option<Instant>,
     announce: rules::Announce,
     game_session: Vec<platform::Session>,
+    /// Programs whose level the mixer page shows
+    meters: Vec<platform::Session>,
+    metered: Instant,
+    /// When the game was first seen silent, and whether the user was told
+    silent_since: Option<(Instant, bool)>,
+    output: Option<String>,
+    /// Hour of the day and when it was read
+    hour: (u8, Instant),
     stream: Option<cpal::Stream>,
     /// microphone that `stream` was opened for
     heard: String,
@@ -688,6 +706,10 @@ impl Engine {
             }
         }
 
+        if self.hour.1.elapsed() > Duration::from_secs(30) {
+            self.hour = (platform::hour(), now);
+        }
+        let limit = voice::limit_at(self.hour.0, config.loud_limit, config.loud_night, config.loud_night_from, config.loud_night_to);
         while let Ok(message) = self.messages.1.try_recv() {
             let Some(block) = message else {
                 self.stream = None; // unplugged or default device changed: reopen
@@ -699,7 +721,7 @@ impl Engine {
             if calibration.is_some() {
                 self.lesson.push(&block);
             } else {
-                self.detector.update(now, &block, config.voice_profile.as_ref(), config.loud_limit);
+                self.detector.update(now, &block, config.voice_profile.as_ref(), limit);
             }
         }
         // without new data no old warning may stay
@@ -717,6 +739,7 @@ impl Engine {
         let mut s = lock(&self.state);
         s.live.listening = self.stream.is_some() && !silent;
         s.live.score = self.detector.score;
+        s.live.loud_limit = limit;
         s.live.speaking = !silent && self.detector.speaking();
         s.live.alarm = self.alarm.update(now.duration_since(self.alarm_at).as_secs_f32(), excess, config.loud_growth);
         self.alarm_at = now;
@@ -748,6 +771,48 @@ impl Engine {
             }
             _ => s.toast(tr("Hardly heard your voice", "Deine Stimme kam kaum an")),
         }
+    }
+
+    /// Levels for the mixer page, only while somebody looks at it
+    fn meter(&mut self, tick: bool) {
+        let seen = lock(&self.state).live.mixer_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        if !seen {
+            self.meters.clear();
+            return;
+        }
+        if tick || self.meters.is_empty() {
+            self.meters = platform::sessions(false);
+        }
+        if cfg!(not(windows)) || self.metered.elapsed() < Duration::from_millis(60) {
+            return; // Linux tells no level
+        }
+        self.metered = Instant::now();
+        let mut levels: BTreeMap<String, f32> = BTreeMap::new();
+        for s in &self.meters {
+            let heard = if s.muted { 0.0 } else { s.peak() * s.volume };
+            let level = levels.entry(s.app.clone()).or_default();
+            *level = level.max(heard);
+        }
+        lock(&self.state).live.levels = levels;
+    }
+
+    /// Things nobody notices until they wonder why it is so quiet: the game itself is muted, or
+    /// the sound goes to another device. The app only says so and never changes it.
+    fn silence(&mut self) {
+        let mut s = lock(&self.state);
+        let game = s.live.situation.game.clone().filter(|_| s.live.situation.in_game);
+        let silent = game.filter(|g| s.live.apps.iter().any(|a| same(&a.app, g) && (a.muted || a.volume < 0.01)));
+        match (&silent, &mut self.silent_since) {
+            (None, since) => *since = None,
+            (Some(_), since @ None) => *since = Some((Instant::now(), false)),
+            // a game that is just starting may well be silent for a moment
+            (Some(game), Some((since, told))) if !*told && since.elapsed() > Duration::from_secs(4) => {
+                *told = true;
+                s.toast(format!("{} {}", app_label(game), tr("is muted in the volume mixer", "ist im Lautstärkemixer stumm")));
+            }
+            _ => {}
+        }
+        s.live.game_silent = silent.filter(|_| self.silent_since.is_some_and(|(_, told)| told));
     }
 
     /// Starts and stops the noise filter; restarts it on its own after a device change.
@@ -939,6 +1004,11 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         talked: None,
         announce: rules::Announce::default(),
         game_session: Vec::new(),
+        meters: Vec::new(),
+        metered: now,
+        silent_since: None,
+        output: filter::output(),
+        hour: (platform::hour(), now),
         stream: None,
         heard: String::new(),
         tried: None,
@@ -977,6 +1047,7 @@ impl Engine {
         // front program, last check, since when the graphics card has been busy
         let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
         let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
+        let mut output_at = Instant::now();
         let mut kits_at = Instant::now();
         let mut keys_at: Option<(Instant, u32, bool)> = None;
         let mut claude = false;
@@ -1127,9 +1198,21 @@ impl Engine {
             self.voice(&config);
 
             let tick = slow.elapsed() >= Duration::from_millis(500);
+            self.meter(tick);
             if tick {
+                self.silence();
                 slow = Instant::now();
                 self.filter(&config);
+                if output_at.elapsed() > Duration::from_secs(3) {
+                    output_at = Instant::now();
+                    let output = filter::output();
+                    if let (Some(_), Some(new)) = (&self.output, &output)
+                        && output != self.output
+                    {
+                        lock(&state).toast(format!("{}: {new}", tr("Sound now comes from", "Ton kommt jetzt aus")));
+                    }
+                    self.output = output.or(self.output.take());
+                }
                 let mut apps: Vec<AppVolume> = Vec::new();
                 for s in platform::sessions(false) {
                     if !matches!(s.app.as_str(), "" | "opengamebar" | "parec") && !apps.iter().any(|a| a.app == s.app) {
@@ -1184,6 +1267,7 @@ impl Engine {
                 let usage = perf.read();
                 let mut s = lock(&state);
                 s.live.apps = apps;
+                s.live.mixed = self.undo.volumes.iter().filter(|(_, d)| (d.factor - 1.0).abs() > 0.02).map(|(app, d)| (app.clone(), d.normal)).collect();
                 if track != s.live.track {
                     s.live.track_event = track.clone().map(|t| (t, Instant::now()));
                 }

@@ -50,13 +50,22 @@ if (Test-Path "$mesa\opengl32.dll") {
 Test-That 'the settings are still there' { (& "$app\ogb.exe" get drunk) -match 'true' }
 Test-That 'it starts with Windows when asked to' { (Get-Autostart) -eq "`"$app\opengamebar.exe`" --tray" }
 
+# turned off with the switch in the app
+Remove-ItemProperty $run OpenGameBar
+Invoke-Quiet $Setup
+Test-That 'an update does not bring autostart back' { -not (Get-Autostart) }
+Set-ItemProperty $run OpenGameBar '"C:\old\opengamebar.exe" --tray'
+Invoke-Quiet $Setup
+Test-That 'autostart of another folder now uses the installed one' { (Get-Autostart) -eq "`"$app\opengamebar.exe`" --tray" }
+'mine' | Set-Content "$app\backup.old"; 'left' | Set-Content "$app\ogb.exe.old1"
+
 Start-Sleep 3
 Invoke-Quiet "$app\unins000.exe"
 Test-That 'removing quits the app' { -not (Get-App) }
 Test-That 'and removes programs, start menu, autostart and list entry' {
   -not (Test-Path "$app\opengamebar.exe") -and -not (Test-Path $link) -and -not (Get-Autostart) -and -not (Test-Path $entry)
 }
-Test-That 'but not the settings' { Test-Path "$app\config.json" }
+Test-That 'but not the settings or files of others' { (Test-Path "$app\config.json") -and (Test-Path "$app\backup.old") -and -not (Test-Path "$app\ogb.exe.old1") }
 
 # someone has used the unpacked version so far
 $portable = Join-Path ([IO.Path]::GetTempPath()) "ogb portable $PID"; New-Item -ItemType Directory $portable | Out-Null

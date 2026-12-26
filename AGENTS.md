@@ -157,6 +157,6 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `packaging/` | Installers for Windows and Linux; every release must have both |
 | `training/` | How that model was trained and tested |
 
-**No release without an installer.** The release workflow builds and tries both installers and publishes nothing if one is missing or fails. A new file the app needs at runtime belongs into `packaging/` and into the package in `release.yml`. The updater keeps using the `.zip` and `.tar.gz`, so these stay too.
+**No release without an installer.** The release workflow builds and tries both installers and publishes nothing if one is missing or fails. A new file the app needs at runtime belongs into `packaging/`, into the packages in `release.yml` and `check.yml`, and into `FILES` in `src/update.rs`. Versions already installed update with their own older list, so the app must cope with the file missing. The updater keeps using the `.zip` and `.tar.gz`, so these stay too.
 
 Check before committing: `cargo test`, `cargo clippy --all-targets -- -D warnings`. `cargo run --features shots` saves a picture of every page into the settings folder and quits; set `OPENGAMEBAR_DIR` to a scratch folder first.

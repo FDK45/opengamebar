@@ -8,6 +8,7 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}"
 app="${data:?}/opengamebar"
 bin="${HOME:?}/.local/bin"
 entry="${data:?}/applications/opengamebar.desktop"
+autostart="${XDG_CONFIG_HOME:-${HOME:?}/.config}/autostart/opengamebar.desktop"
 icon="${data:?}/icons/hicolor/scalable/apps/opengamebar.svg"
 files="opengamebar ogb README.md AGENTS.md LICENSE"
 
@@ -19,7 +20,7 @@ if [ "${1:-}" = --remove ]; then
   for name in opengamebar ogb; do
     if [ "$(readlink "$bin/$name" 2> /dev/null || true)" = "$app/$name" ]; then rm "${bin:?}/${name:?}"; fi
   done
-  rm -f "${entry:?}" "${icon:?}" "${XDG_CONFIG_HOME:-${HOME:?}/.config}/autostart/opengamebar.desktop"
+  rm -f "${entry:?}" "${icon:?}" "${autostart:?}"
   rmdir "${app:?}" 2> /dev/null || true
   echo "OpenGameBar is removed. If it is still running, quit it now."
   exit 0
@@ -35,7 +36,7 @@ for name in $files; do
 done
 for name in opengamebar ogb; do
   # leave a program of the same name alone that is not ours
-  if [ -L "$bin/$name" ] || [ ! -e "$bin/$name" ]; then ln -sfn "$app/$name" "$bin/$name"; fi
+  if [ ! -L "$bin/$name" ] && [ ! -e "$bin/$name" ]; then ln -sfn "$app/$name" "$bin/$name"; fi
 done
 cp "$here/logo.svg" "$icon"
 cat > "$entry" <<END
@@ -48,4 +49,8 @@ Exec="$app/opengamebar"
 Icon=opengamebar
 Categories=Game;Utility;
 END
+# whoever had it start with the system from another folder gets the installed one
+if [ -e "$autostart" ]; then
+  printf '[Desktop Entry]\nType=Application\nName=OpenGameBar\nExec="%s" --tray\n' "$app/opengamebar" > "$autostart"
+fi
 echo "OpenGameBar is installed. Find it in your application menu or start $app/opengamebar"

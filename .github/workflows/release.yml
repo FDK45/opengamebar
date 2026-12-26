@@ -97,5 +97,5 @@ jobs:
             echo
             gh release view "$TAG" --json body --jq .body
           } > ../notes.md
-          gh release edit "$TAG" --notes-file ../notes.md
-          gh release edit "$TAG" --draft=false
+          # in one step, so that a second try does not add the links twice
+          gh release edit "$TAG" --notes-file ../notes.md --draft=false

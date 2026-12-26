@@ -22,6 +22,8 @@ DefaultDirName={code:PortableFolder|{localappdata}\Programs\OpenGameBar}
 DisableProgramGroupPage=yes
 ; the app is asked to quit in PrepareToInstall, so that it puts all volumes back first
 CloseApplications=no
+; the app has its own switch for autostart, so an old choice must not come back with an update
+UsePreviousTasks=no
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\opengamebar.exe
 WizardStyle=modern
@@ -80,18 +82,36 @@ Filename: "{app}\ogb.exe"; Parameters: "disconnect-cs2"; Flags: runhidden; RunOn
 
 [UninstallDelete]
 ; left over from updates
-Type: files; Name: "{app}\*.old"
-Type: files; Name: "{app}\*.old1"
-Type: files; Name: "{app}\*.old2"
-Type: files; Name: "{app}\*.old3"
-Type: files; Name: "{app}\undo.json"
+Type: files; Name: "{app}\opengamebar.exe.old*"
+Type: files; Name: "{app}\ogb.exe.old*"
+Type: files; Name: "{app}\README.md.old*"
+Type: files; Name: "{app}\AGENTS.md.old*"
+Type: files; Name: "{app}\LICENSE.old*"
+Type: filesandordirs; Name: "{app}\update-*-*.tmp"
 Type: files; Name: "{app}\config.*.tmp"
 
 [Code]
 const
   WM_CLOSE = $0010;
+  RUN_KEY = 'Software\Microsoft\Windows\CurrentVersion\Run';
 var
   WasRunning: Boolean;
+
+function IsUsed(Folder: String): Boolean;
+begin
+  Result := (Folder <> '') and FileExists(Folder + '\config.json') and FileExists(Folder + '\opengamebar.exe');
+end;
+
+{ The program that starts with Windows, or nothing. The value looks like "C:\folder\opengamebar.exe" --tray }
+function AutostartProgram: String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU, RUN_KEY, 'OpenGameBar', Result) then
+  begin
+    StringChangeEx(Result, ' --tray', '', True);
+    Result := RemoveQuotes(Trim(Result));
+  end;
+end;
 
 { The unpacked version is taken over where it is, so that its settings stay. }
 function PortableFolder(Default: String): String;
@@ -100,13 +120,16 @@ var
   Folder: String;
 begin
   Result := Default;
+  Folder := ExtractFileDir(AutostartProgram);
+  if IsUsed(Folder) then
+    Result := Folder;
   if not FileExists(ExpandConstant('{userprograms}\OpenGameBar.lnk')) then
     Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
     Link := Shell.CreateShortcut(ExpandConstant('{userprograms}\OpenGameBar.lnk'));
     Folder := ExtractFileDir(Link.TargetPath);
-    if (Folder <> '') and FileExists(Folder + '\config.json') and FileExists(Folder + '\opengamebar.exe') then
+    if IsUsed(Folder) then
       Result := Folder;
   except
   end;
@@ -162,28 +185,34 @@ begin
   Result := WizardSilent and WasRunning;
 end;
 
-function InitializeUninstall: Boolean;
+{ Whoever had it start with Windows from another folder gets the installed one. }
+procedure CurStepChanged(Step: TSetupStep);
 begin
-  Result := QuitApp;
-  if not Result and not UninstallSilent then
-    MsgBox(CustomMessage('StillRunning'), mbError, MB_OK);
+  if (Step = ssPostInstall) and (AutostartProgram <> '') then
+    RegWriteStringValue(HKCU, RUN_KEY, 'OpenGameBar', '"' + ExpandConstant('{app}\opengamebar.exe') + '" --tray');
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
-var
-  Command: String;
 begin
+  { after the question whether to uninstall, before anything is deleted }
+  if (Step = usAppMutexCheck) and not QuitApp then
+  begin
+    if not UninstallSilent then
+      MsgBox(CustomMessage('StillRunning'), mbError, MB_OK);
+    Abort;
+  end;
   if Step <> usPostUninstall then
     Exit;
   { the switch in the app may have written it }
-  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'OpenGameBar', Command) then
-    if Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Command)) > 0 then
-      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'OpenGameBar');
+  if CompareText(AutostartProgram, ExpandConstant('{app}\opengamebar.exe')) = 0 then
+    RegDeleteValue(HKCU, RUN_KEY, 'OpenGameBar');
   if FileExists(ExpandConstant('{app}\config.json')) and not UninstallSilent then
     if MsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DeleteFile(ExpandConstant('{app}\config.json'));
       DeleteFile(ExpandConstant('{app}\config.broken.json'));
+      { otherwise kept: volumes of closed programs that a new installation can still put back }
+      DeleteFile(ExpandConstant('{app}\undo.json'));
       RemoveDir(ExpandConstant('{app}'));
     end;
 end;

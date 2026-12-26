@@ -164,6 +164,19 @@ fn clean(app: &Path) {
             let _ = std::fs::remove_file(app.join(format!("{name}{end}")));
         }
     }
+    // Arbeitsordner eines abgebrochenen Updates; ein frischer kann gerade in Gebrauch sein
+    for entry in std::fs::read_dir(app).into_iter().flatten().flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(3600));
+        if old && is_work(&entry.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// `update-<Prozess>-<Nummer>.tmp`, so nennt `Work` seine Ordner
+fn is_work(name: &str) -> bool {
+    let number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix("update-").and_then(|n| n.strip_suffix(".tmp")).and_then(|n| n.split_once('-')).is_some_and(|(a, b)| number(a) && number(b))
 }
 
 /// Neuere Version, falls es eine gibt
@@ -351,6 +364,12 @@ mod tests {
         clean(&app);
         assert!(!app.join("ogb.old1").exists());
         std::fs::remove_dir_all(app).unwrap();
+    }
+
+    #[test]
+    fn only_our_own_work_folders_are_cleaned_up() {
+        assert!(is_work("update-123-0.tmp"));
+        assert!(!is_work("update-.tmp") && !is_work("update-notes-1.tmp") && !is_work("update-1-2") && !is_work("config.12.tmp"));
     }
 
     #[test]

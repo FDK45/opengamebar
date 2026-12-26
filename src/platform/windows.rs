@@ -455,6 +455,16 @@ unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: 
             SHOW => OPEN.store(true, Ordering::Relaxed),
             // so bittet auch Windows oder ein anderes Programm um ein ordentliches Ende
             WM_CLOSE => QUIT.store(true, Ordering::Relaxed),
+            WM_QUERYENDSESSION => return LRESULT(1),
+            // Abmelden oder Herunterfahren: Danach ist der Prozess weg, also hier warten
+            WM_ENDSESSION if w.0 != 0 => {
+                QUIT.store(true, Ordering::Relaxed);
+                crate::engine::ENDING.store(true, Ordering::Relaxed);
+                let start = std::time::Instant::now();
+                while !crate::engine::ENDED.load(Ordering::Acquire) && start.elapsed().as_secs() < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
             // die Taskleiste wurde neu gestartet und hat alle Symbole vergessen
             m if m == TASKBAR.load(Ordering::Relaxed) => add_tray_icon(window),
             TRAY_MESSAGE => match l.0 as u32 {

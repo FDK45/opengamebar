@@ -327,6 +327,23 @@ impl App {
     fn home(&mut self, ui: &mut Ui, s: &mut Shared) {
         group(ui, "", |ui| {
             self.media(ui, &mut s.live, &s.config.music_player);
+            // die zwei Gruende, warum sonst still nichts passiert
+            let mut missing = |ui: &mut Ui, text: &str, button: &str, tab: Option<&str>| {
+                row(ui, text, "", |ui| {
+                    if ui.button(button).clicked() {
+                        self.page = Page::Rules;
+                        self.rules_of = tab.map(Into::into);
+                    }
+                });
+            };
+            let player = app_label(&s.config.music_player);
+            if s.live.track.as_ref().is_some_and(|t| t.playing) && !s.live.apps.iter().any(|a| a.app == s.config.music_player) {
+                let text = format!("{} {player}, {}", tr("The mix controls", "Der Mix regelt"), tr("but no sound comes from it", "von dort kommt aber kein Ton"));
+                missing(ui, &text, tr("Choose player", "Player wählen"), None);
+            }
+            if s.config.auto_mix && s.live.cs2_found && !s.live.cs2_ready {
+                missing(ui, tr("CS2 does not report your rounds yet", "CS2 meldet deine Runden noch nicht"), tr("Connect", "Verbinden"), Some("cs2"));
+            }
             if s.live.kits_unloaded {
                 lamp(
                     ui,
@@ -1715,7 +1732,7 @@ impl App {
         const WAIT: usize = 12;
         let number = self.shots / WAIT;
         let pages = Page::ALL.len();
-        if number > 2 * pages + 3 {
+        if number > 2 * pages + 4 {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -1735,6 +1752,12 @@ impl App {
             self.rules_of = Some(DRUNK.into());
             lock(&self.state).config.drunk = true;
             lock(&self.state).config.voice_gate = true;
+        }
+        if number == 2 * pages + 4 {
+            self.page = Page::Home;
+            let mut s = lock(&self.state);
+            s.config.music_player = "vlc".into();
+            s.live.cs2_found = true;
         }
         if number == 2 * pages + 3 {
             self.page = Page::Voice;

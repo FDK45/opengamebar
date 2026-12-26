@@ -32,6 +32,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   apps                              programs that have sound right now, for --app
   connect-cs2                       write the official Game State Integration file for CS2
   disconnect-cs2                    remove that file again
+  restore                           put volumes and microphones back if the app was killed
   check                             what is ready, what is missing and what to do next
 A running OpenGameBar picks up changes within a second. See AGENTS.md.";
 
@@ -323,6 +324,14 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         ["overlay", rest @ ..] => overlay(config, rest),
         ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
         ["disconnect-cs2"] => gsi::uninstall(&config.gsi_token).map(|removed| json!({ "removed": removed })),
+        ["restore"] => {
+            if platform::is_running() {
+                return Err("OpenGameBar is running and restores everything when it quits".into());
+            }
+            platform::init_thread();
+            let kits = crate::cs2_music::give_back(&mut config.cs2_kits_saved);
+            Ok(json!({ "volumes_restored": crate::engine::repair(), "cs2_music_kits": kits.err().unwrap_or("ok".into()) }))
+        }
         ["check"] => Ok(check(config)),
         ["apps"] => {
             platform::init_thread();

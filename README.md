@@ -16,7 +16,7 @@ Grew into a small open-source game bar for Windows and Linux.
 
 I play CS2 with music on. That meant missing footsteps, or alt-tabbing to Spotify every other round. So I made this.
 
-Now the music goes quiet when the round starts, fades back in when I am out, and drops when a friend starts talking. Afterwards everything is as loud as it was before.
+Now the music goes quiet when the round starts, fades up to full volume when I am out, and drops when a friend starts talking. Afterwards everything is as loud as it was before. How loud and how fast is up to you.
 
 ![The main window](docs/home.png)
 
@@ -34,7 +34,7 @@ It kept growing with whatever annoyed me next. Everything here can be switched o
 
 **Fan and keyboard noise.** A filter takes them out of your microphone, using the free RNNoise model on your own computer. On Windows it needs a virtual audio cable, more on that below.
 
-**An overlay** that tells you what just got quieter and why, whether you are muted, and who is talking. It only shows up when something happens. Fixed displays, such as system load, are there if you want them.
+**An overlay** that tells you what just got quieter and why, whether you are muted, and in TeamSpeak also who is talking. It only shows up when something happens. Fixed displays, such as system load, are there if you want them.
 
 ![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
 
@@ -45,6 +45,12 @@ It kept growing with whatever annoyed me next. Everything here can be switched o
 If you want it different, the rules are yours to change, for all games or just one:
 
 ![Mix rules](docs/rules.png)
+
+## Which music and voice chat
+
+It controls the Spotify app until you pick another player under Mix rules. A browser works too, but then everything in that browser gets quieter.
+
+Friends are noticed by the sound of the voice chat, so on Windows the Discord and TeamSpeak apps work without any setup. Discord in a browser tab does not. Names need a free TeamSpeak ClientQuery key.
 
 ## Which games
 
@@ -60,11 +66,11 @@ This is an early version. Get it from [Releases](https://github.com/FDK45/openga
 
 **Windows:** run `…-windows-x64-setup.exe`. It needs no administrator rights. The files are not signed yet, so Windows will probably warn you. If you would rather not install anything, the `.zip` runs from any folder.
 
-**Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak. You also need `pactl`, `libxkbcommon-x11`, and `ffmpeg` for recording.
+**Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak with its ClientQuery key. You also need `pactl`, `libxkbcommon-x11`, and `ffmpeg` for recording.
 
 **Noise filter on Windows:** the installer can set up [VB-CABLE](https://www.vb-cable.com) if you tick it. It is made by VB-Audio and is donationware, so please support them if you find it useful.
 
-There is no account and there are no ads. Your voice and settings stay on your computer. The only thing it does online is ask GitHub for updates, and you can turn that off.
+There is no account and there are no ads. Your voice and settings stay on your computer. The only thing it does online is look for a new version on GitHub every few hours and install it for the next start. You can turn that off.
 
 ## For tinkerers
 

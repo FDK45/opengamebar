@@ -540,6 +540,15 @@ fn socket() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(crate::config::folder).join("opengamebar.sock")
 }
 
+unsafe extern "C" {
+    fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
+}
+
+/// Im Signal ist fast nichts erlaubt, ein Schalter schon.
+extern "C" fn end(_: i32) {
+    crate::engine::ENDING.store(true, Ordering::Relaxed);
+}
+
 /// Beim zweiten Start wird das vorhandene Fenster geholt.
 pub fn first_instance() -> bool {
     let path = socket();
@@ -551,6 +560,10 @@ pub fn first_instance() -> bool {
         let _ = std::fs::create_dir_all(folder);
     }
     let _ = std::fs::remove_file(&path); // Rest eines Absturzes
+    // Abmelden, Strg+C und `kill`: erst Lautstaerken und Mikrofone zurueckstellen
+    for number in [1, 2, 15] {
+        unsafe { signal(number, end) };
+    }
     if let Ok(listener) = UnixListener::bind(&path) {
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
@@ -575,7 +588,7 @@ pub fn is_running() -> bool {
 }
 
 pub fn take_tray() -> (bool, bool) {
-    (OPEN.swap(false, Ordering::Relaxed), false)
+    (OPEN.swap(false, Ordering::Relaxed), crate::engine::ENDING.load(Ordering::Relaxed))
 }
 
 pub fn remove_tray() {

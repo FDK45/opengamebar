@@ -73,7 +73,8 @@ const CHINESE: &[&str] = &[
 ];
 
 pub fn has_chinese() -> bool {
-    CHINESE.iter().any(|p| std::path::Path::new(p).exists())
+    static THERE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| CHINESE.iter().any(|p| std::path::Path::new(p).exists()));
+    *THERE
 }
 
 /// The system font; if it is missing, the built-in one stays.

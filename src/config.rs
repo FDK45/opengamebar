@@ -331,7 +331,7 @@ impl Shipped {
 pub fn shipped_name(name: &str) -> bool {
     let name = name.trim().to_lowercase();
     Preset::ALL.iter().chain(&Preset::PARTY).any(|p| format!("{p:?}").to_lowercase() == name || p.name().to_lowercase() == name)
-        || Shipped::all().iter().any(|p| p.name.to_lowercase() == name || p.name_de.to_lowercase() == name)
+        || Shipped::all().iter().any(|p| [p.name.as_str(), &p.name_de, p.title()].iter().any(|n| n.to_lowercase() == name))
 }
 
 /// Keeps a mix under a name. Upper and lower case make no difference. False: the name is not possible.
@@ -656,6 +656,13 @@ impl Config {
                 given.entry(new).or_insert(value);
             }
         }
+        // a shortcut for something only a newer version can do costs just this one shortcut
+        if let Some(Value::Array(all)) = given.get_mut("bindings") {
+            let known = |b: &Value| serde_json::from_value::<Binding>(b.clone()).is_ok();
+            if all.iter().any(known) {
+                all.retain(known);
+            }
+        }
         let old = !given.contains_key("overlay_games");
         let mut merged = serde_json::to_value(Config::default()).ok()?;
         for (key, value) in given {
@@ -899,17 +906,30 @@ impl Config {
         config
     }
 
+    /// The Party Mode is also written under its old name: right after an update the old version
+    /// may still be running and read this file, and someone may go back to it.
+    fn for_file(&self) -> serde_json::Result<Value> {
+        let mut all = serde_json::to_value(self)?;
+        for (old, new) in [("drunk", "party"), ("drunk_rules", "party_rules")] {
+            all[old] = all[new].clone();
+        }
+        for b in all["bindings"].as_array_mut().into_iter().flatten().filter(|b| b["action"] == "Party") {
+            b["action"] = "Drunk".into();
+        }
+        Ok(all)
+    }
+
     /// Write completely first, then replace.
     pub fn save(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(folder())?;
         // one temporary file per process, so that the app and ogb do not get in each other's way
         let temporary = file(&format!("config.{}.tmp", std::process::id()));
-        std::fs::write(&temporary, serde_json::to_string_pretty(self)?)?;
+        std::fs::write(&temporary, serde_json::to_string_pretty(&self.for_file()?)?)?;
         std::fs::rename(temporary, file("config.json"))
     }
 }
 
-fn random_token() -> String {
+pub fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     // RandomState is randomly seeded by the operating system
     (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
@@ -1018,6 +1038,14 @@ mod tests {
         assert!(config.party && config.party_rules == Preset::FiftyFifty.rules());
         assert_eq!(config.bindings.iter().map(|b| b.action).collect::<Vec<_>>(), [Action::Party]);
         assert!(!serde_json::to_string(&config).unwrap().to_lowercase().contains("drunk"));
+        // and an old version understands the file of the new one
+        let file = config.for_file().unwrap();
+        assert!(file["drunk"] == true && file["drunk_rules"] == file["party_rules"] && file["bindings"][0]["action"] == "Drunk");
+        assert_eq!(Config::from_json(&file.to_string()).unwrap(), config);
+        // what only a newer version knows does not cost the other shortcuts
+        let mut newer = file;
+        newer["bindings"].as_array_mut().unwrap().push(serde_json::json!({ "mods": 1, "key": 67, "action": "Later" }));
+        assert_eq!(Config::from_json(&newer.to_string()).unwrap().bindings, config.bindings);
     }
 
     #[test]

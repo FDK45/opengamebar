@@ -411,6 +411,12 @@ fn grow(height: f32, dpi: f32) -> f32 {
     (height / 1200.0 / dpi).clamp(1.0, 2.5)
 }
 
+/// What a moved overlay is measured in: a part of the screen, so that it does not depend on the
+/// scaling of the screen the main window happens to be on.
+fn unit(screen: Rect) -> f32 {
+    screen.height() / 1080.0
+}
+
 /// Position of the overlay in physical pixels. It always fits entirely on the screen.
 /// Also returns how much the content has to shrink for that.
 fn place(screen: Rect, dpi: f32, config: &Config) -> (Rect, f32) {
@@ -422,7 +428,7 @@ fn place(screen: Rect, dpi: f32, config: &Config) -> (Rect, f32) {
     let free: Vec2 = space.size() - size;
     let (column, bottom) = (config.overlay_anchor % 3, config.overlay_anchor >= 3);
     let mut place = Rect::from_min_size(space.min + vec2(free.x * column as f32 / 2.0, if bottom { free.y } else { 0.0 }), size);
-    let [x, y] = config.overlay_nudge.map(|n| n * dpi);
+    let [x, y] = config.overlay_nudge.map(|n| n * unit(screen));
     if (x, y) != (0.0, 0.0) {
         // moved with the mouse; whatever the screen is now, it stays on it
         place = place.translate(vec2(x.clamp(screen.left() - place.left(), screen.right() - place.right()), 0.0));
@@ -448,7 +454,34 @@ fn settle(screen: Rect, shown: Rect, dpi: f32, margin: f32) -> (u8, [f32; 2]) {
     let x = [shown.left() - space.left(), shown.center().x - screen.center().x, shown.right() - space.right()][column as usize];
     let y = if bottom { shown.bottom() - space.bottom() } else { shown.top() - space.top() };
     // close to the usual place it snaps in
-    (column + if bottom { 3 } else { 0 }, [x, y].map(|d| if (d / dpi).abs() < 10.0 { 0.0 } else { d / dpi }))
+    (column + if bottom { 3 } else { 0 }, [x, y].map(|d| d / unit(screen)).map(|d| if d.abs() < 10.0 { 0.0 } else { d }))
+}
+
+/// While arranging: the screen it began on and since when, and when the window last had the focus
+#[derive(Clone, Copy)]
+struct Arranging {
+    screen: Rect,
+    since: Instant,
+    focused: Option<Instant>,
+}
+
+fn arranging_now() -> egui::Id {
+    egui::Id::unique("arranging now")
+}
+
+/// Has the user gone to another window? Then the dark layer must not stay over it.
+fn left(ui: &Ui) -> bool {
+    let Some(mut now) = ui.ctx().data(|d| d.get_temp::<Arranging>(arranging_now())) else { return false };
+    ui.ctx().request_repaint_after(Duration::from_millis(200));
+    // at first the focus still moves around and egui remembers that of the last time
+    if now.since.elapsed() < Duration::from_millis(500) {
+        return false;
+    }
+    if ui.input(|i| i.focused) {
+        now.focused = Some(Instant::now());
+        ui.ctx().data_mut(|d| d.insert_temp(arranging_now(), now));
+    }
+    now.focused.is_some_and(|t| t.elapsed() > Duration::from_millis(500))
 }
 
 /// Arranging with the mouse: the overlay with sample content over the darkened game.
@@ -509,7 +542,7 @@ fn arrange(ctx: &egui::Context, state: &State, game: Option<String>, screen: Rec
         }
         ui.painter().rect_stroke(frame, 8.0, egui::Stroke::new(if near { 2.5 } else { 1.5 }, DARK.accent), egui::StrokeKind::Outside);
         if grabbed {
-            let moved = hold.drag_delta() * points / dpi;
+            let moved = hold.drag_delta() * points / unit(screen);
             look.nudge = [look.nudge[0] + moved.x, look.nudge[1] + moved.y];
         }
         if grabbed && hold.drag_stopped() {
@@ -521,7 +554,7 @@ fn arrange(ctx: &egui::Context, state: &State, game: Option<String>, screen: Rec
             look.scale = (look.scale * (1.0 + wheel * 0.001)).clamp(0.7, 1.6);
         }
 
-        let mut done = ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter) || i.viewport().close_requested());
+        let mut done = left(ui) || ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter) || i.viewport().close_requested());
         egui::Area::new(egui::Id::unique("arrange help")).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ui.ctx(), |ui| {
             egui::Frame::new().fill(DARK.surface).corner_radius(8).inner_margin(egui::Margin::same(18)).show(ui, |ui| {
                 ui.set_max_width(360.0);
@@ -669,6 +702,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>, of:
     let window_there = egui::Id::unique("arrange window");
     if arranging.is_none() && ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<bool>(window_there))) {
         forget(ctx, ViewportId::from_hash_of("arrange"));
+        ctx.data_mut(|d| d.remove::<Arranging>(arranging_now()));
     }
     if !glow_stays && !overlay_stays && arranging.is_none() {
         return;
@@ -679,7 +713,10 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>, of:
 
     if let Some(game) = arranging {
         ctx.data_mut(|d| d.insert_temp(window_there, true));
-        arrange(ctx, state, game, screen, dpi);
+        // it stays on the screen it began on, whichever window comes to the front meanwhile
+        let start = Arranging { screen, since: Instant::now(), focused: None };
+        let begun = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(arranging_now(), || start));
+        arrange(ctx, state, game, begun.screen, dpi);
     }
     if glow_stays {
         let mut screens = if config.flash_everywhere { platform::screens() } else { Vec::new() };
@@ -869,6 +906,9 @@ mod tests {
                 }
             }
         }
+        // the main window on a screen with other scaling does not move it
+        let config = Config { overlay_nudge: [300.0, 200.0], overlay_margin: 0.0, ..Config::default() };
+        assert_eq!(place(screen, 1.0, &config).0.min, place(screen, 1.5, &config).0.min);
         // a smaller screen later: still fully visible
         let config = Config { overlay_nudge: [1500.0, 900.0], ..Config::default() };
         let small = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));

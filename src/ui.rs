@@ -1695,7 +1695,16 @@ impl App {
                 });
             };
             row(ui, tr("Language", "Sprache"), "", |ui| {
-                select(ui, "language", &mut c.language, &[&[("auto", tr("Same as system", "Wie das System"))], i18n::LANGUAGES.as_slice()].concat());
+                let mut languages = vec![("auto", tr("Same as system", "Wie das System"))];
+                languages.extend(i18n::LANGUAGES);
+                // its own characters are only loaded while it is chosen
+                if i18n::code() != "zh" {
+                    languages.pop();
+                    if has_chinese() {
+                        languages.push(("zh", "Chinese (Simplified)"));
+                    }
+                }
+                select(ui, "language", &mut c.language, &languages);
             });
             line(ui);
             row(ui, tr("Appearance", "Darstellung"), "", |ui| {

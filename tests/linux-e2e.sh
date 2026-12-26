@@ -258,6 +258,8 @@ xdotool key Escape; check "Escape ends it" 0 windows arranging
 check "over a game" 1 open; sleep 0.5; drag 1800 950 960 150
 check "the game gets its own place" 1 setting overlay_games "['fakegame']['anchor']"; check "and the general one stays" bottom-right setting overlay_anchor
 xdotool key Return; check "Enter ends it" 0 windows arranging; check "the game is in front again" $GAME game_front
+check "once more" 1 open; sleep 1.5; check "it stays while it has the focus" 1 windows arranging
+xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going to another window ends it" 0 windows arranging
 kill $GAME
 ;;
 cs2music) # music kits off while the user's own music is playing

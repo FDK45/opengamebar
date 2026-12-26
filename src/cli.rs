@@ -45,6 +45,7 @@ A running OpenGameBar picks up changes within a second. See AGENTS.md.";
 fn pick<T: std::fmt::Debug + Copy>(text: &str, all: &[T]) -> Result<T, String> {
     let names: Vec<String> = all.iter().map(|v| format!("{v:?}")).collect();
     let plain = text.replace(['-', '_', ' '], "");
+    let plain = if plain.eq_ignore_ascii_case("drunk") { "Party".into() } else { plain }; // its name until 0.6.0
     names.iter().position(|n| n.eq_ignore_ascii_case(&plain)).map(|i| all[i]).ok_or_else(|| format!("unknown value \"{text}\"; use {}", names.join(", ")))
 }
 
@@ -114,9 +115,9 @@ fn mutes(config: &Config) -> Value {
 
 fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     let (game, arguments) = match arguments {
+        // drunk: the name until 0.6.0
+        ["--party" | "--drunk", rest @ ..] | ["--game", "drunk-mode", rest @ ..] => (Some(PARTY.to_string()), rest),
         ["--game", game, rest @ ..] => (Some(voice_app(game)), rest),
-        // --drunk: the name until 0.6.0
-        ["--party" | "--drunk", rest @ ..] => (Some(PARTY.to_string()), rest),
         all => (None, all),
     };
     match (&game, arguments) {
@@ -501,6 +502,10 @@ mod tests {
         go(&mut c, &["rule", "--game", "cs2", "reset"]).unwrap();
         assert!(c.game_rules.is_empty());
         go(&mut c, &["set", "drunk", "on"]).unwrap(); // the old name
+        go(&mut c, &["bind", "add", "F9", "Drunk"]).unwrap();
+        assert_eq!(c.bindings.last().unwrap().action, Action::Party);
+        go(&mut c, &["rule", "--game", "drunk-mode", "preset", "FiftyFifty"]).unwrap();
+        assert!(!c.games.contains(&"drunk-mode".to_string()) && c.party_rules == Preset::FiftyFifty.rules());
         go(&mut c, &["rule", "--party", "preset", "fifty-fifty"]).unwrap();
         assert!(c.party && c.party_rules == Preset::FiftyFifty.rules() && c.rules.len() == 3 && c.game_rules.is_empty());
         assert!(go(&mut c, &["rule", "--party", "preset", "focus"]).is_err());

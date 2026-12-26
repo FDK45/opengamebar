@@ -1,6 +1,6 @@
 //! Empfaengt Spielmeldungen (nur vom eigenen Rechner) und richtet CS2 dafuer ein: Game State
 //! Integration ist die offizielle Schnittstelle von Valve.
-use crate::games::{self, Report};
+use crate::games::{self, Report, Told};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -34,22 +34,34 @@ fn request(data: &[u8]) -> Request<'_> {
     }
 }
 
-/// Some(Some(lebt)), Some(None) = Meldung ohne Aussage (Chat offen), None = nicht von CS2.
-pub fn parse(json: &serde_json::Value) -> Option<Option<bool>> {
+/// None: nicht von CS2
+pub fn parse(json: &serde_json::Value) -> Option<Told> {
     if !json["auth"].is_object() {
         return None;
     }
     let player = &json["player"];
+    let activity = player["activity"].as_str();
     let me = json["provider"]["steamid"].as_str();
-    Some(match player["activity"].as_str() {
-        Some("playing") => {
-            // Beim Zuschauen nach dem Tod gehoert "player" jemand anderem
-            let mine = me.is_some() && player["steamid"].as_str() == me;
-            Some(mine && player["state"]["health"].as_i64().unwrap_or(0) > 0)
-        }
-        Some("menu") => Some(false),
-        _ => None,
-    })
+    // Beim Zuschauen nach dem Tod gehoert "player" jemand anderem
+    let mine = me.is_some() && player["steamid"].as_str() == me;
+    let health = player["state"]["health"].as_i64();
+    let alive = match json["map"]["phase"].as_str() {
+        // Im Warmup, in der Halbzeit und nach dem Spiel geht es um nichts
+        Some("warmup" | "intermission" | "gameover") => Some(false),
+        // Im Match zaehlt nur das Leben, auch bei offenem Chat oder Menue
+        Some(_) if mine => health.map(|h| h > 0),
+        Some(_) => player["steamid"].is_string().then_some(false),
+        // Dateien frueherer Versionen fragen nicht nach dem Match; im Hauptmenue gibt es keins
+        None => match activity {
+            Some("playing") => Some(mine && health.unwrap_or(0) > 0),
+            Some("menu") => Some(false),
+            _ => None,
+        },
+    };
+    // Wie viele noch leben, meldet CS2 nur beim Zuschauen. Die Bombe und das eigene Leben kennt man selbst.
+    let planted = json["round"]["bomb"] == "planted" && json["round"]["phase"] == "live";
+    let tight = mine && alive == Some(true) && (planted || health.is_some_and(|h| h <= 25));
+    Some(Told { playing: alive, typing: activity == Some("textinput"), tight })
 }
 
 fn handle(mut stream: TcpStream, token: &str) -> Option<Report> {
@@ -114,15 +126,24 @@ pub fn installed(token: &str) -> bool {
     folder().and_then(|f| std::fs::read_to_string(f.join(FILE)).ok()).is_some_and(|t| t.contains(token))
 }
 
+/// Bringt eine Datei auf Stand, die eine fruehere Version angelegt hat. Ohne Verbindung passiert nichts.
+/// true: Sie ist neu, CS2 liest sie erst beim naechsten Start.
+pub fn refresh(token: &str) -> bool {
+    installed(token) && folder().and_then(|f| std::fs::read_to_string(f.join(FILE)).ok()).is_some_and(|t| t != text(token)) && install(token).is_ok()
+}
+
 /// Legt die Datei an, mit der CS2 seinen Zustand an diese App meldet.
 pub fn install(token: &str) -> Result<PathBuf, String> {
     let path = folder().ok_or(crate::i18n::tr("CS2 was not found", "CS2 wurde nicht gefunden"))?.join(FILE);
-    let text = format!(
-        "\"OpenGameBar\"\n{{\n    \"uri\"       \"http://127.0.0.1:{}\"\n    \"timeout\"   \"1.0\"\n    \"buffer\"    \"0.1\"\n    \"throttle\"  \"0.1\"\n    \"heartbeat\" \"10.0\"\n    \"auth\"\n    {{\n        \"token\" \"{token}\"\n    }}\n    \"data\"\n    {{\n        \"provider\"      \"1\"\n        \"player_id\"     \"1\"\n        \"player_state\"  \"1\"\n    }}\n}}\n",
-        port()
-    );
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text(token)).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+fn text(token: &str) -> String {
+    format!(
+        "\"OpenGameBar\"\n{{\n    \"uri\"       \"http://127.0.0.1:{}\"\n    \"timeout\"   \"1.0\"\n    \"buffer\"    \"0.1\"\n    \"throttle\"  \"0.1\"\n    \"heartbeat\" \"10.0\"\n    \"auth\"\n    {{\n        \"token\" \"{token}\"\n    }}\n    \"data\"\n    {{\n        \"provider\"      \"1\"\n        \"map\"           \"1\"\n        \"round\"         \"1\"\n        \"player_id\"     \"1\"\n        \"player_state\"  \"1\"\n    }}\n}}\n",
+        port()
+    )
 }
 
 #[cfg(test)]
@@ -136,7 +157,7 @@ mod tests {
     fn alive(text: &[u8], token: &str) -> Option<Option<bool>> {
         games::report(text, token).map(|r| {
             assert_eq!(r.game, "cs2");
-            r.playing
+            r.told.playing
         })
     }
 
@@ -148,6 +169,19 @@ mod tests {
         assert_eq!(alive(&body("menu", "1", 100), "t"), Some(Some(false)));
         assert_eq!(alive(&body("textinput", "1", 100), "t"), Some(None));
         assert_eq!(alive(&body("playing", "1", 100), "falsch"), None);
+    }
+
+    #[test]
+    fn warmup_half_time_and_the_end_do_not_count_as_a_round() {
+        let during = |phase: &str| {
+            let text = String::from_utf8(body("playing", "1", 100)).unwrap().replacen('{', &format!(r#"{{"map":{{"phase":"{phase}"}},"#), 1);
+            alive(text.as_bytes(), "t")
+        };
+        assert_eq!(during("live"), Some(Some(true)));
+        for phase in ["warmup", "intermission", "gameover"] {
+            assert_eq!(during(phase), Some(Some(false)), "{phase}");
+        }
+        assert!(text("t").contains("\"map\""), "CS2 must be asked for it");
     }
 
     #[test]

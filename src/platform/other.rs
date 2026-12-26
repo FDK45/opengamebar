@@ -84,6 +84,9 @@ pub fn front_app() -> String {
 pub fn game_screen() -> Option<[f32; 4]> {
     None
 }
+pub fn screens() -> Vec<[f32; 4]> {
+    Vec::new()
+}
 pub fn key_down(_: u32) -> bool {
     false
 }

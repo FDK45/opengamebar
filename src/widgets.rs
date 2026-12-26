@@ -140,7 +140,7 @@ pub fn apply_style(ctx: &egui::Context) {
 
 // ---------------------------------------------------------------- Symbole
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icon {
     Home,
     Mixer,
@@ -162,6 +162,12 @@ pub enum Icon {
     Edit,
     Remove,
     Music,
+    /// durchgestrichenes Mikrofon
+    Muted,
+    /// Bierkrug: Drunk Mode
+    Drunk,
+    Load,
+    Notice,
 }
 
 enum Part {
@@ -222,6 +228,23 @@ impl Icon {
             Icon::Down => &[Line(&[(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)])],
             Icon::Edit => &[Line(&[(5.0, 19.0), (5.8, 15.3), (15.8, 5.3), (18.7, 8.2), (8.7, 18.2), (5.0, 19.0)])],
             Icon::Remove => &[Line(&[(6.5, 6.5), (17.5, 17.5)]), Line(&[(17.5, 6.5), (6.5, 17.5)])],
+            Icon::Muted => &[
+                Line(&[(9.0, 9.5), (9.0, 11.0), (10.0, 12.9), (12.0, 13.6)]),
+                Line(&[(9.4, 5.6), (10.0, 4.7), (12.0, 4.0), (14.0, 4.7), (15.0, 6.5), (15.0, 10.5)]),
+                Line(&[(5.5, 10.5), (6.0, 13.5), (8.5, 16.2), (12.0, 17.0), (14.5, 16.5)]),
+                Line(&[(17.4, 14.2), (18.0, 13.5), (18.5, 10.5)]),
+                Line(&[(12.0, 17.0), (12.0, 20.5)]),
+                Line(&[(4.5, 4.0), (19.5, 19.5)]),
+            ],
+            Icon::Drunk => &[
+                Line(&[(5.0, 9.5), (5.8, 20.0), (14.7, 20.0), (15.5, 9.5)]),
+                Line(&[(15.3, 11.5), (18.5, 11.5), (19.5, 12.7), (19.2, 15.8), (18.0, 17.0), (15.0, 17.0)]),
+                Line(&[(5.0, 9.5), (3.9, 8.0), (4.6, 6.0), (6.6, 5.6), (8.0, 4.0), (10.6, 3.8), (12.2, 5.2), (14.6, 5.2), (16.3, 6.8), (16.0, 8.8), (15.5, 9.5), (5.0, 9.5)]),
+                Line(&[(8.7, 12.8), (8.9, 16.8)]),
+                Line(&[(11.8, 12.8), (11.6, 16.8)]),
+            ],
+            Icon::Load => &[Line(&[(5.5, 19.0), (5.5, 13.0)]), Line(&[(12.0, 19.0), (12.0, 5.0)]), Line(&[(18.5, 19.0), (18.5, 9.5)])],
+            Icon::Notice => &[Ring(12.0, 12.0, 8.5), Line(&[(12.0, 11.0), (12.0, 16.5)]), Disc(12.0, 7.8, 1.2)],
             Icon::Music => &[Ring(7.5, 17.0, 2.6), Ring(16.5, 15.0, 2.6), Line(&[(10.1, 17.0), (10.1, 6.5), (19.1, 4.5), (19.1, 15.0)])],
         }
     }
@@ -294,9 +317,17 @@ pub fn hint(ui: &mut Ui, text: &str) {
 
 /// Beschriftung links, Bedienelement rechts.
 pub fn row(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
+    row_center(ui, label, detail, control);
+}
+
+/// Wie `row`; liefert die Hoehe, auf der das Bedienelement sitzt.
+pub fn row_center(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&mut Ui)) -> f32 {
     ui.horizontal(|ui| {
         ui.set_min_height(38.0);
-        let width = (ui.available_width() - 290.0).max(140.0);
+        // so viel Platz fuer den Text, wie das Bedienelement uebrig laesst; seine Breite steht erst danach fest
+        let id = ui.scope_id().with(("control", label));
+        let known = ui.data(|d| d.get_temp::<f32>(id));
+        let width = (ui.available_width() - known.map_or(290.0, |w| w + 24.0)).max(140.0);
         ui.allocate_ui_with_layout(vec2(width, 38.0), Layout::top_down(Align::Min).with_main_align(Align::Center), |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 1.0;
@@ -308,9 +339,29 @@ pub fn row(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&mut Ui)
                 hint(ui, detail);
             }
         });
-        ui.with_layout(Layout::right_to_left(Align::Center), control);
+        let place = ui.with_layout(Layout::right_to_left(Align::Center), control).response.rect;
+        let used = place.width();
+        if known.is_none_or(|w| (w - used).abs() > 1.0) {
+            ui.data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_discard("row width");
+        }
+        place.center().y
+    })
+    .inner
+}
+
+/// Regler am rechten Rand einer Zeile, der Wert steht wie ueberall rechts davon.
+pub fn slider(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(vec2(190.0 + 8.0 + VALUE, 30.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().interact_size.x = VALUE;
+        ui.spacing_mut().slider_width = 190.0;
+        add(ui);
     });
 }
+
+/// Breite des Zahlenfelds neben einem Regler, passt fuer "100 %"
+pub const VALUE: f32 = 63.0;
 
 fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
     if response.has_focus() {
@@ -329,7 +380,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let t = ui.ctx().animate_bool_with_time(response.id, *on, 0.12);
     ui.painter().rect_filled(rect, 5.0, p.line.lerp_to_gamma(p.accent, t));
     let knob = Rect::from_center_size(pos2(egui::lerp((rect.left() + 10.0)..=(rect.right() - 10.0), t), rect.center().y), vec2(14.0, 14.0));
-    ui.painter().rect_filled(knob, 3.0, if *on { p.on_accent } else { p.text });
+    ui.painter().rect_filled(knob, 3.0, if *on { p.on_accent } else { p.weak });
     focus_ring(ui, &response, rect);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -340,6 +391,7 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &s
     Frame::new().fill(p.back).corner_radius(RADIUS).inner_margin(Margin::same(2)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.spacing_mut().button_padding = vec2(10.0, 3.0);
+        ui.spacing_mut().interact_size.y = 26.0;
         ui.horizontal(|ui| {
             // am rechten Rand legt egui von rechts nach links aus
             let mut order: Vec<_> = options.iter().collect();
@@ -381,7 +433,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, size: f32) -> Response {
 
 /// Grosse Schaltflaeche auf der Startseite: Symbol, Name, Zustand.
 pub fn tile(ui: &mut Ui, width: f32, icon: Icon, name: &str, state: &str, on: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 76.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 84.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, format!("{name}: {state}")));
     let p = colors(ui);
     let t = ui.ctx().animate_bool_with_time(response.id, on, 0.12);
@@ -389,15 +441,15 @@ pub fn tile(ui: &mut Ui, width: f32, icon: Icon, name: &str, state: &str, on: bo
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 6.0, p.surface.lerp_to_gamma(p.raised, hover));
     let color = p.weak.lerp_to_gamma(p.accent, t);
-    icon.paint(&painter, Rect::from_min_size(rect.min + vec2(14.0, 12.0), vec2(20.0, 20.0)), color);
+    icon.paint(&painter, Rect::from_min_size(rect.min + vec2(14.0, 13.0), vec2(20.0, 20.0)), color);
     let text = |y: f32, font: FontId, color: Color32, content: &str| {
         let mut job = egui::text::LayoutJob::simple_singleline(content.into(), font, color);
         job.wrap = egui::text::TextWrapping::truncate_at_width(width - 26.0);
         let galley = painter.layout_job(job);
         painter.galley(rect.min + vec2(14.0, y), galley, color);
     };
-    text(36.0, FontId::new(14.0, bold_family()), p.text, name);
-    text(54.0, FontId::new(12.5, FontFamily::Proportional), p.weak, state);
+    text(39.0, FontId::new(14.0, bold_family()), p.text, name);
+    text(59.0, FontId::new(12.5, FontFamily::Proportional), p.weak, state);
     focus_ring(ui, &response, rect);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

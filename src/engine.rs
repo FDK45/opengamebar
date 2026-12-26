@@ -4,9 +4,10 @@ use crate::filter::{self, Filter};
 use crate::i18n::{self, tr};
 use crate::keys::key_name;
 use crate::platform::{self, Native};
-use crate::rules::{self, Alarm, Ducked, Hold, Loudness, MicSession, Music, MusicRule, Situation, balance, mix, mute_changes};
+use crate::rules::{self, Alarm, Ducked, Hold, Linger, Loudness, MicSession, Music, MusicRule, Situation, balance, mix, mute_changes};
+use crate::scene::{Scene, Seen};
 use crate::teamspeak::{self, Link};
-use crate::voice::{self, Block, Detector, Grade, Message};
+use crate::voice::{self, Detector, Grade, Learned, Lesson, Message};
 use crate::{cs2_music, games, gsi};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,9 +36,6 @@ pub enum Capture {
     Done(u8, u32),
 }
 
-/// So lange dauert das Einmessen der normalen Stimme
-pub const CALIBRATION: Duration = Duration::from_secs(8);
-
 #[derive(Clone, PartialEq)]
 pub struct Track {
     pub title: String,
@@ -45,7 +43,7 @@ pub struct Track {
     pub playing: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct AppVolume {
     pub app: String,
     pub volume: f32,
@@ -80,6 +78,10 @@ pub struct Live {
     pub listening: bool,
     /// Warum die Musik gerade leiser ist
     pub music_reason: Option<When>,
+    /// Der eingestellte Player spielt; wird nur fuer den Drunk Mode gefragt
+    pub music_playing: bool,
+    /// Drunk Mode ist an, und es laeuft Musik
+    pub drunk: bool,
     pub volume_event: Option<(AppVolume, Instant)>,
     pub toast: Option<(String, Instant)>,
     /// Zustand des Spiels, wie ihn das Spiel meldet
@@ -93,6 +95,10 @@ pub struct Live {
     /// letzte Stufe der Warnung
     pub grade: Option<Grade>,
     pub calibration: Option<Instant>,
+    /// Fortschritt beim Einmessen, 0 bis 1
+    pub learned: f32,
+    /// Beim Aufnehmen zaehlen auch Umschalt, Strg und Alt allein (Sprachtaste im Spiel)
+    pub capture_modifiers: bool,
     pub capture: Capture,
     pub perf: platform::Usage,
     pub recording: Option<Instant>,
@@ -148,6 +154,7 @@ struct Engine {
     /// Programmname des eingestellten Musik-Players
     player: String,
     detector: Detector,
+    music_on: Linger,
     alarm: Alarm,
     alarm_at: Instant,
     beeped: Option<Instant>,
@@ -166,13 +173,21 @@ struct Engine {
     retry: (Instant, Duration),
     messages: (Sender<Message>, Receiver<Message>),
     last_block: Instant,
-    samples: Vec<Block>,
+    lesson: Lesson,
     recorder: Option<platform::Recorder>,
     saving: Option<std::thread::JoinHandle<()>>,
     /// laufender Filter mit dem Mikrofon, fuer das er gestartet wurde
     filter: Option<(Filter, String)>,
     filter_at: Option<Instant>,
 }
+
+/// Welche Regeln gelten: die des Drunk Mode, sonst die des Spiels, solange es laeuft
+fn rule_set(now: &Situation, drunk: bool) -> Option<&str> {
+    if drunk { Some(config::DRUNK) } else { now.game.as_deref().filter(|_| now.in_game || now.playing) }
+}
+
+/// Voice-Chats, die auch ohne offenes Mikrofon als solche gelten
+const KNOWN: [&str; 6] = ["discord", "teamspeak", "mumble", "ventrilo", "guilded", "zoom"];
 
 impl Engine {
     fn target(&self, app: &str) -> String {
@@ -227,6 +242,12 @@ impl Engine {
                 let on = s.config.auto_mix;
                 s.toast(on_off(tr("Mix rules", "Mix-Regeln"), on));
                 platform::beep(if on { 1000 } else { 400 }, 120);
+            }
+            Action::Drunk => {
+                let mut s = lock(&self.state);
+                s.config.drunk ^= true;
+                let on = s.config.drunk;
+                s.toast(on_off("Drunk Mode", on));
             }
             Action::LoudWarning => {
                 let mut s = lock(&self.state);
@@ -287,13 +308,15 @@ impl Engine {
     }
 
     /// Bringt die Mikrofone der Voice-Chats in den gewuenschten Zustand.
-    fn mute(&mut self, wanted: &[String]) {
-        if wanted.is_empty() && self.undo.muted.is_empty() {
+    fn mute(&mut self, config: &Config, now: bool) {
+        let now = now && config.mutes_any();
+        if !now && self.undo.muted.is_empty() {
             return;
         }
         let sessions = platform::sessions(true);
         let plain: Vec<MicSession> = sessions.iter().map(|s| MicSession { id: s.id.clone(), app: config::voice_app(&s.app), muted: s.muted }).collect();
-        for (i, mute) in mute_changes(&plain, &self.undo.muted, wanted) {
+        let wanted: Vec<String> = plain.iter().filter(|s| now && config.mutes(&s.app)).map(|s| s.app.clone()).collect();
+        for (i, mute) in mute_changes(&plain, &self.undo.muted, &wanted) {
             if mute {
                 // zuerst merken, damit auch ein Absturz direkt danach reparabel ist
                 self.undo.muted.insert(sessions[i].id.clone());
@@ -317,9 +340,9 @@ impl Engine {
         let mut shared = lock(&self.state);
         let Shared { config, live } = &mut *shared;
         let now = &live.situation;
-        let game = now.game.as_deref().filter(|_| now.in_game || now.playing);
+        let game = rule_set(now, live.drunk);
         let names: &[&str] = if app == config.music_player { &[&app, MUSIC] } else { &[&app] };
-        let ruled = config.auto_mix && mix(config.rules_for(game), now).iter().any(|(a, percent)| *percent > 0 && names.contains(&a.as_str()));
+        let ruled = (config.auto_mix || live.drunk) && mix(config.rules_for(game), now).iter().any(|(a, percent)| *percent > 0 && names.contains(&a.as_str()));
         if let Some(percent) = ducked.user_set(volume, ruled) {
             rules::retune(config.rules_for_mut(game), now, names, percent);
         }
@@ -333,7 +356,6 @@ impl Engine {
             self.voices.clear();
             return false;
         }
-        const KNOWN: [&str; 6] = ["discord", "teamspeak", "mumble", "ventrilo", "guilded", "zoom"];
         let now = Instant::now();
         if self.voices.is_empty() || now.duration_since(self.voices_at) > Duration::from_secs(1) {
             if now.duration_since(self.voices_at) < Duration::from_millis(500) {
@@ -355,14 +377,14 @@ impl Engine {
     }
 
     /// Wendet die Mix-Regeln an: pausieren ueber die Mediensteuerung, alles andere ueber die Lautstaerke.
-    fn mix(&mut self, config: &Config, now: &Situation) {
+    fn mix(&mut self, config: &Config, now: &Situation, drunk: bool) {
         if self.player != config.music_player {
             if std::mem::take(&mut self.music.paused_by_us) {
                 self.media.set_playing(&self.player, true);
             }
             self.player = config.music_player.clone();
         }
-        let mut wanted = if config.auto_mix { mix(config.rules_for(now.game.as_deref().filter(|_| now.in_game || now.playing)), now) } else { BTreeMap::new() };
+        let mut wanted = if config.auto_mix || drunk { mix(config.rules_for(rule_set(now, drunk)), now) } else { BTreeMap::new() };
         let music = wanted.remove(MUSIC);
         let pause = music == Some(0);
         if let Some(percent) = music.filter(|_| !pause) {
@@ -379,7 +401,7 @@ impl Engine {
         }
 
         let mut wanted: BTreeMap<String, f32> = wanted.into_iter().map(|(app, percent)| (app, percent as f32 / 100.0)).collect();
-        if let (true, true, Some(game)) = (config.balance, now.in_game, &now.game) {
+        if let (true, true, Some(game)) = (config.balance && !drunk, now.in_game, &now.game) {
             let peak = self.game_session.iter().map(|s| s.peak()).fold(0.0, f32::max);
             if !now.someone_talks && !now.i_talk {
                 self.game_level.update(peak, 0.03); // nur in Ruhe messen, sonst misst man den Ausgleich mit
@@ -462,7 +484,7 @@ impl Engine {
             };
             self.last_block = now;
             if calibration.is_some() {
-                self.samples.push(block);
+                self.lesson.push(&block);
             } else {
                 self.detector.update(now, &block, config.voice_profile.as_ref(), config.loud_limit);
             }
@@ -498,17 +520,20 @@ impl Engine {
         if let Some(excess) = excess {
             s.live.grade = Some(Grade::new(excess));
         }
-        if calibration.is_none_or(|since| now.duration_since(since) < CALIBRATION) {
+        let Some(since) = calibration else { return };
+        let learned = self.lesson.state(now.duration_since(since));
+        if let Learned::Listening(part) = learned {
+            s.live.learned = part;
             return;
         }
         s.live.calibration = None;
-        match voice::learn(&self.samples) {
-            Some(sound) => {
+        match learned {
+            Learned::Done(sound) => {
                 s.config.voice_profile = Some(sound);
                 s.config.warn_loud = true;
                 s.toast(tr("Voice learned", "Stimme eingemessen"));
             }
-            None => s.toast(tr("Not enough speech heard, please try again", "Zu wenig Stimme gehört, bitte nochmal versuchen")),
+            _ => s.toast(tr("Hardly heard your voice", "Deine Stimme kam kaum an")),
         }
     }
 
@@ -539,7 +564,7 @@ impl Engine {
 
     /// Alles zurueckstellen, was wir veraendert haben.
     fn restore(&mut self) {
-        self.mute(&[]);
+        self.mute(&Config::default(), false);
         let volumes = std::mem::take(&mut self.undo.volumes);
         for (app, ducked) in volumes {
             let mut found = false;
@@ -586,17 +611,17 @@ fn watch_keys(state: State, sender: Sender<Event>) {
     let mut held = [false; 256];
     let mut next_repeat = [None::<Instant>; 256];
     loop {
-        let (capturing, keys) = {
+        let (capturing, alone, keys) = {
             let mut s = lock(&state);
             if matches!(s.live.capture, Capture::Waiting(since) if since.elapsed() > Duration::from_secs(10)) {
                 s.live.capture = Capture::Off;
             }
             let capturing = matches!(s.live.capture, Capture::Waiting(_));
-            (capturing, s.config.bindings.iter().filter(|b| b.enabled).map(|b| b.key).collect::<BTreeSet<_>>())
+            (capturing, capturing && s.live.capture_modifiers, s.config.bindings.iter().filter(|b| b.enabled).map(|b| b.key).collect::<BTreeSet<_>>())
         };
         let now = Instant::now();
         for key in 3..255u32 {
-            let modifier = matches!(key, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
+            let modifier = matches!(key, 0x10..=0x12 | 0x5B | 0x5C) || matches!(key, 0xA0..=0xA5) && !alone;
             // das Rad kommt ueber den Hook
             if modifier || matches!(key, VOLUME_DOWN | VOLUME_UP) || !(capturing || keys.contains(&key)) {
                 continue;
@@ -665,6 +690,9 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         let mut s = lock(&state);
         s.live.port_busy = port_busy;
         s.live.cs2_ready = gsi::installed(&token);
+        if gsi::refresh(&token) {
+            s.toast(tr("CS2 connection updated. Restart CS2 once", "CS2-Verbindung erneuert. Bitte CS2 einmal neu starten"));
+        }
     }
     let native = sender.clone();
     platform::start_native(move |Native { key, mods }| {
@@ -685,6 +713,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         music: MusicRule::default(),
         player: Config::default().music_player,
         detector: Detector::default(),
+        music_on: Linger::default(),
         alarm: Alarm::default(),
         alarm_at: now,
         beeped: None,
@@ -700,7 +729,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         retry: (now, Duration::from_secs(1)),
         messages: channel(),
         last_block: now,
-        samples: Default::default(),
+        lesson: Lesson::default(),
         recorder: None,
         saving: None,
         filter: None,
@@ -725,8 +754,7 @@ impl Engine {
         let mut on_disk = saved.clone();
         let mut file_stamp = file_time();
         let mut changed_at: Option<Instant> = None;
-        let mut report: Option<(games::Report, Instant)> = None;
-        let mut game: Option<String> = None;
+        let mut scene = Scene::default();
         // vorderstes Programm, letzte Pruefung, seit wann die Grafikkarte arbeitet
         let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
         let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
@@ -761,9 +789,7 @@ impl Engine {
                         }
                     }
                     Event::Game(new) => {
-                        // ohne Aussage (z. B. Chat offen) gilt der letzte Stand weiter
-                        let before = report.take().filter(|(r, _)| r.game == new.game).and_then(|(r, _)| r.playing);
-                        report = Some((games::Report { playing: new.playing.or(before), ..new }, Instant::now()));
+                        scene.report(new, Instant::now());
                     }
                     Event::Run(binding) => self.run(&binding),
                     Event::SetVolume(app, volume) => {
@@ -787,7 +813,7 @@ impl Engine {
                         });
                     }
                     Event::Calibrate => {
-                        self.samples = Default::default();
+                        self.lesson = Lesson::default();
                         lock(&state).live.calibration = Some(Instant::now());
                     }
                     Event::CancelCalibration => lock(&state).live.calibration = None,
@@ -804,10 +830,6 @@ impl Engine {
             i18n::set(&config.language);
             platform::set_wheel(&config.bindings, capturing);
 
-            // Meldungen kommen mindestens alle 10 Sekunden; bleiben sie aus, ist das Spiel zu
-            if report.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(25)) {
-                report = None;
-            }
             let front = config::voice_app(&platform::front_app());
             if front != seen.0 {
                 seen = (front.clone(), Instant::now(), None);
@@ -826,56 +848,55 @@ impl Engine {
                 }
             }
             let in_game = config.games.contains(&front);
-            let last = report.as_ref().map(|(r, _)| r);
-            // auch nach Alt+Tab ist das zuletzt gesehene Spiel gemeint
-            game = last.map(|r| r.game.clone()).or(in_game.then(|| front.clone())).or(game);
             if keys_at.is_none_or(|(t, key, from_game)| t.elapsed() > Duration::from_secs(5) || (key, from_game) != (config.voice, config.voice_from_game)) {
                 keys_at = Some((Instant::now(), config.voice, config.voice_from_game));
-                let known = games::ALL.iter().find(|g| config.voice_from_game && game.as_deref().is_none_or(|now| now == g.process) && (g.installed)());
+                let known =
+                    games::ALL.iter().find(|g| config.voice_from_game && in_game.then_some(front.as_str()).or(scene.game()).is_none_or(|now| now == g.process) && (g.installed)());
                 let keys = known.map(|g| (g.voice_keys)()).filter(|k| !k.is_empty()).unwrap_or_else(|| Some(config.voice).filter(|k| *k != 0).into_iter().collect());
                 lock(&state).live.voice_keys = keys;
             }
             let voice_keys = lock(&state).live.voice_keys.clone();
-            let key_held = in_game && voice_keys.iter().any(|k| platform::key_down(*k));
             let in_teamspeak = matches!(&lock(&state).live.teamspeak, Link::Online(s) if s.i_talk);
-            let situation = Situation {
-                playing: games::playing(in_game.then_some(front.as_str()), last),
-                game: game.clone(),
-                in_game,
-                someone_talks: self.someone_talks(&config),
-                i_talk: key_held || in_teamspeak || self.detector.speaking(),
+            let seen_now = Seen {
+                front: in_game.then_some(front.as_str()),
+                key: voice_keys.iter().any(|k| platform::key_down(*k)),
+                my_voice: in_teamspeak || self.detector.speaking(),
+                others: self.someone_talks(&config),
             };
+            let (situation, key_held) = scene.look(seen_now, Instant::now());
+            let drunk;
             {
                 let mut s = lock(&state);
-                s.live.alive = last.and_then(|r| r.playing);
-                s.live.music_reason =
-                    if config.auto_mix { rules::reason(config.rules_for(situation.game.as_deref().filter(|_| in_game || situation.playing)), &situation, MUSIC) } else { None };
+                s.live.alive = scene.alive();
+                // ohne Musik gibt es nichts, wofuer das Spiel zuruecktreten sollte
+                drunk = self.music_on.update(Instant::now(), self.music.paused_by_us || s.live.music_playing) && config.drunk;
+                s.live.drunk = drunk;
+                s.live.music_reason = if config.auto_mix || drunk { rules::reason(config.rules_for(rule_set(&situation, drunk)), &situation, MUSIC) } else { None };
                 s.live.situation = situation.clone();
             }
-            self.mix(&config, &situation);
+            self.mix(&config, &situation, drunk);
 
             // Voice-Chats
             let talking = key_held;
             let muting = talking || claude;
             if muting != was_muting || fast.elapsed() >= Duration::from_millis(250) {
                 fast = Instant::now();
-                let mut wanted: Vec<String> = Vec::new();
                 if muting {
-                    wanted = config.mute_apps.clone();
                     lock(&state).live.mute_reason = if talking {
                         format!("{} ({})", tr("You are talking in game", "Du sprichst im Spiel"), voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / "))
                     } else {
                         tr("Claude is using your microphone", "Claude benutzt dein Mikrofon").into()
                     };
                 }
-                self.mute(&wanted);
+                self.mute(&config, muting);
                 claude = config.mute_on_claude && platform::sessions(true).iter().any(|s| s.app == "claude" && s.active);
                 was_muting = muting;
             }
 
             self.voice(&config);
 
-            if slow.elapsed() >= Duration::from_millis(500) {
+            let tick = slow.elapsed() >= Duration::from_millis(500);
+            if tick {
                 slow = Instant::now();
                 self.filter(&config);
                 let mut apps: Vec<AppVolume> = Vec::new();
@@ -892,10 +913,13 @@ impl Engine {
                 mic_apps.sort();
                 mic_apps.dedup();
                 let track = self.media.track(&config.music_player, false);
-                if (config.cs2_kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
+                // ein Video im Browser ist nicht die Musik, die vorn sein soll
+                let music_playing = config.drunk && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
+                let kits_off = config.cs2_kits_off || config.drunk;
+                if (kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
-                    let result = cs2_music::update(&mut kits, config.cs2_kits_off && apps.iter().any(|a| a.app == config.music_player));
+                    let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player));
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();
                     if kits != config.cs2_kits_saved {
@@ -909,6 +933,7 @@ impl Engine {
                     s.live.track_event = track.clone().map(|t| (t, Instant::now()));
                 }
                 s.live.track = track;
+                s.live.music_playing = music_playing;
                 s.live.discord = discord;
                 s.live.mic_apps = mic_apps;
                 s.live.chatting = chatting;
@@ -916,7 +941,7 @@ impl Engine {
             }
 
             // Aenderungen von ogb uebernehmen
-            if slow.elapsed() < Duration::from_millis(20) {
+            if tick {
                 let stamp = file_time();
                 if stamp != file_stamp {
                     file_stamp = stamp;

@@ -3,7 +3,7 @@
 # umbenannte Hilfsprogramme. Aufruf: tests/linux-e2e.sh <Ordner mit opengamebar und ogb> [Teil]
 # Ohne Teil laufen alle Teile gleichzeitig, jeder mit eigenem Bildschirm, Ton und Port.
 set -u
-PARTS=(regeln tasten sprechen absturz filter)
+PARTS=(regeln drunk tasten sprechen absturz filter)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # jeder Teil zeichnet mit Software-Grafik; auf kleinen Rechnern deshalb weniger zugleich
@@ -49,10 +49,19 @@ Xvfb $DISPLAY -screen 0 "${SCREEN:-1920x1080x24}" >/dev/null 2>&1 &
 sleep 0.7; openbox >/dev/null 2>&1 &
 pulseaudio --exit-idle-time=-1 -n -L "module-native-protocol-unix" -L "module-null-sink sink_name=out" -L "module-null-source source_name=mic" >/dev/null 2>&1 &
 for i in $(seq 30); do pactl info >/dev/null 2>&1 && break; sleep 0.1; done
+# Ausgabegeraet, seine Lautstaerke und Stummschaltung gehoeren dem Nutzer
+output() { pactl get-default-sink; pactl get-sink-volume out; pactl get-sink-mute out; }
+pactl set-default-sink out; pactl set-sink-volume out 63%; OUTPUT=$(output)
 cp "$(realpath "$(which pacat)")" "$T/spotify"; cp "$T/spotify" "$T/discord"; cp "$(which xterm)" "$T/fakegame"
 "$T/spotify" --playback /dev/zero 2>/dev/null & "$T/discord" --record >/dev/null 2>&1 &
 sleep 0.5; pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 80%
 
+if [ $2 = drunk ]; then # ein Musik-Player, der sich wie jeder andere beim System meldet, und ein Spiel mit Ton
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+  dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 &
+  sleep 0.5; echo Playing >"$T/status"; /usr/bin/python3 "$(dirname "$0")/fake-player.py" "$T/status" &
+  cp "$T/spotify" "$T/dota2"; "$T/dota2" --playback /dev/zero 2>/dev/null &
+fi
 ogb game add fakegame >/dev/null; ogb set voice V >/dev/null; ogb mute add discord >/dev/null; ogb rule add Playing game 50 >/dev/null
 "$BIN/opengamebar" 2>"$T/log" &
 APP=$!
@@ -73,6 +82,17 @@ ogb game report dota2 playing >/dev/null; check "wieder leiser" 32 volume spotif
 ogb set auto_mix off >/dev/null; check "Regeln aus: sofort normal, ohne Neustart der App" 80 volume spotify
 ogb set auto_mix on >/dev/null; ogb game report dota2 idle >/dev/null; sleep 1
 ;;
+drunk)
+both() { echo "$(volume spotify) $(volume dota2)"; }
+ogb game report dota2 playing >/dev/null; check "ohne Drunk Mode: Musik leise, Spiel nach eigener Regel" "32 50" both
+ogb set drunk on >/dev/null; check "Drunk Mode: Musik vorn, Spiel zurueck" "60 45" both
+ogb rule --drunk preset FiftyFifty >/dev/null; check "50/50" "52 65" both
+curl -s -d "{\"token\":\"$(python3 -c "import json;print(json.load(open('$OPENGAMEBAR_DIR/config.json'))['gsi_token'])")\",\"game\":\"dota2\",\"playing\":true,\"tight\":true}" http://127.0.0.1:$OPENGAMEBAR_PORT >/dev/null
+check "es wird eng: Musik faellt stark ab" "12 65" both
+echo Paused >"$T/status"; check "keine Musik: das Spiel tritt nicht zurueck" 50 volume dota2
+echo Playing >"$T/status"; ogb game report dota2 playing >/dev/null; check "Musik wieder an" "52 65" both
+ogb set drunk off >/dev/null; ogb game report dota2 idle >/dev/null; check "alles wieder wie vorher" "80 100" both
+;;
 tasten)
 press ctrl+alt+F9; ogb bind add Ctrl+F8 VolumeDown --app spotify --step 10 >/dev/null; sleep 1
 press_until ctrl+F8 80 volume spotify; check "Kuerzel regelt Spotify" 70 volume spotify
@@ -87,6 +107,13 @@ xdotool keydown v; sleep 0.5; check "ohne Spiel im Vordergrund bleibt Discord of
 xdotool keydown v; check "Sprachtaste im Spiel: Discord stumm" True muted discord
 check "Overlay ist da" 1 windows Overlay
 xdotool keyup v; check "losgelassen: Discord wieder offen" False muted discord
+TOKEN=$(python3 -c "import json;print(json.load(open('$OPENGAMEBAR_DIR/config.json'))['gsi_token'])")
+say() { curl -s -o /dev/null -d "{\"token\":\"$TOKEN\",\"game\":\"fakegame\",\"playing\":true,\"typing\":$1}" http://127.0.0.1:$OPENGAMEBAR_PORT; sleep 0.3; }
+say true; xdotool keydown v; sleep 0.5; check "im Chat ist die Sprachtaste nur ein Buchstabe" False muted discord; xdotool keyup v
+say false; xdotool keydown v; check "Chat zu: sie gilt wieder" True muted discord; xdotool keyup v; check "und losgelassen" False muted discord
+ogb mute remove discord >/dev/null; ogb set mute_all on >/dev/null; sleep 0.6
+xdotool keydown v; check "ein Schalter fuer alle: Discord stumm" True muted discord; xdotool keyup v; check "und wieder offen" False muted discord
+ogb set mute_all off >/dev/null; ogb mute add discord >/dev/null; sleep 0.6
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1
 xdotool keydown v; sleep 0.5; xdotool keyup v; sleep 0.6; check "eigene Stummschaltung bleibt" True muted discord
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 0
@@ -130,6 +157,8 @@ check "hoert weiter aufs echte Mikrofon" 1 sh -c "pactl -f json list source-outp
 ogb set noise_filter off >/dev/null; check "ausgeschaltet: Mikrofon verschwindet" 0 source_there
 ;;
 esac
+check "Ausgabegeraet unveraendert" "$OUTPUT" output
 kill $APP; sleep 0.3
+check "auch nach dem Beenden" "$OUTPUT" output
 grep -v -i -E "^$|libEGL|MESA|xkbcommon" "$T/log" | head -20
 exit $FAILED

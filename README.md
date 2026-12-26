@@ -38,6 +38,7 @@ OpenGameBar puts all of it in one place. Set it up once, then control it from an
 |---|---|
 | **Mixer** | Volume for every app, by mouse, key or wheel |
 | **Mix rules** | Volumes that follow the game: pick a preset, change it per game, or write a rule like *when someone talks, music to 40 %* |
+| **Drunk Mode** | For evenings with music: the music comes first and the game steps back, or both 50/50 while you are alive. When someone talks or the round gets tight, the music drops sharply |
 | **Balance** | While someone talks, the game is raised just enough to stay as audible as before |
 | **Shortcuts** | Volume, play, skip, mute, screenshot and recording on any key or combination, for keyboards from any brand |
 | **Noise filter** | Removes fans, typing, blowing and whistling from your microphone, for TeamSpeak, Discord and everything else. Uses the free RNNoise model on your own computer. Windows needs a virtual audio cable such as [VB-CABLE](https://vb-audio.com/Cable/) for this |

@@ -33,6 +33,10 @@ pub struct Situation {
     /// das Spiel ist im Vordergrund
     pub in_game: bool,
     pub playing: bool,
+    /// das Spiel meldet, dass man gerade nicht spielt; ohne Meldung weiss man es nicht
+    pub out: bool,
+    /// Man lebt, und es wird eng
+    pub tight: bool,
     pub someone_talks: bool,
     pub i_talk: bool,
 }
@@ -46,6 +50,8 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
             When::SomeoneTalks => now.someone_talks,
             When::ITalk => now.i_talk,
             When::AnyoneTalks => now.someone_talks || now.i_talk,
+            When::Tight => now.playing && now.tight,
+            When::Out => now.in_game && now.out,
         };
         let allowed = match rule.only {
             Only::Anytime => true,
@@ -179,6 +185,20 @@ impl Hold {
     }
 }
 
+/// Bleibt nach dem letzten Mal noch 3 s wahr. Zwischen zwei Titeln meldet ein Player kurz Stille,
+/// deshalb darf nicht gleich der ganze Mix wechseln.
+#[derive(Default)]
+pub struct Linger(Option<std::time::Instant>);
+
+impl Linger {
+    pub fn update(&mut self, now: std::time::Instant, active: bool) -> bool {
+        if active {
+            self.0 = Some(now);
+        }
+        self.0.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(3))
+    }
+}
+
 #[derive(PartialEq, Debug)]
 pub enum Music {
     Pause,
@@ -220,16 +240,26 @@ impl MusicRule {
 pub struct Alarm {
     /// 0 = aus, bis 1 = ganzer Bildschirm
     pub level: f32,
+    /// Sekunden, die es schon zu laut ist
+    over: f32,
 }
 
 impl Alarm {
-    const START: f32 = 0.08;
+    pub const START: f32 = 0.08;
+    /// Eine kurze Spitze ist kein Grund, ueber dem Spiel etwas aufleuchten zu lassen
+    const PATIENCE: f32 = 0.6;
 
     /// `excess`: Abstand ueber der Grenze. Wer viel zu laut ist, sieht die Warnung schneller wachsen.
     pub fn update(&mut self, seconds: f32, excess: Option<f32>, growth: f32) -> f32 {
+        self.over = if excess.is_some() { self.over + seconds } else { 0.0 };
+        // Anfang und Ende blenden weich, der Teil dazwischen waechst mit der Lautstaerke
+        let faint = self.level < Self::START;
         self.level = match excess {
-            Some(excess) => (self.level + seconds / growth * (0.6 + 2.5 * excess).clamp(0.6, 4.0)).clamp(Self::START, 1.0),
-            None => (self.level - seconds / 1.5).max(0.0),
+            Some(_) if faint && self.level == 0.0 && self.over < Self::PATIENCE => 0.0,
+            Some(_) if faint => (self.level + seconds * Self::START / 0.3).min(Self::START),
+            Some(excess) => (self.level + seconds / growth * (0.6 + 2.5 * excess).clamp(0.6, 4.0)).min(1.0),
+            None if self.level > Self::START => (self.level - seconds / 1.5).max(Self::START),
+            None => (self.level - seconds * Self::START / 0.6).max(0.0),
         };
         self.level
     }
@@ -361,12 +391,35 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_between_two_songs_does_not_change_the_mix() {
+        let (mut linger, start) = (Linger::default(), std::time::Instant::now());
+        let mut at = |ms, active| linger.update(start + std::time::Duration::from_millis(ms), active);
+        assert!(!at(0, false), "no music yet");
+        assert!(at(100, true) && at(200, false) && at(2_900, false));
+        assert!(!at(3_200, false) && !at(9_000, false), "the music is over");
+    }
+
+    /// Focus haelt die Musik an, obwohl keine laeuft: Das darf nicht als Musik zaehlen
+    #[test]
+    fn a_pause_that_paused_nothing_is_not_music() {
+        let mut music = MusicRule::default();
+        assert_eq!(music.update(true, true, false), None);
+        assert!(music.is_paused() && !music.paused_by_us);
+    }
+
+    #[test]
     fn warnung_waechst_und_verschwindet() {
         let mut alarm = Alarm::default();
         assert_eq!(alarm.update(0.1, None, 8.0), 0.0);
-        let first = alarm.update(0.1, Some(0.16), 8.0);
-        assert!((0.05..0.15).contains(&first));
-        (0..40).for_each(|_| {
+        // eine kurze Spitze zeigt nichts, auch nicht mehrmals hintereinander
+        for _ in 0..5 {
+            assert!((0..5).all(|_| alarm.update(0.1, Some(0.16), 8.0) == 0.0));
+            alarm.update(0.1, None, 8.0);
+        }
+        let start: Vec<f32> = (0..12).map(|_| alarm.update(0.1, Some(0.16), 8.0)).collect();
+        assert!(start.windows(2).all(|w| w[1] - w[0] < 0.04), "blendet ein: {start:?}");
+        assert!((0.05..0.15).contains(&start[11]));
+        (0..38).for_each(|_| {
             alarm.update(0.1, Some(0.16), 8.0);
         });
         assert!((0.4..0.7).contains(&alarm.level), "{}", alarm.level);
@@ -377,8 +430,8 @@ mod tests {
         // kurzes Luftholen setzt nicht zurueck, Ruhe schon
         alarm.update(0.3, None, 8.0);
         assert!(alarm.level > 0.7);
-        alarm.update(2.0, None, 8.0);
-        assert_eq!(alarm.level, 0.0);
+        let end: Vec<f32> = (0..30).map(|_| alarm.update(0.1, None, 8.0)).collect();
+        assert!(end.contains(&0.0) && end.iter().filter(|l| (0.001..Alarm::START).contains(*l)).count() >= 4, "blendet aus: {end:?}");
     }
 
     #[test]

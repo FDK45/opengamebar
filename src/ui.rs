@@ -1,5 +1,5 @@
 //! Das Hauptfenster.
-use crate::config::{Action, Binding, Config, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
+use crate::config::{Action, Binding, Config, DRUNK, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
 use crate::engine::{self, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
@@ -60,6 +60,7 @@ impl Page {
 struct Editor {
     index: Option<usize>,
     binding: Binding,
+    recording: bool,
 }
 
 struct App {
@@ -73,6 +74,10 @@ struct App {
     /// Namen der Mikrofone, beim Oeffnen der Seite gelesen
     microphones: Option<Vec<String>>,
     recording_voice_key: bool,
+    /// Voice-Chats, die beim Ausschalten auf der Startseite gewaehlt waren
+    muted_before: Option<(bool, Vec<String>)>,
+    /// Reiter und Regeln, die eine Vorlage zuletzt ersetzt hat
+    own_mix: Option<(Option<String>, Vec<Rule>)>,
     preview: Option<Instant>,
     autostart: bool,
     visible: bool,
@@ -136,6 +141,8 @@ pub fn run() -> eframe::Result {
                 rules_of: None,
                 microphones: None,
                 recording_voice_key: false,
+                muted_before: None,
+                own_mix: None,
                 preview: None,
                 autostart: platform::autostart(),
                 visible: !tray || !platform::TRAY,
@@ -160,20 +167,23 @@ fn percent(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>) -
     .changed()
 }
 
-/// Schalter je Voice-Chat: bekannte, ausgewaehlte und alle, die gerade ein Mikrofon offen haben
-fn voice_apps(ui: &mut Ui, chosen: &mut Vec<String>, open: &[String]) {
+/// Ein Schalter fuer alle Voice-Chats, darunter einzelne: bekannte, ausgewaehlte und alle, die
+/// gerade ein Mikrofon offen haben
+fn voice_apps(ui: &mut Ui, config: &mut Config, open: &[String]) {
+    let all = tr("All voice chats", "Alle Voice-Chats");
+    row(ui, all, tr("Also new ones. Never the game itself", "Auch neue. Nie das Spiel selbst"), |ui| {
+        switch(ui, &mut config.mute_all, all);
+    });
+    line(ui);
     let mut apps: Vec<String> = vec!["discord".into(), "teamspeak".into()];
-    apps.extend(chosen.iter().chain(open).cloned());
+    apps.extend(config.mute_apps.iter().chain(&config.mute_except).chain(open).cloned());
     let mut seen = std::collections::BTreeSet::new();
     for app in apps.into_iter().filter(|a| seen.insert(a.clone())) {
-        let mut on = chosen.contains(&app);
+        let mut on = config.mutes(&app);
         let detail = if open.contains(&app) { tr("Has your microphone open", "Hat dein Mikrofon offen") } else { "" };
         row(ui, &app_label(&app), detail, |ui| {
             if switch(ui, &mut on, &app_label(&app)).changed() {
-                chosen.retain(|a| *a != app);
-                if on {
-                    chosen.push(app.clone());
-                }
+                config.set_mute(&app, on);
             }
         });
     }
@@ -181,19 +191,19 @@ fn voice_apps(ui: &mut Ui, chosen: &mut Vec<String>, open: &[String]) {
 
 /// Was das Stummschalten gerade tut, oder warum es nichts tut
 fn mute_status(config: &Config, live: &Live) -> (bool, String) {
-    let apps = config.mute_apps.iter().map(|a| app_label(a)).collect::<Vec<_>>().join(", ");
+    let apps = if config.mute_all { tr("all voice chats", "alle Voice-Chats").into() } else { config.mute_apps.iter().map(|a| app_label(a)).collect::<Vec<_>>().join(", ") };
     let keys = live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
     if !live.muted_apps.is_empty() {
         return (true, format!("{} · {}: {}", live.mute_reason, tr("muted", "stumm"), live.muted_apps.join(", ")));
     }
     let text = if apps.is_empty() {
-        tr("Off: no voice chat chosen above", "Aus: oben ist kein Voice-Chat gewählt").into()
+        tr("Off", "Aus").into()
     } else if keys.is_empty() {
         tr("Does nothing: no voice key set", "Tut nichts: keine Sprachtaste gesetzt").into()
     } else if !live.situation.in_game {
         format!("{} ({keys} → {apps})", tr("Waiting for a game in front", "Wartet, bis ein Spiel vorne ist"))
     } else {
-        format!("{} {keys}: {apps} {}", tr("Ready. While you hold", "Bereit. Solange du hältst:"), tr("go silent", "wird stumm"))
+        format!("{} {keys}: {apps} {}", tr("Ready. While you hold", "Bereit. Solange du hältst:"), tr("go silent", "stumm"))
     };
     (false, text)
 }
@@ -201,15 +211,17 @@ fn mute_status(config: &Config, live: &Live) -> (bool, String) {
 /// Warum die Musik gerade leiser ist
 fn music_status(live: &Live) -> Option<String> {
     let talking = match &live.teamspeak {
-        Link::Online(t) if !t.talking.is_empty() => t.talking.join(", "),
-        _ => tr("someone in voice chat", "jemand im Voice-Chat").into(),
+        Link::Online(t) if !t.talking.is_empty() => format!("{} {}", t.talking.join(", "), tr("talking", "am Reden")),
+        _ => tr("someone talks in voice chat", "jemand spricht im Voice-Chat").into(),
     };
     let why = match live.music_reason? {
         When::ITalk => tr("you are talking", "du sprichst").into(),
         When::Playing => tr("you are in a round", "du lebst in der Runde").into(),
-        _ => format!("{talking} {}", tr("is talking", "spricht")),
+        When::Tight => tr("it gets tight", "es wird eng").into(),
+        When::Out => tr("you are out", "du bist draußen").into(),
+        _ => talking,
     };
-    Some(format!("{}: {why}", tr("Mix rules at work", "Mix-Regeln greifen")))
+    Some(format!("{}: {why}", if live.drunk { "Drunk Mode" } else { tr("Mix rules at work", "Mix-Regeln greifen") }))
 }
 
 impl App {
@@ -247,7 +259,11 @@ impl App {
                     ui.add(egui::Label::new(app_label(&app.app)).truncate());
                 });
             }
-            ui.spacing_mut().slider_width = (ui.available_width() - 76.0).max(80.0);
+            ui.spacing_mut().interact_size.x = VALUE;
+            ui.spacing_mut().slider_width = (ui.available_width() - VALUE - ui.spacing().item_spacing.x).max(80.0);
+            if app.muted {
+                ui.visuals_mut().selection.bg_fill = colors(ui).line;
+            }
             if percent(ui, &mut app.volume, 0.0..=1.0) {
                 self.send(Event::SetVolume(app.app.clone(), app.volume));
             }
@@ -282,8 +298,11 @@ impl App {
                         Some(_) => (tr("Playing", "Wiedergabe"), ""),
                         None => (tr("Nothing is playing", "Es läuft nichts"), tr("Start your music player", "Starte deinen Musik-Player")),
                     };
+                    ui.add_space(if detail.is_empty() { 20.0 } else { 9.0 }); // mittig neben dem 64 hohen Bild
                     ui.add(egui::Label::new(bold(title, 18.0)).truncate());
-                    ui.add(egui::Label::new(RichText::new(detail).color(p.weak)).truncate());
+                    if !detail.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(detail).color(p.weak)).truncate());
+                    }
                 });
             });
         });
@@ -299,9 +318,11 @@ impl App {
     fn home(&mut self, ui: &mut Ui, s: &mut Shared) {
         group(ui, "", |ui| self.media(ui, &mut s.live, &s.config.music_player));
         let state = |on: bool, text: &'static str| if on { text } else { tr("Off", "Aus") };
-        let width = (ui.available_width() - 16.0) / 3.0;
+        // im schmalen Fenster zwei statt vier Kacheln je Reihe
+        let columns = if ui.available_width() < 620.0 { 2.0 } else { 4.0 };
+        let width = ((ui.available_width() - 8.0 * (columns - 1.0)) / columns).floor();
         let mut go = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // was noch eingerichtet werden muss, fuehrt zur passenden Seite statt still nichts zu tun
             let active = s.config.rules_for(s.live.situation.game.as_deref().filter(|_| s.live.situation.in_game)).iter().filter(|r| r.enabled).count();
             let on = s.config.auto_mix && active > 0;
@@ -320,42 +341,51 @@ impl App {
                 if active > 0 { s.config.auto_mix ^= true } else { go = Some(Page::Rules) }
             }
 
-            let on = !s.config.mute_apps.is_empty();
+            let on = s.config.mutes_any();
             let muted = s.live.muted_apps.join(", ");
             let text = if muted.is_empty() {
                 if on && !s.live.voice_keys.is_empty() {
                     let keys = s.live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
-                    format!("{} {keys}", tr("While you hold", "Solange du hältst:"))
+                    format!("{} {keys}", tr("While you hold", "Bei Taste"))
+                } else if on && s.config.mute_on_claude {
+                    tr("While Claude listens", "Wenn Claude zuhört").to_string()
                 } else {
-                    state(on, tr("While you talk in game", "Wenn du im Spiel sprichst")).to_string()
+                    state(on, tr("No voice key set", "Sprachtaste fehlt")).to_string()
                 }
             } else {
                 format!("{}: {muted}", tr("Muted", "Stumm"))
             };
-            if tile(ui, width, Icon::Voice, tr("Mute voice chat", "Voice-Chat stumm"), &text, on).clicked() {
-                // beim Einschalten: was gerade das Mikrofon benutzt, sonst selbst auswaehlen
-                if on {
-                    s.config.mute_apps.clear()
-                } else {
-                    s.config.mute_apps = s.live.mic_apps.clone()
-                }
-                if s.config.mute_apps.is_empty() && !on {
+            if tile(ui, width, Icon::Muted, tr("Mute voice chat", "Voice-Chat stumm"), &text, on).clicked() {
+                if on && s.live.voice_keys.is_empty() && !s.config.mute_on_claude {
                     go = Some(Page::Voice);
+                } else if on {
+                    // die Auswahl kommt beim naechsten Einschalten zurueck
+                    self.muted_before = Some((std::mem::take(&mut s.config.mute_all), std::mem::take(&mut s.config.mute_apps)));
+                } else {
+                    (s.config.mute_all, s.config.mute_apps) = self.muted_before.take().unwrap_or((true, Vec::new()));
                 }
             }
 
             let calibrated = s.config.voice_profile.is_some();
             let text = match &s.live.mic_error {
                 Some(error) if s.config.warn_loud => error,
-                _ if !calibrated => tr("Calibrate first (8 s)", "Zuerst einmessen (8 s)"),
+                _ if !calibrated => tr("Calibrate first", "Zuerst einmessen"),
                 _ if s.live.loud => tr("Too loud", "Zu laut"),
                 _ => state(s.config.warn_loud, tr("Listening", "Hört zu")),
             };
             if tile(ui, width, Icon::Sound, tr("Too-loud warning", "Zu-laut-Warnung"), text, s.config.warn_loud).clicked() {
                 if calibrated { s.config.warn_loud ^= true } else { go = Some(Page::Voice) }
             }
-        });
-        ui.horizontal(|ui| {
+            let on = s.config.drunk;
+            let text = if on && !s.live.drunk { tr("Waits for music", "Wartet auf Musik") } else { state(on, tr("Music first", "Musik geht vor")) };
+            if tile(ui, width, Icon::Drunk, "Drunk Mode", text, on).clicked() {
+                s.config.drunk = !on;
+            }
+            let on = s.config.noise_filter;
+            let text = if on && s.live.filter == crate::filter::Status::NeedsCable { tr("Driver missing", "Treiber fehlt") } else { state(on, tr("On", "An")) };
+            if tile(ui, width, Icon::Voice, tr("Noise filter", "Rauschfilter"), text, on).clicked() {
+                if on || cfg!(not(windows)) { s.config.noise_filter = !on } else { go = Some(Page::Voice) }
+            }
             let on = s.config.overlay;
             if tile(ui, width, Icon::Overlay, "Overlay", state(on, tr("On", "An")), on).clicked() {
                 s.config.overlay = !on;
@@ -371,8 +401,18 @@ impl App {
         });
         if let Some(page) = go {
             self.page = page;
+            self.microphones = None;
         }
         ui.add_space(6.0);
+        if let Link::Online(teamspeak) = &s.live.teamspeak {
+            group(ui, tr("Who is talking", "Wer spricht"), |ui| {
+                let names = teamspeak.talking.join(", ");
+                lamp(ui, !names.is_empty(), if names.is_empty() { tr("Nobody", "Niemand") } else { &names });
+            });
+        }
+        if s.config.overlay_items.iter().all(|i| i.part != crate::config::Part::Performance || i.show == Show::Off) {
+            return;
+        }
         group(ui, tr("Performance", "Leistung"), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 24.0;
@@ -409,7 +449,7 @@ impl App {
     fn shortcuts(&mut self, ui: &mut Ui, s: &mut Shared) {
         ui.horizontal(|ui| {
             if primary(ui, tr("Add shortcut", "Kürzel hinzufügen")).clicked() {
-                self.editor = Some(Editor { index: None, binding: Binding::new(0, 0, Action::VolumeUp, MUSIC, 5, false) });
+                self.editor = Some(Editor { index: None, binding: Binding::new(0, 0, Action::VolumeUp, MUSIC, 5, false), recording: false });
                 s.live.capture = Capture::Off;
             }
         });
@@ -430,14 +470,13 @@ impl App {
                                 remove = Some(i);
                             }
                             if icon_button(ui, Icon::Edit, tr("Edit", "Ändern"), 28.0).clicked() {
-                                self.editor = Some(Editor { index: Some(i), binding: b.clone() });
+                                self.editor = Some(Editor { index: Some(i), binding: b.clone(), recording: false });
                                 s.live.capture = Capture::Off;
                             }
                             ui.with_layout(Layout::top_down(Align::Min).with_main_align(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                if !b.action.has_app() && !b.action.has_step() && !b.only_in_game {
-                                    ui.add_space(12.0);
-                                }
+                                let single = !b.action.has_app() && !b.action.has_step() && !b.only_in_game;
+                                ui.add_space(if single { 12.0 } else { 3.0 });
                                 ui.add(egui::Label::new(b.action.name()).truncate());
                                 let mut detail = Vec::new();
                                 if b.action.has_app() {
@@ -484,8 +523,12 @@ impl App {
         let mut close = false;
         let mut save = false;
         let mut both = false;
+        let recording = matches!(s.live.capture, Capture::Waiting(_));
+        // Esc bricht zuerst nur das Aufnehmen ab; das hat die Engine vielleicht schon getan
+        let was_recording = std::mem::replace(&mut editor.recording, recording);
         let b = &mut editor.binding;
-        egui::Modal::new(egui::Id::unique("shortcut")).show(ctx, |ui| {
+        let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::same(22)).shadow(egui::Shadow::NONE);
+        let modal = egui::Modal::new(egui::Id::unique("shortcut")).frame(frame).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.label(bold(if editor.index.is_some() { tr("Edit shortcut", "Kürzel ändern") } else { tr("New shortcut", "Neues Kürzel") }, 18.0));
             ui.add_space(4.0);
@@ -512,7 +555,9 @@ impl App {
             }
             if b.action.has_step() {
                 row(ui, tr("Step", "Schritt"), "", |ui| {
-                    ui.add(egui::Slider::new(&mut b.step, 1..=25).suffix(" %"));
+                    slider(ui, |ui| {
+                        ui.add(egui::Slider::new(&mut b.step, 1..=25).suffix(" %"));
+                    });
                 });
             }
             row(ui, tr("Only while a game is in front", "Nur wenn ein Spiel im Vordergrund ist"), "", |ui| {
@@ -532,6 +577,7 @@ impl App {
                         let button = ui.button(tr("Record keys", "Tasten aufnehmen"));
                         if button.clicked() {
                             button.surrender_focus(); // sonst loest die Leertaste den Knopf erneut aus
+                            s.live.capture_modifiers = false;
                             s.live.capture = Capture::Waiting(Instant::now());
                         }
                     });
@@ -565,6 +611,7 @@ impl App {
                 }
             });
         });
+        close |= modal.is_top_modal && !modal.any_popup_open && !recording && !was_recording && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if save {
             let mut list = vec![b.clone()];
             if both {
@@ -601,6 +648,7 @@ impl App {
                 Capture::Off => self.recording_voice_key = false,
                 Capture::Waiting(_) => {}
             }
+            s.live.capture_modifiers = self.recording_voice_key;
         }
         self.microphone(ui, s);
         group(ui, tr("Am I too loud?", "Bin ich zu laut?"), |ui| {
@@ -612,9 +660,18 @@ impl App {
                 ),
             );
             if let Some(since) = s.live.calibration {
-                let left = engine::CALIBRATION.saturating_sub(since.elapsed()).as_secs_f32();
                 ui.label(bold(tr("Talk normally, as if explaining a round", "Sprich normal, als würdest du eine Runde erklären"), 18.0));
-                ui.add(egui::ProgressBar::new(left / engine::CALIBRATION.as_secs_f32()).desired_height(8.0).fill(colors(ui).accent));
+                let part = ui.ctx().animate_value_with_time(ui.scope_id().with("learned"), s.live.learned, 0.2);
+                ui.add(egui::ProgressBar::new(part).desired_height(8.0).fill(colors(ui).accent));
+                let slow = since.elapsed().as_secs() >= 8 && s.live.learned < 0.3;
+                hint(
+                    ui,
+                    if slow {
+                        tr("Hardly anything arrives. Is the right microphone chosen above?", "Es kommt kaum etwas an. Ist oben das richtige Mikrofon gewählt?")
+                    } else {
+                        tr("Pauses are fine. It is done when the bar is full.", "Pausen sind kein Problem. Fertig, wenn der Balken voll ist.")
+                    },
+                );
                 if let Some(error) = &s.live.mic_error {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
@@ -636,9 +693,11 @@ impl App {
                 }
                 row(ui, tr("Sensitivity", "Empfindlichkeit"), tr("Higher warns earlier", "Höher warnt früher"), |ui| {
                     let mut value = 1.7 - s.config.loud_limit;
-                    if percent(ui, &mut value, 0.2..=1.3) {
-                        s.config.loud_limit = 1.7 - value;
-                    }
+                    slider(ui, |ui| {
+                        if percent(ui, &mut value, 0.2..=1.3) {
+                            s.config.loud_limit = 1.7 - value;
+                        }
+                    });
                 });
                 row(
                     ui,
@@ -649,15 +708,22 @@ impl App {
                     },
                 );
                 if s.config.flash {
+                    row(ui, tr("On every screen", "Auf allen Bildschirmen"), "", |ui| {
+                        switch(ui, &mut s.config.flash_everywhere, tr("On every screen", "Auf allen Bildschirmen"));
+                    });
                     row(ui, tr("Glow strength", "Stärke des Leuchtens"), "", |ui| {
-                        percent(ui, &mut s.config.flash_strength, 0.2..=1.0);
+                        slider(ui, |ui| {
+                            percent(ui, &mut s.config.flash_strength, 0.2..=1.0);
+                        });
                     });
                     row(
                         ui,
                         tr("Fills the screen after", "Füllt den Bildschirm nach"),
                         tr("Much faster when you are much too loud", "Viel schneller, wenn du viel zu laut bist"),
                         |ui| {
-                            ui.add(egui::Slider::new(&mut s.config.loud_growth, 2.0..=30.0).suffix(" s").max_decimals(0));
+                            slider(ui, |ui| {
+                                ui.add(egui::Slider::new(&mut s.config.loud_growth, 2.0..=30.0).suffix(" s").max_decimals(0));
+                            });
                         },
                     );
                 }
@@ -666,7 +732,7 @@ impl App {
                 });
             }
             ui.horizontal(|ui| {
-                let start = if calibrated { ui.button(tr("Calibrate again", "Neu einmessen")) } else { primary(ui, tr("Calibrate (8 seconds)", "Einmessen (8 Sekunden)")) };
+                let start = if calibrated { ui.button(tr("Calibrate again", "Neu einmessen")) } else { primary(ui, tr("Calibrate", "Einmessen")) };
                 if start.clicked() {
                     self.send(Event::Calibrate);
                 }
@@ -684,8 +750,8 @@ impl App {
                     "Deine Freunde hören dich nicht, während du im Spiel sprichst. Hast du dich selbst stummgeschaltet, lässt OpenGameBar das so.",
                 ),
             );
-            voice_apps(ui, &mut s.config.mute_apps, &s.live.mic_apps);
-            hint(ui, tr("Any other voice chat appears here as soon as it uses your microphone.", "Jeder andere Voice-Chat erscheint hier, sobald er dein Mikrofon benutzt."));
+            voice_apps(ui, &mut s.config, &s.live.mic_apps);
+            hint(ui, tr("Other voice chats appear here as soon as they use your microphone.", "Andere Voice-Chats erscheinen hier, sobald sie dein Mikrofon benutzen."));
             line(ui);
             let detail = tr("Reads the key from the settings of Counter-Strike 2", "Liest die Taste aus den Einstellungen von Counter-Strike 2");
             row(ui, tr("Take the voice key from the game", "Sprachtaste aus dem Spiel übernehmen"), detail, |ui| {
@@ -693,11 +759,12 @@ impl App {
             });
             let names: Vec<String> = s.live.voice_keys.iter().map(|k| key_name(*k)).collect();
             row(ui, tr("Voice key in the game", "Sprachtaste im Spiel"), tr("The key you hold to talk", "Die Taste, die du zum Sprechen hältst"), |ui| {
-                let text = if self.recording_voice_key { tr("Press a key …", "Taste drücken …").to_string() } else { names.join(" / ") };
+                let text = if self.recording_voice_key { tr("Press a key (Esc cancels)", "Taste drücken (Esc bricht ab)").to_string() } else { names.join(" / ") };
                 let button = ui.button(if text.is_empty() { tr("Choose", "Wählen") } else { &text });
                 if button.clicked() {
                     button.surrender_focus();
                     self.recording_voice_key = true;
+                    s.live.capture_modifiers = true;
                     s.live.capture = Capture::Waiting(Instant::now());
                 }
             });
@@ -724,7 +791,12 @@ impl App {
             row(ui, tr("Microphone", "Mikrofon"), detail, |ui| {
                 let standard = tr("System default", "Standard des Systems");
                 if names.is_empty() {
-                    ui.label(standard);
+                    // unter Linux waehlt man das Mikrofon im System
+                    if cfg!(windows) {
+                        ui.label(RichText::new(tr("No microphone found", "Kein Mikrofon gefunden")).color(colors(ui).warning));
+                    } else {
+                        ui.label(standard);
+                    }
                     return;
                 }
                 let current = if s.config.microphone.is_empty() { standard } else { &s.config.microphone }.to_string();
@@ -796,7 +868,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(tr("When", "Wenn"));
                         pick(ui, "when", &mut r.when, &When::ALL.map(|w| (w, w.name().to_string())));
-                        if r.when != When::Playing {
+                        if r.when.is_talk() {
                             pick(ui, "only", &mut r.only, &Only::ALL.map(|o| (o, o.name().to_string())));
                         }
                     });
@@ -806,8 +878,9 @@ impl App {
                         pick(ui, "app", &mut r.app, &names);
                         let mut pause = r.percent == 0;
                         if r.app == MUSIC {
-                            choice(ui, &mut pause, &[(true, tr("pause", "pausieren")), (false, tr("quieter", "leiser"))]);
+                            choice(ui, &mut pause, &[(true, tr("pause", "pausieren")), (false, tr("lower to", "leiser auf"))]);
                         } else {
+                            ui.label(tr("to", "auf"));
                             pause = false;
                         }
                         r.percent = if pause { 0 } else { if r.percent == 0 { 30 } else { r.percent } };
@@ -860,11 +933,13 @@ impl App {
         let mut seen = std::collections::BTreeSet::new();
         apps.retain(|a| *a != s.config.music_player && seen.insert(a.clone()));
         // Reiter: allgemeine Regeln oder die Ausnahme eines Spiels
-        if self.rules_of.as_ref().is_some_and(|g| !s.config.games.contains(g)) {
+        if self.rules_of.as_ref().is_some_and(|g| g != DRUNK && !s.config.games.contains(g)) {
             self.rules_of = None;
         }
-        let tabs: Vec<(Option<String>, String)> =
-            std::iter::once((None, tr("All games", "Alle Spiele").to_string())).chain(s.config.games.iter().map(|g| (Some(g.clone()), app_label(g)))).collect();
+        let tabs: Vec<(Option<String>, String)> = [(None, tr("All games", "Alle Spiele").to_string()), (Some(DRUNK.into()), "Drunk Mode".into())]
+            .into_iter()
+            .chain(s.config.games.iter().map(|g| (Some(g.clone()), app_label(g))))
+            .collect();
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             let p = colors(ui);
@@ -880,7 +955,19 @@ impl App {
         if self.rules_of.as_deref() == Some("cs2") {
             self.cs2(ui, s);
         }
-        let own = self.rules_of.as_ref().is_none_or(|g| s.config.game_rules.contains_key(g));
+        let drunk = self.rules_of.as_deref() == Some(DRUNK);
+        if drunk {
+            group(ui, "", |ui| {
+                let detail = tr(
+                    "Replaces all other rules while music plays. Also mutes the CS2 music kits once set up under Counter-Strike 2",
+                    "Ersetzt alle anderen Regeln, solange Musik läuft. Macht auch die CS2-Musikkits stumm, sobald das unter Counter-Strike 2 eingerichtet ist",
+                );
+                row(ui, "Drunk Mode", detail, |ui| {
+                    switch(ui, &mut s.config.drunk, "Drunk Mode");
+                });
+            });
+        }
+        let own = drunk || self.rules_of.as_ref().is_none_or(|g| s.config.game_rules.contains_key(g));
         if let (false, Some(game)) = (own, &self.rules_of) {
             group(ui, "", |ui| {
                 row(
@@ -896,25 +983,31 @@ impl App {
             });
         } else {
             let game = self.rules_of.clone();
+            let presets: &[Preset] = if drunk { &Preset::DRUNK } else { &Preset::ALL };
             let rules = match &game {
+                Some(_) if drunk => &mut s.config.drunk_rules,
                 Some(g) => s.config.game_rules.entry(g.clone()).or_default(),
                 None => &mut s.config.rules,
             };
             let mut back = false;
             group(ui, "", |ui| {
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - 24.0) / 4.0;
-                    for preset in Preset::ALL {
+                    let gaps = 8.0 * (presets.len() - 1) as f32;
+                    let width = (ui.available_width() - gaps) / presets.len() as f32;
+                    for &preset in presets {
                         let selected = *rules == preset.rules();
                         let p = colors(ui);
                         let text = if selected { bold(preset.name(), 14.0).color(p.back) } else { RichText::new(preset.name()) };
                         let button = egui::Button::new(text).fill(if selected { p.text } else { p.raised }).min_size(vec2(width, 32.0));
                         if ui.add(button).on_hover_text(preset.detail()).clicked() {
+                            if presets.iter().all(|p| *rules != p.rules()) {
+                                self.own_mix = Some((game.clone(), rules.clone()));
+                            }
                             *rules = preset.rules();
                         }
                     }
                 });
-                let current = Preset::ALL.iter().find(|p| *rules == p.rules());
+                let current = presets.iter().find(|p| *rules == p.rules());
                 hint(ui, current.map_or(tr("Your own mix", "Deine eigene Mischung"), |p| p.detail()));
                 ui.add_space(4.0);
                 line(ui);
@@ -933,7 +1026,10 @@ impl App {
                     if ui.button(tr("Add rule", "Regel hinzufügen")).clicked() {
                         rules.push(Rule { enabled: true, ..Rule::new(When::AnyoneTalks, MUSIC, 40, Only::Anytime) });
                     }
-                    back = game.is_some() && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
+                    if self.own_mix.as_ref().is_some_and(|(of, _)| *of == game) && ui.button(tr("Restore my mix", "Meine Mischung zurückholen")).clicked() {
+                        *rules = self.own_mix.take().map(|(_, own)| own).unwrap_or_default();
+                    }
+                    back = game.is_some() && !drunk && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
                 });
             });
             if let (true, Some(g)) = (back, &game) {
@@ -1004,14 +1100,14 @@ impl App {
     fn cs2(&self, ui: &mut Ui, s: &mut Shared) {
         group(ui, "", |ui| {
             let detail = if s.live.port_busy {
-                tr("Port 3737 is used by another program", "Port 3737 ist von einem anderen Programm belegt")
+                tr("Port 3737 is in use. Close the other program, then restart OpenGameBar", "Port 3737 ist belegt. Schließe das andere Programm und starte OpenGameBar neu")
             } else if s.live.cs2_ready {
                 tr("Connected. If nothing arrives, restart CS2 once", "Verbunden. Kommt nichts an, starte CS2 einmal neu")
             } else {
                 tr("Needs one small file in the game's cfg folder", "Braucht eine kleine Datei im cfg-Ordner des Spiels")
             };
             row(ui, tr("Know when you are alive", "Erkennen, ob du lebst"), detail, |ui| {
-                if !s.live.cs2_ready && primary(ui, tr("Connect", "Verbinden")).clicked() {
+                if !s.live.cs2_ready && !s.live.port_busy && primary(ui, tr("Connect", "Verbinden")).clicked() {
                     self.send(Event::SetupCs2);
                 }
             });
@@ -1020,10 +1116,11 @@ impl App {
             row(ui, tr("Mute music kits while your own music runs", "Musikkits stumm, wenn eigene Musik läuft"), detail, |ui| {
                 switch(ui, &mut s.config.cs2_kits_off, "Kits");
             });
-            if s.config.cs2_kits_off {
+            if s.config.cs2_kits_off || s.config.drunk {
                 if let Some(error) = &s.live.kits_error {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
+                line(ui);
                 let detail = tr("Add it once in Steam. It applies from the next start of the game", "Einmal bei Steam eintragen. Gilt ab dem nächsten Start des Spiels");
                 row(ui, &format!("{}: {}", tr("Launch option", "Startoption"), crate::cs2_music::LAUNCH_OPTION), detail, |ui| {
                     if ui.button(tr("Copy", "Kopieren")).clicked() {
@@ -1130,18 +1227,9 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.set_min_height(42.0);
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.add_enabled_ui(i > 0, |ui| {
-                            if icon_button(ui, Icon::Up, tr("Move up", "Nach oben"), 24.0).clicked() {
-                                swap = Some((i, i - 1));
-                            }
-                        });
-                        ui.add_enabled_ui(i < last, |ui| {
-                            if icon_button(ui, Icon::Down, tr("Move down", "Nach unten"), 24.0).clicked() {
-                                swap = Some((i, i + 1));
-                            }
-                        });
-                        ui.add_space(10.0);
-                        row(ui, item.part.name(), item.part.detail(), |ui| {
+                        let left = ui.cursor().left();
+                        ui.add_space(58.0);
+                        let y = row_center(ui, item.part.name(), item.part.detail(), |ui| {
                             let mut options = vec![(Show::Off, tr("Off", "Aus"))];
                             if item.part.has_events() {
                                 options.push((Show::Events, if item.part.has_always() { tr("On events", "Bei Ereignis") } else { tr("On", "An") }));
@@ -1151,6 +1239,17 @@ impl App {
                             }
                             choice(ui, &mut item.show, &options);
                         });
+                        // die Pfeile zuletzt: erst jetzt steht die Mitte der Zeile fest
+                        for (k, icon, name, possible) in [(0, Icon::Up, tr("Move up", "Nach oben"), i > 0), (1, Icon::Down, tr("Move down", "Nach unten"), i < last)] {
+                            let rect = Rect::from_center_size(egui::pos2(left + 12.0 + 24.0 * k as f32, y), vec2(24.0, 24.0));
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                                ui.add_enabled_ui(possible, |ui| {
+                                    if icon_button(ui, icon, name, 24.0).clicked() {
+                                        swap = Some((i, if k == 0 { i - 1 } else { i + 1 }));
+                                    }
+                                });
+                            });
+                        }
                     });
                 });
                 if i < last {
@@ -1163,7 +1262,11 @@ impl App {
         });
         group(ui, tr("Connect TeamSpeak", "TeamSpeak verbinden"), |ui| {
             let status = match &s.live.teamspeak {
-                Link::NoKey => "",
+                Link::NoKey if c.teamspeak_key.is_empty() => "",
+                Link::NoKey if !c.overlay || c.overlay_items.iter().any(|i| i.part == crate::config::Part::TeamSpeak && i.show == Show::Off) => {
+                    tr("Switch on the overlay and TeamSpeak above", "Schalte oben Overlay und TeamSpeak ein")
+                }
+                Link::NoKey => tr("Connecting …", "Verbindet …"),
                 Link::NotRunning => tr("TeamSpeak 3 is not running", "TeamSpeak 3 läuft nicht"),
                 Link::WrongKey => tr("TeamSpeak rejects this key", "TeamSpeak lehnt den Schlüssel ab"),
                 Link::NoServer => tr("Connected, but you are on no server", "Verbunden, aber du bist auf keinem Server"),
@@ -1242,6 +1345,7 @@ impl App {
             row(ui, tr("Language", "Sprache"), "", |ui| {
                 select(ui, "language", &mut c.language, &[("auto", tr("Same as system", "Wie das System")), ("en", "English"), ("de", "Deutsch")]);
             });
+            line(ui);
             row(ui, tr("Appearance", "Darstellung"), "", |ui| {
                 select(ui, "theme", &mut c.theme, &[("auto", tr("Same as system", "Wie das System")), ("light", tr("Light", "Hell")), ("dark", tr("Dark", "Dunkel"))]);
             });
@@ -1259,12 +1363,14 @@ impl App {
                     }
                 },
             );
+            line(ui);
             row(ui, tr("Show in the start menu", "Im Startmenü anzeigen"), "", |ui| {
                 if switch(ui, &mut c.menu_entry, tr("Start menu", "Startmenü")).changed() {
                     platform::set_menu_entry(c.menu_entry);
                 }
             });
             if platform::TRAY {
+                line(ui);
                 row(
                     ui,
                     tr("Keep running when closed", "Beim Schließen weiterlaufen"),
@@ -1274,6 +1380,7 @@ impl App {
                     },
                 );
             }
+            ui.add_space(4.0);
             if ui.button(tr("Quit OpenGameBar", "OpenGameBar beenden")).clicked() {
                 self.quitting = true;
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -1288,6 +1395,7 @@ impl App {
                     switch(ui, &mut c.auto_update, "Update");
                 },
             );
+            line(ui);
             let detail = match &s.live.update {
                 Status::Idle => String::new(),
                 Status::Checking => tr("Looking for a new version …", "Suche nach neuer Version …").into(),
@@ -1382,6 +1490,9 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        if !self.visible {
+            return; // nur das Overlay ist zu sehen, seine Fenster fuehrt `logic`
+        }
         let p = colors(ui);
         let state = self.state.clone();
         let mut shared = lock(&state);
@@ -1419,8 +1530,10 @@ impl eframe::App for App {
             },
         );
         egui::CentralPanel::default().frame(Frame::new().fill(p.back).inner_margin(Margin::symmetric(28, 22))).show(ui, |ui| {
+            // vor dem Rollbalken messen, sonst springt die Breite zwischen den Seiten
+            let width = (ui.available_width() - 16.0).min(CONTENT);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width((ui.available_width() - 10.0).min(CONTENT));
+                ui.set_max_width(width);
                 ui.label(bold(self.page.name(), 24.0));
                 if s.live.stopped {
                     ui.label(
@@ -1483,6 +1596,7 @@ impl App {
         s.live.apps = [("spotify", 0.32, false), ("cs2", 0.8, false), ("discord", 0.65, false), ("firefox", 0.5, true)]
             .map(|(app, volume, muted)| engine::AppVolume { app: app.into(), volume, muted })
             .into();
+        s.live.teamspeak = Link::Online(crate::teamspeak::Status { talking: vec!["Alex".into(), "Kim".into()], ..Default::default() });
         s.live.situation = crate::rules::Situation { game: Some("cs2".into()), in_game: true, playing: true, ..Default::default() };
         for (i, h) in self.history.iter_mut().enumerate() {
             h.clear();
@@ -1498,7 +1612,7 @@ impl App {
         const WAIT: usize = 12;
         let number = self.shots / WAIT;
         let pages = Page::ALL.len();
-        if number > 2 * pages + 1 {
+        if number > 2 * pages + 2 {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -1513,9 +1627,14 @@ impl App {
             lock(&self.state).config.cs2_kits_off = true;
             lock(&self.state).config.noise_filter = true;
         }
+        if number == 2 * pages + 2 {
+            self.page = Page::Rules;
+            self.rules_of = Some(DRUNK.into());
+            lock(&self.state).config.drunk = true;
+        }
         if number == 2 * pages {
             self.page = Page::Shortcuts;
-            self.editor.get_or_insert(Editor { index: None, binding: Binding::new(crate::config::CTRL, VOLUME_UP, Action::VolumeUp, "discord", 5, false) });
+            self.editor.get_or_insert(Editor { index: None, binding: Binding::new(crate::config::CTRL, VOLUME_UP, Action::VolumeUp, "discord", 5, false), recording: false });
         }
         if self.shots % WAIT == WAIT - 4 {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |image| {

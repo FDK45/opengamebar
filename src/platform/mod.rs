@@ -23,7 +23,7 @@ pub struct Native {
 }
 
 /// Auslastung in Prozent
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct Usage {
     pub cpu: f32,
     pub ram: f32,

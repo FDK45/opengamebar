@@ -228,9 +228,12 @@ fn virtual_key(sym: u32) -> Option<u32> {
         0xFFAD => 0x6D,
         0xFFAE | 0xFFAC => 0x6E,
         0xFFAF => 0x6F,
-        0xFFE1 | 0xFFE2 => 0x10,
-        0xFFE3 | 0xFFE4 => 0x11,
-        0xFFE9 => 0x12,
+        0xFFE1 => 0xA0,
+        0xFFE2 => 0xA1,
+        0xFFE3 => 0xA2,
+        0xFFE4 => 0xA3,
+        0xFFE9 => 0xA4,
+        0xFFEA => 0xA5,
         0xFFEB => 0x5B,
         0xFFEC => 0x5C,
         0x1008FF12 => 0xAD,
@@ -278,7 +281,15 @@ impl X {
     }
 
     fn down(&self, state: &[u8], vk: u32) -> bool {
-        self.codes(vk).any(|c| state[c as usize / 8] & (1 << (c % 8)) != 0)
+        // wie Windows: 0x10 bis 0x12 meinen Umschalt, Strg und Alt auf beiden Seiten; rechts bleibt
+        // Alt aussen vor, das ist auf vielen Tastaturen AltGr
+        let sides = match vk {
+            0x10 => [0xA0, 0xA1],
+            0x11 => [0xA2, 0xA3],
+            0x12 => [0xA4, 0xA4],
+            _ => [vk, vk],
+        };
+        sides.iter().any(|vk| self.codes(*vk).any(|c| state[c as usize / 8] & (1 << (c % 8)) != 0))
     }
 }
 
@@ -365,6 +376,12 @@ pub fn game_screen() -> Option<[f32; 4]> {
     };
     let m = monitors.iter().find(holds).or(monitors.iter().find(|m| m.primary)).or(monitors.first())?;
     Some([m.x as f32, m.y as f32, m.width as f32, m.height as f32])
+}
+
+/// Alle Bildschirme, gleiche Angaben wie `game_screen`
+pub fn screens() -> Vec<[f32; 4]> {
+    let monitors = || Some(x()?.connection.randr_get_monitors(x()?.root, true).ok()?.reply().ok()?.monitors);
+    monitors().unwrap_or_default().iter().map(|m| [m.x as f32, m.y as f32, m.width as f32, m.height as f32]).collect()
 }
 
 /// Ein Bit je Kombination: untere 16 fuer leiser, obere 16 fuer lauter.

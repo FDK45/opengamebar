@@ -22,17 +22,19 @@ pub enum Action {
     Next,
     Previous,
     AutoMix,
-    Drunk,
+    #[serde(alias = "Drunk")] // its name until 0.6.0
+    Party,
     LoudWarning,
     NoiseFilter,
     Overlay,
+    Arrange,
     Panel,
     Screenshot,
     Record,
 }
 
 impl Action {
-    pub const ALL: [Action; 14] = [
+    pub const ALL: [Action; 15] = [
         Action::VolumeUp,
         Action::VolumeDown,
         Action::Mute,
@@ -40,10 +42,11 @@ impl Action {
         Action::Next,
         Action::Previous,
         Action::AutoMix,
-        Action::Drunk,
+        Action::Party,
         Action::LoudWarning,
         Action::NoiseFilter,
         Action::Overlay,
+        Action::Arrange,
         Action::Panel,
         Action::Screenshot,
         Action::Record,
@@ -58,10 +61,11 @@ impl Action {
             Action::Next => tr("Next track", "Nächster Titel"),
             Action::Previous => tr("Previous track", "Voriger Titel"),
             Action::AutoMix => tr("Mix rules on/off", "Mix-Regeln an/aus"),
-            Action::Drunk => tr("Drunk Mode on/off", "Drunk Mode an/aus"),
+            Action::Party => tr("Party Mode on/off", "Party-Modus an/aus"),
             Action::LoudWarning => tr("Loudness warning on/off", "Lautstärke-Warnung an/aus"),
             Action::NoiseFilter => tr("Noise filter on/off", "Rauschfilter an/aus"),
             Action::Overlay => tr("Overlay on/off", "Overlay an/aus"),
+            Action::Arrange => tr("Arrange the overlay", "Overlay anordnen"),
             Action::Panel => tr("Open/hide OpenGameBar", "OpenGameBar öffnen/ausblenden"),
             Action::Screenshot => "Screenshot",
             Action::Record => tr("Start/stop recording", "Aufnahme starten/stoppen"),
@@ -122,8 +126,8 @@ pub fn conflict(bindings: &[Binding], candidate: &Binding, own: Option<usize>) -
 pub const GAME: &str = "game";
 /// In rules and shortcuts, stands for the configured music player
 pub const MUSIC: &str = "music";
-/// The rules of the Drunk Mode are stored under this name next to those of the games
-pub const DRUNK: &str = "drunk-mode";
+/// The rules of the Party Mode are stored under this name next to those of the games
+pub const PARTY: &str = "party-mode";
 /// Suggestions for the selection. Any player known to the system's media controls works.
 pub const PLAYERS: [&str; 7] = ["spotify", "applemusic", "deezer", "tidal", "foobar2000", "musicbee", "vlc"];
 
@@ -209,14 +213,14 @@ pub enum Preset {
     Focus,
     Relaxed,
     Friends,
-    /// Drunk Mode
+    /// Party Mode
     MusicFirst,
     FiftyFifty,
 }
 
 impl Preset {
     pub const ALL: [Preset; 4] = [Preset::Standard, Preset::Focus, Preset::Relaxed, Preset::Friends];
-    pub const DRUNK: [Preset; 2] = [Preset::MusicFirst, Preset::FiftyFifty];
+    pub const PARTY: [Preset; 2] = [Preset::MusicFirst, Preset::FiftyFifty];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -237,7 +241,7 @@ impl Preset {
             Some(0) => tr("pause", "Pause").into(),
             Some(p) => format!("{p} %"),
         };
-        if Preset::DRUNK.contains(&self) {
+        if Preset::PARTY.contains(&self) {
             return format!("{} {} · {} {}", tr("Music", "Musik"), text(value(When::Playing, MUSIC)), tr("Game", "Spiel"), text(value(When::Playing, GAME)));
         }
         format!("{} {} · {} {}", tr("Round", "Runde"), text(value(When::Playing, MUSIC)), tr("Talking", "Reden"), text(value(When::AnyoneTalks, MUSIC)))
@@ -326,8 +330,8 @@ impl Shipped {
 /// Is this the name of a preset that comes with the app? Such names stay reserved.
 pub fn shipped_name(name: &str) -> bool {
     let name = name.trim().to_lowercase();
-    Preset::ALL.iter().chain(&Preset::DRUNK).any(|p| format!("{p:?}").to_lowercase() == name || p.name().to_lowercase() == name)
-        || Shipped::all().iter().any(|p| p.name.to_lowercase() == name || p.name_de.to_lowercase() == name)
+    Preset::ALL.iter().chain(&Preset::PARTY).any(|p| format!("{p:?}").to_lowercase() == name || p.name().to_lowercase() == name)
+        || Shipped::all().iter().any(|p| [p.name.as_str(), &p.name_de, p.title()].iter().any(|n| n.to_lowercase() == name))
 }
 
 /// Keeps a mix under a name. Upper and lower case make no difference. False: the name is not possible.
@@ -458,6 +462,9 @@ pub struct Look {
     pub scale: f32,
     /// for all parts; None = as set for each
     pub detail: Option<Detail>,
+    /// How far the mouse moved it from that corner
+    #[serde(default)]
+    pub nudge: [f32; 2],
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -487,8 +494,8 @@ pub struct Config {
     /// Games with their own rules instead
     pub game_rules: BTreeMap<String, Vec<Rule>>,
     /// For an evening with music and beer: own rules that replace all others while music is playing
-    pub drunk: bool,
-    pub drunk_rules: Vec<Rule>,
+    pub party: bool,
+    pub party_rules: Vec<Rule>,
     /// Mixes the user saved under a name
     pub own_presets: BTreeMap<String, Vec<Rule>>,
     /// Mute music kits in CS2 while the music player is running
@@ -541,6 +548,8 @@ pub struct Config {
     pub overlay_margin: f32,
     pub overlay_scale: f32,
     pub overlay_opacity: f32,
+    /// How far the mouse moved the overlay from its corner
+    pub overlay_nudge: [f32; 2],
     /// Games with a place of their own
     pub overlay_games: BTreeMap<String, Look>,
     /// API key for TeamSpeak 3 (ClientQuery)
@@ -583,8 +592,8 @@ impl Default for Config {
             restore_seconds: 1.0,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),
-            drunk: false,
-            drunk_rules: Preset::MusicFirst.rules(),
+            party: false,
+            party_rules: Preset::MusicFirst.rules(),
             own_presets: BTreeMap::new(),
             cs2_kits_off: false,
             casual_rounds: false,
@@ -619,8 +628,9 @@ impl Default for Config {
             overlay_margin: 24.0,
             overlay_scale: 1.0,
             overlay_opacity: 0.85,
+            overlay_nudge: [0.0; 2],
             // in CS2 the kill feed starts a little below the top right corner; one line fits above it
-            overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short) })].into(),
+            overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short), nudge: [0.0; 2] })].into(),
             teamspeak_key: String::new(),
             language: "auto".into(),
             theme: "auto".into(),
@@ -639,7 +649,20 @@ impl Config {
 
     /// Takes over each valid field individually; one broken field does not cost the whole file.
     pub fn from_json(text: &str) -> Option<Self> {
-        let Value::Object(given) = serde_json::from_str(text).ok()? else { return None };
+        let Value::Object(mut given) = serde_json::from_str(text).ok()? else { return None };
+        // the Party Mode had another name until 0.6.0
+        for (old, new) in [("drunk", "party"), ("drunk_rules", "party_rules")] {
+            if let Some(value) = given.remove(old) {
+                given.entry(new).or_insert(value);
+            }
+        }
+        // a shortcut for something only a newer version can do costs just this one shortcut
+        if let Some(Value::Array(all)) = given.get_mut("bindings") {
+            let known = |b: &Value| serde_json::from_value::<Binding>(b.clone()).is_ok();
+            if all.iter().any(known) {
+                all.retain(known);
+            }
+        }
         let old = !given.contains_key("overlay_games");
         let mut merged = serde_json::to_value(Config::default()).ok()?;
         for (key, value) in given {
@@ -670,7 +693,7 @@ impl Config {
 
     /// 0.2.0 made the music only as quiet while talking as in the round. Unchanged defaults move along.
     fn lower_talk_rules(&mut self) {
-        for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
+        for rules in [&mut self.rules, &mut self.party_rules].into_iter().chain(self.game_rules.values_mut()) {
             for (preset, talk) in [(Preset::Standard, 40), (Preset::Focus, 40), (Preset::Friends, 30)] {
                 let mut before = preset.rules();
                 before.iter_mut().filter(|r| r.when == When::AnyoneTalks).for_each(|r| r.percent = talk);
@@ -684,7 +707,7 @@ impl Config {
     /// Up to 0.1.0 the defaults had separate rules for others and for yourself. Whoever never changed
     /// them gets the joint one; own rules stay as they are.
     fn join_talk_rules(&mut self) {
-        for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
+        for rules in [&mut self.rules, &mut self.party_rules].into_iter().chain(self.game_rules.values_mut()) {
             let old = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
             for (preset, before) in [
                 (Preset::Standard, vec![old(When::Playing, 40), old(When::SomeoneTalks, 40)]),
@@ -722,7 +745,7 @@ impl Config {
         self.mute_except.dedup();
         self.flash_strength = self.flash_strength.clamp(0.2, 1.0);
         self.loud_limit = self.loud_limit.clamp(*crate::voice::LIMITS.start(), *crate::voice::LIMITS.end());
-        for r in self.rules.iter_mut().chain(&mut self.drunk_rules).chain(self.game_rules.values_mut().flatten()).chain(self.own_presets.values_mut().flatten()) {
+        for r in self.rules.iter_mut().chain(&mut self.party_rules).chain(self.game_rules.values_mut().flatten()).chain(self.own_presets.values_mut().flatten()) {
             r.app = voice_app(&r.app);
             if r.app == self.music_player {
                 r.app = MUSIC.into();
@@ -756,10 +779,12 @@ impl Config {
         self.overlay_margin = self.overlay_margin.clamp(0.0, 300.0);
         self.overlay_scale = self.overlay_scale.clamp(0.7, 1.6);
         self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
+        self.overlay_nudge = self.overlay_nudge.map(|n| n.clamp(-8000.0, 8000.0));
         for look in self.overlay_games.values_mut() {
             look.anchor = look.anchor.min(5);
             look.margin = look.margin.clamp(0.0, 300.0);
             look.scale = look.scale.clamp(0.7, 1.6);
+            look.nudge = look.nudge.map(|n| n.clamp(-8000.0, 8000.0));
         }
         self.loud_night = self.loud_night.clamp(0.0, 1.0);
         self.loud_night_from = self.loud_night_from.min(23);
@@ -771,7 +796,7 @@ impl Config {
     /// The settings as they apply over this game: with its own place for the overlay, if it has one
     pub fn over(mut self, game: Option<&str>) -> Self {
         if let Some(look) = game.and_then(|g| self.overlay_games.get(g)).copied() {
-            (self.overlay_anchor, self.overlay_margin, self.overlay_scale) = (look.anchor, look.margin, look.scale);
+            self.set_look(None, look);
             if let Some(detail) = look.detail {
                 self.overlay_items.iter_mut().for_each(|i| i.detail = detail);
             }
@@ -781,7 +806,21 @@ impl Config {
 
     /// The general place, as a start for a game's own
     pub fn look(&self) -> Look {
-        Look { anchor: self.overlay_anchor, margin: self.overlay_margin, scale: self.overlay_scale, detail: None }
+        Look { anchor: self.overlay_anchor, margin: self.overlay_margin, scale: self.overlay_scale, detail: None, nudge: self.overlay_nudge }
+    }
+
+    /// Place over a game, or everywhere (None)
+    pub fn look_for(&self, game: Option<&str>) -> Look {
+        game.and_then(|g| self.overlay_games.get(g)).copied().unwrap_or(self.look())
+    }
+
+    pub fn set_look(&mut self, game: Option<&str>, look: Look) {
+        match game {
+            Some(game) => {
+                self.overlay_games.insert(game.into(), look);
+            }
+            None => (self.overlay_anchor, self.overlay_margin, self.overlay_scale, self.overlay_nudge) = (look.anchor, look.margin, look.scale, look.nudge),
+        }
     }
 
     /// A preset by its name: shipped with the app or saved by the user
@@ -791,17 +830,17 @@ impl Config {
     }
 
     /// The rules that currently apply: the game's own or the general ones
-    /// Rules of a game, of the Drunk Mode or (None) the general ones
+    /// Rules of a game, of the Party Mode or (None) the general ones
     pub fn rules_for(&self, game: Option<&str>) -> &[Rule] {
-        if game == Some(DRUNK) {
-            return &self.drunk_rules;
+        if game == Some(PARTY) {
+            return &self.party_rules;
         }
         game.and_then(|g| self.game_rules.get(g)).unwrap_or(&self.rules)
     }
 
     pub fn rules_for_mut(&mut self, game: Option<&str>) -> &mut [Rule] {
-        if game == Some(DRUNK) {
-            return &mut self.drunk_rules;
+        if game == Some(PARTY) {
+            return &mut self.party_rules;
         }
         game.and_then(|g| self.game_rules.get_mut(g)).unwrap_or(&mut self.rules)
     }
@@ -841,9 +880,9 @@ impl Config {
     pub fn needs(&self, when: When) -> bool {
         let wants = |r: &Rule| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when.is_talk());
         self.balance && when.is_talk()
-            || self.music_watching && (self.auto_mix || self.drunk) && when == When::SomeoneTalks
+            || self.music_watching && (self.auto_mix || self.party) && when == When::SomeoneTalks
             || self.auto_mix && self.rules.iter().chain(self.game_rules.values().flatten()).any(wants)
-            || self.drunk && self.drunk_rules.iter().any(wants)
+            || self.party && self.party_rules.iter().any(wants)
     }
 
     pub fn load() -> Self {
@@ -867,17 +906,30 @@ impl Config {
         config
     }
 
+    /// The Party Mode is also written under its old name: right after an update the old version
+    /// may still be running and read this file, and someone may go back to it.
+    fn for_file(&self) -> serde_json::Result<Value> {
+        let mut all = serde_json::to_value(self)?;
+        for (old, new) in [("drunk", "party"), ("drunk_rules", "party_rules")] {
+            all[old] = all[new].clone();
+        }
+        for b in all["bindings"].as_array_mut().into_iter().flatten().filter(|b| b["action"] == "Party") {
+            b["action"] = "Drunk".into();
+        }
+        Ok(all)
+    }
+
     /// Write completely first, then replace.
     pub fn save(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(folder())?;
         // one temporary file per process, so that the app and ogb do not get in each other's way
         let temporary = file(&format!("config.{}.tmp", std::process::id()));
-        std::fs::write(&temporary, serde_json::to_string_pretty(self)?)?;
+        std::fs::write(&temporary, serde_json::to_string_pretty(&self.for_file()?)?)?;
         std::fs::rename(temporary, file("config.json"))
     }
 }
 
-fn random_token() -> String {
+pub fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     // RandomState is randomly seeded by the operating system
     (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
@@ -974,8 +1026,31 @@ mod tests {
     }
 
     #[test]
+    fn the_old_name_of_the_party_mode_still_works() {
+        let mut old = serde_json::to_value(Config { party: true, party_rules: Preset::FiftyFifty.rules(), ..Config::default() }).unwrap();
+        let all = old.as_object_mut().unwrap();
+        for (old, new) in [("drunk", "party"), ("drunk_rules", "party_rules")] {
+            let value = all.remove(new).unwrap();
+            all.insert(old.into(), value);
+        }
+        all["bindings"] = serde_json::json!([{ "mods": 1, "key": 66, "action": "Drunk", "app": "", "step": 5, "enabled": true, "only_in_game": false }]);
+        let config = Config::from_json(&old.to_string()).unwrap();
+        assert!(config.party && config.party_rules == Preset::FiftyFifty.rules());
+        assert_eq!(config.bindings.iter().map(|b| b.action).collect::<Vec<_>>(), [Action::Party]);
+        assert!(!serde_json::to_string(&config).unwrap().to_lowercase().contains("drunk"));
+        // and an old version understands the file of the new one
+        let file = config.for_file().unwrap();
+        assert!(file["drunk"] == true && file["drunk_rules"] == file["party_rules"] && file["bindings"][0]["action"] == "Drunk");
+        assert_eq!(Config::from_json(&file.to_string()).unwrap(), config);
+        // what only a newer version knows does not cost the other shortcuts
+        let mut newer = file;
+        newer["bindings"].as_array_mut().unwrap().push(serde_json::json!({ "mods": 1, "key": 67, "action": "Later" }));
+        assert_eq!(Config::from_json(&newer.to_string()).unwrap().bindings, config.bindings);
+    }
+
+    #[test]
     fn shipped_presets_are_valid() {
-        let mut names: Vec<String> = Preset::ALL.iter().chain(&Preset::DRUNK).map(|p| format!("{p:?}")).collect();
+        let mut names: Vec<String> = Preset::ALL.iter().chain(&Preset::PARTY).map(|p| format!("{p:?}")).collect();
         for p in Shipped::all() {
             assert!(!p.rules.is_empty() && !p.games.is_empty() && [&p.name, &p.name_de, &p.about, &p.about_de].iter().all(|t| !t.is_empty()), "{}", p.name);
             assert!(p.games.iter().all(|g| *g == voice_app(g)), "{}: process names in lower case, without .exe", p.name);
@@ -990,7 +1065,7 @@ mod tests {
     #[test]
     fn a_game_can_have_its_own_place_for_the_overlay() {
         let mut config = Config::default();
-        config.overlay_games.insert("cs2".into(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short) });
+        config.overlay_games.insert("cs2".into(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short), nudge: [0.0; 2] });
         assert_eq!(config.clone().over(Some("valorant")), config);
         assert_eq!(config.clone().over(None), config);
         let cs2 = config.over(Some("cs2"));

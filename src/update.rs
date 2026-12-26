@@ -106,6 +106,14 @@ fn download(package: &Package, folder: &Path) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+pub fn fetch(url: &str, file: &Path) -> Result<(), String> {
+    output(tool("curl").args(["-fsSL", "--proto", "=https", "--max-time", "120", "-o"]).arg(file).arg(url)).map(|_| ()).ok_or(tr("download failed", "Laden fehlgeschlagen").into())
+}
+
+pub fn unpack(file: &Path, folder: &Path) -> Result<(), String> {
+    output(tool("tar").arg("-xf").arg(file).arg("-C").arg(folder)).map(|_| ()).ok_or(tr("could not unpack", "Entpacken fehlgeschlagen").into())
+}
+
 pub fn sha256(file: &Path) -> Option<String> {
     #[cfg(windows)]
     let text = output(tool("certutil").arg("-hashfile").arg(file).arg("SHA256"))?;
@@ -190,7 +198,7 @@ pub fn install_file(file: &Path, tag: &str, sum: &str, app: &Path) -> Result<(),
         return Err(tr("the download is damaged", "das geladene Paket ist beschädigt").into());
     }
     let work = Work::new(app)?;
-    output(tool("tar").arg("-xf").arg(file).arg("-C").arg(&work.0)).ok_or(tr("could not unpack", "Entpacken fehlgeschlagen"))?;
+    unpack(file, &work.0)?;
     let name = package_name(tag);
     let new = work.0.join(name.trim_end_matches(".zip").trim_end_matches(".tar.gz"));
     // the new version has to run here and be the right one, otherwise the old one stays

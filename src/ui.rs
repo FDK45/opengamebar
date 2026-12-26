@@ -1,6 +1,6 @@
 //! The main window.
-use crate::config::{Action, Binding, Config, DRUNK, Detail, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
-use crate::engine::{self, Capture, Event, Live, Shared, State, lock};
+use crate::config::{Action, Binding, Config, Detail, GAME, MUSIC, Only, PARTY, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
+use crate::engine::{self, Cable, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
 use crate::overlay::{self, Content};
@@ -81,6 +81,8 @@ struct App {
     preview: Option<Instant>,
     /// Game whose place for the overlay is being edited; None = all others
     overlay_of: Option<String>,
+    /// Language the fonts were loaded for
+    fonts_for: &'static str,
     /// Name for the preset that is about to be saved
     preset_name: Option<String>,
     autostart: bool,
@@ -155,6 +157,7 @@ pub fn run() -> eframe::Result {
                 own_mix: None,
                 preview: None,
                 overlay_of: None,
+                fonts_for: i18n::code(),
                 preset_name: None,
                 autostart: platform::autostart(),
                 visible: !tray || !platform::TRAY,
@@ -236,7 +239,8 @@ fn music_status(live: &Live, player: &str) -> Option<String> {
         _ => talking,
     };
     let what = format!("{} {}", app_label(player), tr("is quieter", "ist leiser"));
-    Some(format!("{}{what}: {why}", if live.drunk { "Drunk Mode · " } else { "" }))
+    let mode = if live.party { format!("{} · ", tr("Party Mode", "Party-Modus")) } else { String::new() };
+    Some(format!("{mode}{what}: {why}"))
 }
 
 impl App {
@@ -433,10 +437,10 @@ impl App {
             if tile(ui, width, Icon::Sound, tr("Too-loud warning", "Zu-laut-Warnung"), text, s.config.warn_loud).clicked() {
                 if calibrated { s.config.warn_loud ^= true } else { go = Some(Page::Voice) }
             }
-            let on = s.config.drunk;
-            let text = if on && !s.live.drunk { tr("Waits for music", "Wartet auf Musik") } else { state(on, tr("Music first", "Musik geht vor")) };
-            if tile(ui, width, Icon::Drunk, "Drunk Mode", text, on).clicked() {
-                s.config.drunk = !on;
+            let on = s.config.party;
+            let text = if on && !s.live.party { tr("Waits for music", "Wartet auf Musik") } else { state(on, tr("Music first", "Musik geht vor")) };
+            if tile(ui, width, Icon::Party, tr("Party Mode", "Party-Modus"), text, on).clicked() {
+                s.config.party = !on;
             }
             let on = s.config.noise_filter;
             let text = match &s.live.filter {
@@ -994,10 +998,34 @@ impl App {
                         "Windows braucht ihn für ein virtuelles Mikrofon. Installieren, PC neu starten, dann läuft der Filter von selbst",
                     );
                     row(ui, title, detail, |ui| {
-                        if primary(ui, tr("Open website", "Website öffnen")).clicked() {
+                        if ui.button(tr("Open website", "Website öffnen")).clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab("https://vb-audio.com/Cable/"));
                         }
+                        if ui.add_enabled(s.live.cable != Cable::Loading, egui::Button::new(tr("Download and install", "Laden und installieren"))).clicked() {
+                            crate::cable::install(&self.state);
+                        }
                     });
+                    match &s.live.cable {
+                        Cable::Idle => {}
+                        Cable::Loading => hint(ui, tr("Downloading from vb-audio.com …", "Lädt von vb-audio.com …")),
+                        Cable::Started => hint(
+                            ui,
+                            tr(
+                                "Choose Install Driver in the window that opened, then restart the PC. Check your default sound device afterwards",
+                                "Wähle im neuen Fenster „Install Driver“ und starte den PC neu. Prüfe danach dein Standard-Audiogerät",
+                            ),
+                        ),
+                        Cable::Failed(error) => {
+                            ui.label(RichText::new(error).color(colors(ui).danger));
+                        }
+                    }
+                    hint(
+                        ui,
+                        tr(
+                            "It is made by VB-Audio and is donationware: if you find it useful, please support them",
+                            "Er stammt von VB-Audio und ist Donationware: Wenn er dir nützt, unterstütze sie bitte",
+                        ),
+                    );
                 }
                 Status::Failed(error) => {
                     ui.label(RichText::new(error).color(colors(ui).danger));
@@ -1123,15 +1151,15 @@ impl App {
                 .apps
                 .iter()
                 .map(|a| crate::config::voice_app(&a.app))
-                .chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).chain(&s.config.drunk_rules).map(|r| r.app.clone())),
+                .chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).chain(&s.config.party_rules).map(|r| r.app.clone())),
         );
         let mut seen = std::collections::BTreeSet::new();
         apps.retain(|a| *a != s.config.music_player && seen.insert(a.clone()));
         // Tabs: general rules or the exception for one game
-        if self.rules_of.as_ref().is_some_and(|g| g != DRUNK && !s.config.games.contains(g)) {
+        if self.rules_of.as_ref().is_some_and(|g| g != PARTY && !s.config.games.contains(g)) {
             self.rules_of = None;
         }
-        let tabs: Vec<(Option<String>, String)> = [(None, tr("All games", "Alle Spiele").to_string()), (Some(DRUNK.into()), "Drunk Mode".into())]
+        let tabs: Vec<(Option<String>, String)> = [(None, tr("All games", "Alle Spiele").to_string()), (Some(PARTY.into()), tr("Party Mode", "Party-Modus").into())]
             .into_iter()
             .chain(s.config.games.iter().map(|g| (Some(g.clone()), app_label(g))))
             .collect();
@@ -1150,22 +1178,22 @@ impl App {
         if self.rules_of.as_deref() == Some("cs2") {
             self.cs2(ui, s);
         }
-        let drunk = self.rules_of.as_deref() == Some(DRUNK);
-        if drunk {
+        let party = self.rules_of.as_deref() == Some(PARTY);
+        if party {
             group(ui, "", |ui| {
                 let detail = tr(
                     "Replaces all other rules while music plays. Also mutes the CS2 music kits once set up under Counter-Strike 2",
                     "Ersetzt alle anderen Regeln, solange Musik läuft. Macht auch die CS2-Musikkits stumm, sobald das unter Counter-Strike 2 eingerichtet ist",
                 );
-                row(ui, "Drunk Mode", detail, |ui| {
-                    switch(ui, &mut s.config.drunk, "Drunk Mode");
+                row(ui, tr("Party Mode", "Party-Modus"), detail, |ui| {
+                    switch(ui, &mut s.config.party, tr("Party Mode", "Party-Modus"));
                 });
             });
         }
-        if !drunk && s.live.drunk {
-            hint(ui, tr("Drunk Mode is on. These rules rest while your music plays.", "Der Drunk Mode ist an. Diese Regeln ruhen, solange deine Musik läuft."));
+        if !party && s.live.party {
+            hint(ui, tr("Party Mode is on. These rules rest while your music plays.", "Der Party-Modus ist an. Diese Regeln ruhen, solange deine Musik läuft."));
         }
-        let own = drunk || self.rules_of.as_ref().is_none_or(|g| s.config.game_rules.contains_key(g));
+        let own = party || self.rules_of.as_ref().is_none_or(|g| s.config.game_rules.contains_key(g));
         if let (false, Some(game)) = (own, &self.rules_of) {
             group(ui, "", |ui| {
                 row(
@@ -1181,9 +1209,9 @@ impl App {
             });
         } else {
             let game = self.rules_of.clone();
-            let presets: &[Preset] = if drunk { &Preset::DRUNK } else { &Preset::ALL };
+            let presets: &[Preset] = if party { &Preset::PARTY } else { &Preset::ALL };
             let rules = match &game {
-                Some(_) if drunk => &mut s.config.drunk_rules,
+                Some(_) if party => &mut s.config.party_rules,
                 Some(g) => s.config.game_rules.entry(g.clone()).or_default(),
                 None => &mut s.config.rules,
             };
@@ -1281,7 +1309,7 @@ impl App {
                     if self.own_mix.as_ref().is_some_and(|(of, _)| *of == game) && ui.button(tr("Restore my mix", "Meine Mischung zurückholen")).clicked() {
                         *rules = self.own_mix.take().map(|(_, own)| own).unwrap_or_default();
                     }
-                    back = game.is_some() && !drunk && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
+                    back = game.is_some() && !party && ui.button(tr("Use the rules for all games", "Regeln für alle Spiele nutzen")).clicked();
                 });
             });
             if let (true, Some(g)) = (back, &game) {
@@ -1376,7 +1404,7 @@ impl App {
             row(ui, tr("Mute music kits while your own music runs", "Musikkits stumm, wenn eigene Musik läuft"), detail, |ui| {
                 switch(ui, &mut s.config.cs2_kits_off, "Kits");
             });
-            if s.config.cs2_kits_off || s.config.drunk {
+            if s.config.cs2_kits_off || s.config.party {
                 if let Some(error) = &s.live.kits_error {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
@@ -1585,7 +1613,11 @@ impl App {
             }
             let mut look = self.overlay_of.as_ref().and_then(|g| c.overlay_games.get(g)).copied().unwrap_or(general);
             ui.horizontal(|ui| {
+                let before = look.anchor;
                 self.position(ui, &mut look.anchor);
+                if look.anchor != before {
+                    look.nudge = [0.0; 2];
+                }
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
                     let slider = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
@@ -1615,17 +1647,23 @@ impl App {
                     options.extend(Detail::ALL.map(|d| (Some(d), d.name())));
                     choice(ui, &mut look.detail, &options);
                 });
-                c.overlay_games.insert(game.clone(), look);
+                c.set_look(Some(&game), look);
                 if ui.button(tr("Use the general place again", "Wieder den allgemeinen Platz nehmen")).clicked() {
                     c.overlay_games.remove(&game);
                 }
             } else {
-                (c.overlay_anchor, c.overlay_margin, c.overlay_scale) = (look.anchor, look.margin, look.scale);
+                c.set_look(None, look);
             }
             ui.add_space(4.0);
-            if primary(ui, tr("Try it on the screen", "Auf dem Bildschirm testen")).clicked() {
-                self.preview = Some(Instant::now());
-            }
+            ui.horizontal(|ui| {
+                if primary(ui, tr("Arrange with the mouse", "Mit der Maus anordnen")).clicked() {
+                    s.live.arranging = Some(self.overlay_of.clone());
+                }
+                if ui.button(tr("Try it on the screen", "Auf dem Bildschirm testen")).clicked() {
+                    self.preview = Some(Instant::now());
+                }
+            });
+            hint(ui, tr("In a game: bind “Arrange the overlay” to a key under Shortcuts", "Im Spiel: Lege „Overlay anordnen“ unter Tastenkürzel auf eine Taste"));
         });
         group(ui, tr("Preview", "Vorschau"), |ui| {
             let c = &c.clone().over(self.overlay_of.as_deref());
@@ -1657,7 +1695,16 @@ impl App {
                 });
             };
             row(ui, tr("Language", "Sprache"), "", |ui| {
-                select(ui, "language", &mut c.language, &[("auto", tr("Same as system", "Wie das System")), ("en", "English"), ("de", "Deutsch")]);
+                let mut languages = vec![("auto", tr("Same as system", "Wie das System"))];
+                languages.extend(i18n::LANGUAGES);
+                // its own characters are only loaded while it is chosen
+                if i18n::code() != "zh" {
+                    languages.pop();
+                    if has_chinese() {
+                        languages.push(("zh", "Chinese (Simplified)"));
+                    }
+                }
+                select(ui, "language", &mut c.language, &languages);
             });
             line(ui);
             row(ui, tr("Appearance", "Darstellung"), "", |ui| {
@@ -1808,6 +1855,9 @@ impl eframe::App for App {
         }
         if self.preview.is_some_and(|t| t.elapsed() > overlay::PREVIEW) {
             self.preview = None;
+        }
+        if std::mem::replace(&mut self.fonts_for, i18n::code()) != i18n::code() {
+            renew_fonts(ctx);
         }
         overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref().filter(|_| self.page == Page::Overlay));
         ctx.request_repaint_after(Duration::from_millis(if self.visible { 50 } else { 100 }));
@@ -1960,8 +2010,8 @@ impl App {
         }
         if number == 2 * pages + 2 {
             self.page = Page::Rules;
-            self.rules_of = Some(DRUNK.into());
-            lock(&self.state).config.drunk = true;
+            self.rules_of = Some(PARTY.into());
+            lock(&self.state).config.party = true;
             lock(&self.state).config.voice_gate = true;
         }
         if number == 2 * pages + 4 {

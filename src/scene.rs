@@ -189,13 +189,13 @@ mod tests {
     }
 
     /// (music, game) in percent
-    fn drunk(preset: Preset, situation: &Situation) -> (u8, u8) {
+    fn party(preset: Preset, situation: &Situation) -> (u8, u8) {
         let mix = mix(&preset.rules(), situation);
         (mix.get(MUSIC).copied().unwrap_or(100), mix.get("cs2").copied().unwrap_or(100))
     }
 
     #[test]
-    fn a_drunk_evening() {
+    fn a_party_evening() {
         let mut scene = Scene::default();
         let now = Instant::now();
         let mut look = |phase: &str, round: &str, player: &str, health: u32, others: bool| {
@@ -207,26 +207,26 @@ mod tests {
         };
         let live = r#"{"phase":"live"}"#;
         let bomb = r#"{"phase":"live","bomb":"planted"}"#;
-        for preset in Preset::DRUNK {
-            let alive = drunk(preset, &look("live", live, "me", 100, false));
-            let dead = drunk(preset, &look("live", live, "mate", 100, false));
-            let talk = drunk(preset, &look("live", live, "me", 100, true));
+        for preset in Preset::PARTY {
+            let alive = party(preset, &look("live", live, "me", 100, false));
+            let dead = party(preset, &look("live", live, "mate", 100, false));
+            let talk = party(preset, &look("live", live, "me", 100, true));
             assert!(alive.0 >= alive.1, "the music is at least as loud as the game: {alive:?}");
             assert!(dead.0 == 100 && dead.1 < alive.1, "out: full music, the game steps back: {dead:?}");
             assert!(talk.0 <= 10 && talk.1 < alive.1, "talking: everything drops sharply: {talk:?}");
             for (round, health) in [(bomb, 100), (live, 20)] {
-                assert_eq!(drunk(preset, &look("live", round, "me", health, false)), (15, alive.1), "tight");
+                assert_eq!(party(preset, &look("live", round, "me", health, false)), (15, alive.1), "tight");
             }
             // the bomb no longer matters to a dead player, and after the round it is over
-            assert_eq!(drunk(preset, &look("live", bomb, "mate", 100, false)), dead);
-            assert_eq!(drunk(preset, &look("live", r#"{"phase":"over","bomb":"planted"}"#, "me", 100, false)), alive);
-            assert_eq!(drunk(preset, &look("warmup", live, "me", 100, false)), dead);
-            assert_eq!(drunk(preset, &Situation { game: Some("cs2".into()), ..Situation::default() }), (100, 100), "on the desktop");
+            assert_eq!(party(preset, &look("live", bomb, "mate", 100, false)), dead);
+            assert_eq!(party(preset, &look("live", r#"{"phase":"over","bomb":"planted"}"#, "me", 100, false)), alive);
+            assert_eq!(party(preset, &look("warmup", live, "me", 100, false)), dead);
+            assert_eq!(party(preset, &Situation { game: Some("cs2".into()), ..Situation::default() }), (100, 100), "on the desktop");
         }
         // not connected: nobody knows whether you are alive, so the game stays loud
         let silent = Scene::default().look(Seen { front: Some("cs2"), ..Seen::default() }, now).0;
-        assert_eq!(drunk(Preset::MusicFirst, &silent), (100, 100), "no report from the game");
-        assert_eq!(drunk(Preset::FiftyFifty, &look("live", live, "me", 100, false)), (65, 65));
+        assert_eq!(party(Preset::MusicFirst, &silent), (100, 100), "no report from the game");
+        assert_eq!(party(Preset::FiftyFifty, &look("live", live, "me", 100, false)), (65, 65));
     }
 
     #[test]

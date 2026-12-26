@@ -57,11 +57,11 @@ pub const OPTIONS: &[Opt] = &[
         "Games that have their own rules instead of the general ones.",
     ),
     opt(
-        "drunk",
+        "party",
         Kind::Switch,
-        "Drunk Mode: while music plays, `drunk_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
+        "Party Mode: while music plays, `party_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
     ),
-    opt("drunk_rules", Kind::Special("Use the `rule` commands with `--drunk` in front, e.g. `rule --drunk preset FiftyFifty`."), "Mix rules of the Drunk Mode."),
+    opt("party_rules", Kind::Special("Use the `rule` commands with `--party` in front, e.g. `rule --party preset FiftyFifty`."), "Mix rules of the Party Mode."),
     opt("own_presets", Kind::Special("Use `rule save <name>`, `rule preset <name>` and `rule forget <name>`."), "Mixes the user saved under a name."),
     opt("casual_rounds", Kind::Switch, "Use the round rules in warmup, deathmatch and arms race too. Off: the music stays even there and only talking lowers it."),
     opt(
@@ -126,13 +126,18 @@ pub const OPTIONS: &[Opt] = &[
     opt("overlay_margin", Kind::Number(0.0, 300.0), "Distance of the overlay from the screen edge."),
     opt("overlay_scale", Kind::Number(0.7, 1.6), "Overlay size, 1 = normal."),
     opt("overlay_games", Kind::Special("Use `overlay place`."), "Games over which the overlay has its own corner, distance, size and detail."),
+    opt(
+        "overlay_nudge",
+        Kind::Special("Set by moving the overlay with the mouse (action `Arrange`)."),
+        "Distance of the overlay from its corner. `reset overlay_nudge` puts it back.",
+    ),
     opt("overlay_opacity", Kind::Number(0.3, 1.0), "Opacity of the overlay background."),
     opt(
         "teamspeak_key",
         Kind::Secret,
         "API key for TeamSpeak 3, found in TeamSpeak under Tools > Options > Addons > ClientQuery > Settings. Lets the overlay show mute state and who is talking.",
     ),
-    opt("language", Kind::Choice(&["auto", "en", "de"]), "Language of the app; auto follows the system."),
+    opt("language", Kind::Choice(&["auto", "en", "de", "es", "pt", "fr", "ru", "pl", "tr", "zh"]), "Language of the app; auto follows the system."),
     opt("theme", Kind::Choice(&["auto", "light", "dark"]), "Appearance; auto follows the system."),
     opt("menu_entry", Kind::Switch, "Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts."),
     opt("auto_update", Kind::Switch, "Look for a new version on GitHub every six hours, never during a game, and install it for the next start."),
@@ -150,6 +155,12 @@ pub const OPTIONS: &[Opt] = &[
 ];
 
 pub fn find(key: &str) -> Result<&'static Opt, String> {
+    // names until 0.6.0
+    let key = match key {
+        "drunk" => "party",
+        "drunk_rules" => "party_rules",
+        key => key,
+    };
     OPTIONS.iter().find(|o| o.key == key).ok_or_else(|| {
         let near = OPTIONS.iter().filter(|o| o.key.contains(key) || key.contains(o.key)).map(|o| o.key).collect::<Vec<_>>();
         let tip = if near.is_empty() { "run `ogb options` for the full list".into() } else { format!("did you mean {}?", near.join(", ")) };

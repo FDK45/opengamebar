@@ -33,7 +33,7 @@ Test-That 'Windows lists the app' { (Get-ItemProperty $entry).DisplayVersion -eq
 Test-That 'it does not start with Windows unasked' { -not (Get-Autostart) }
 Test-That 'a quiet installation opens nothing' { -not (Get-App) }
 
-& "$app\ogb.exe" set drunk on | Out-Null
+& "$app\ogb.exe" set party on | Out-Null
 # software OpenGL, only there after the build for the tests
 $mesa = Join-Path (Split-Path $PSScriptRoot) 'target\debug'
 if (Test-Path "$mesa\opengl32.dll") {
@@ -47,7 +47,7 @@ if (Test-Path "$mesa\opengl32.dll") {
 } else {
   Invoke-Quiet $Setup @('/TASKS=autostart')
 }
-Test-That 'the settings are still there' { (& "$app\ogb.exe" get drunk) -match 'true' }
+Test-That 'the settings are still there' { (& "$app\ogb.exe" get party) -match 'true' }
 Test-That 'it starts with Windows when asked to' { (Get-Autostart) -eq "`"$app\opengamebar.exe`" --tray" }
 
 # turned off with the switch in the app
@@ -74,7 +74,7 @@ $portable = Join-Path ([IO.Path]::GetTempPath()) "ogb portable $PID"; New-Item -
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link); $shortcut.TargetPath = "$portable\opengamebar.exe"; $shortcut.Save()
 Invoke-Quiet $Setup
 Test-That 'the unpacked version is taken over in its folder' { (Test-Path "$portable\ogb.exe") -and -not (Test-Path "$app\ogb.exe") }
-Test-That 'with its settings' { (& "$portable\ogb.exe" get drunk) -match 'true' }
+Test-That 'with its settings' { (& "$portable\ogb.exe" get party) -match 'true' }
 Invoke-Quiet "$portable\unins000.exe"
 Test-That 'and can be removed' { -not (Test-Path "$portable\opengamebar.exe") }
 if ($script:failed) { throw "$script:failed failed" }

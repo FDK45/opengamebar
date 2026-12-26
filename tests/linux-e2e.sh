@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules drunk music shortcuts talking crash filter voice cs2music)
+PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -61,7 +61,7 @@ cp "$(realpath "$(which pacat)")" "$T/spotify"; cp "$T/spotify" "$T/discord"; cp
 "$T/spotify" --playback /dev/zero 2>/dev/null & "$T/discord" --record >/dev/null 2>&1 &
 sleep 0.5; pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 80%
 
-if [ $2 = drunk ] || [ $2 = music ]; then # a music player registered with the system like any other, and a game with sound
+if [ $2 = party ] || [ $2 = music ]; then # a music player registered with the system like any other, and a game with sound
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 &
   sleep 0.5; echo Playing >"$T/status"; /usr/bin/python3 "$(dirname "$0")/fake-player.py" "$T/status" &
@@ -100,11 +100,11 @@ ogb game report dota2 playing >/dev/null; check "quieter again" 32 volume spotif
 ogb set auto_mix off >/dev/null; check "rules off: normal at once, without restarting the app" 80 volume spotify
 ogb set auto_mix on >/dev/null; ogb game report dota2 idle >/dev/null; sleep 1
 ;;
-drunk)
+party)
 both() { echo "$(volume spotify) $(volume dota2)"; }
-ogb game report dota2 playing >/dev/null; check "without Drunk Mode: music quiet, game follows its own rule" "32 50" both
-ogb set drunk on >/dev/null; check "Drunk Mode: music in front, game behind" "60 45" both
-ogb rule --drunk preset FiftyFifty >/dev/null; check "50/50" "52 65" both
+ogb game report dota2 playing >/dev/null; check "without Party Mode: music quiet, game follows its own rule" "32 50" both
+ogb set party on >/dev/null; check "Party Mode: music in front, game behind" "60 45" both
+ogb rule --party preset FiftyFifty >/dev/null; check "50/50" "52 65" both
 curl -s -d "{\"token\":\"$(python3 -c "import json;print(json.load(open('$OPENGAMEBAR_DIR/config.json'))['gsi_token'])")\",\"game\":\"dota2\",\"playing\":true,\"tight\":true}" http://127.0.0.1:$OPENGAMEBAR_PORT >/dev/null
 check "it gets tight: music drops sharply" "12 65" both
 echo Paused >"$T/status"; check "no music: the game does not step back" 50 volume dota2
@@ -116,7 +116,7 @@ check "turned down while watching" 70 volume spotify; sleep 2.5; check "and it s
 ogb game report dota2 playing >/dev/null; check "next round: as before" "52 65" both
 ogb game report dota2 watching >/dev/null; check "out of the round again: as set there" 70 volume spotify
 ogb set music_watching off >/dev/null; check "switched off: normal volume" 80 volume spotify
-ogb set drunk off >/dev/null; ogb game report dota2 idle >/dev/null; check "everything as before again" "80 100" both; sleep 1
+ogb set party off >/dev/null; ogb game report dota2 idle >/dev/null; check "everything as before again" "80 100" both; sleep 1
 pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 100%; ogb set music_watching on music_watching_volume 1 >/dev/null; sleep 1
 ogb game report dota2 watching >/dev/null; sleep 2; press_until ctrl+F8 100 volume spotify
 check "turned down even with full normal volume" 70 volume spotify; sleep 2.5; check "and that stays too" 70 volume spotify
@@ -137,7 +137,7 @@ echo Playing >"$T/status"; sleep 1; ogb game report dota2 playing >/dev/null; ch
 press_until ctrl+F6 Playing status; ogb game report dota2 idle >/dev/null; stays "paused again in game: stays off after the round" Paused
 echo Playing >"$T/status"; sleep 1; ogb game report dota2 playing >/dev/null; check "pause for the round again" Paused status; sleep 1.5
 echo Playing >"$T/status"; sleep 1.5; echo Paused >"$T/status"; sleep 1.5; ogb game report dota2 idle >/dev/null; stays "started and paused in the player: stays off" Paused
-ogb set drunk on >/dev/null; echo Playing >"$T/status"; sleep 1.5; ogb game report dota2 playing >/dev/null; stays "Drunk Mode: music keeps playing in the round" Playing
+ogb set party on >/dev/null; echo Playing >"$T/status"; sleep 1.5; ogb game report dota2 playing >/dev/null; stays "Party Mode: music keeps playing in the round" Playing
 kill $GAME
 ;;
 shortcuts)
@@ -242,6 +242,25 @@ ogb set voice_gate off >/dev/null; "$BIN/opengamebar" 2>>"$T/log" & APP=$!; chec
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1; ogb set voice_gate on >/dev/null; sleep 1.5
 stays_closed "muted by the user: talking does not open it" talk 2.5; check "and the music stayed normal" 80 volume spotify
 ogb set voice_gate off >/dev/null; sleep 1; check "the user's own mute stays afterwards too" True muted discord
+;;
+arrange) # move and resize the overlay over the game with the mouse
+setting() { ogb get "$1" | python3 -c "import json,sys; print(json.load(sys.stdin)['$1']${2:-})"; }
+drag() { xdotool mousemove "$1" "$2"; sleep 0.3; xdotool mousedown 1; for i in 1 2 3 4 5 6 7 8; do xdotool mousemove $(($1 + ($3 - $1) * i / 8)) $(($2 + ($4 - $2) * i / 8)); sleep 0.05; done; sleep 0.2; xdotool mouseup 1; }
+ogb bind add Ctrl+F6 Arrange >/dev/null; sleep 1
+open() { for i in 1 2 3 4; do press ctrl+F6; sleep 1; [ "$(windows arranging)" = 1 ] && break; done; windows arranging; }
+check "outside a game: the shortcut opens it" 1 open; sleep 0.5
+[ -n "${PICTURES:-}" ] && import -window root "$PICTURES/arrange.png"
+drag 100 60 1750 860; check "dropped at the bottom right" bottom-right setting overlay_anchor
+xdotool mousemove 1800 800; for i in 1 2 3 4 5 6; do xdotool click 5; sleep 0.1; done; check "the wheel makes it smaller" True setting overlay_scale "<1"
+[ -n "${PICTURES:-}" ] && import -window root "$PICTURES/arranged.png"
+xdotool key Escape; check "Escape ends it" 0 windows arranging
+"$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
+check "over a game" 1 open; sleep 0.5; drag 1800 950 960 150
+check "the game gets its own place" 1 setting overlay_games "['fakegame']['anchor']"; check "and the general one stays" bottom-right setting overlay_anchor
+xdotool key Return; check "Enter ends it" 0 windows arranging; check "the game is in front again" $GAME game_front
+check "once more" 1 open; sleep 1.5; check "it stays while it has the focus" 1 windows arranging
+xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going to another window ends it" 0 windows arranging
+kill $GAME
 ;;
 cs2music) # music kits off while the user's own music is playing
 kits() { [ -f "$KITS" ] && grep -v '^//' "$KITS" | tr -d '"' | sed 's/snd_//;s/_volume//' | xargs; }

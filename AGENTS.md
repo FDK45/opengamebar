@@ -28,7 +28,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb rule [--game <process>] list` | Mix rules for all games, or for one game |
 | `ogb rule [--game <process>] preset <Standard\|Focus\|Relaxed\|Friends>` | Replace the rules with a ready-made set |
 | `ogb rule save <name>`, `ogb rule forget <name>` | Keep the current mix as a preset of the user, or delete it. `preset <name>` applies it, for one game or all |
-| `ogb rule --drunk preset <MusicFirst\|FiftyFifty>` | The same for the Drunk Mode; `list`, `add` and `remove` work too |
+| `ogb rule --party preset <MusicFirst\|FiftyFifty>` | The same for the Party Mode; `list`, `add` and `remove` work too |
 | `ogb rule [--game <process>] add <when> <app> <percent\|pause> [--only InGame\|WhilePlaying]` | New rule |
 | `ogb rule [--game <process>] remove\|enable\|disable <number>` | Change a rule |
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
@@ -55,8 +55,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `music_player` | text | Process name of the music player, e.g. `spotify` (default) or `vlc`; any player the system's media controls know |
 | `rules` | `ogb rule` | Mix rules for all games |
 | `game_rules` | `ogb rule --game` | Games with their own rules instead |
-| `drunk` | on, off | Drunk Mode |
-| `drunk_rules` | `ogb rule --drunk` | Its mix rules |
+| `party` | on, off | Party Mode |
+| `party_rules` | `ogb rule --party` | Its mix rules |
 | `games` | `ogb game` | Programs that count as a game; found games are added by themselves |
 | `detect_games` | on, off | Recognise games: the list Windows keeps, launcher folders, or full screen with a busy graphics card |
 | `not_games` | `ogb game remove` | Never a game |
@@ -84,13 +84,14 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `overlay` | on, off | The overlay as a whole |
 | `overlay_items` | `ogb overlay` | Parts, when they show, and their order |
 | `overlay_games` | `ogb overlay place` | Games over which the overlay has its own corner, distance, size and detail |
+| `overlay_nudge` | read only | How far the user moved the overlay from its corner with the mouse; `ogb reset overlay_nudge` puts it back |
 | `overlay_anchor` | top-left, top-center, top-right, bottom-left, bottom-center, bottom-right | Position |
 | `overlay_only_in_game` | on, off | Song, voice chat and performance only over games, not on the desktop |
 | `overlay_margin` | 0 to 300 | Distance from the edge |
 | `overlay_scale` | 0.7 to 1.6 | Size |
 | `overlay_opacity` | 0.3 to 1 | Background opacity |
 | `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
-| `language` | auto, en, de | |
+| `language` | auto, en, de, es, pt, fr, ru, pl, tr, zh | `zh` needs a Chinese font on the system, otherwise the app stays English |
 | `theme` | auto, light, dark | |
 | `menu_entry` | on, off | Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts. |
 | `auto_update` | on, off | Look for a new version on GitHub every six hours, never during a game |
@@ -98,7 +99,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `bindings` | `ogb bind` | Shortcuts |
 | `voice_profile`, `cs2_kits_saved`, `tray_explained`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
-Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Drunk`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Panel` (open or hide the window), `Screenshot`, `Record`.
+Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Panel` (open or hide the window), `Screenshot`, `Record`.
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
 
@@ -106,7 +107,7 @@ Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not du
 
 Presets, from the player's view, with their name in the app: `Standard` (Quieter in the round) music at 40 % in the round and 20 % when someone talks (default). `Focus` (Paused in the round) music pauses while alive. `Relaxed` (Only a bit quieter) music at 65 % in the round. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks. Presets made for certain games live in `presets/rules.json`; `ogb rule list` names them with their games.
 
-Drunk Mode (`ogb set drunk on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (Music over game, default) puts the music in front, `FiftyFifty` (Both equally loud) keeps both equally loud while the player is alive; in both the music drops sharply when someone talks or it gets tight.
+Party Mode (`ogb set party on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (Music over game, default) puts the music in front, `FiftyFifty` (Both equally loud) keeps both equally loud while the player is alive; in both the music drops sharply when someone talks or it gets tight.
 
 Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; combine as `Ctrl+Alt+F8`. Fn is handled inside the keyboard and never reaches the computer. If a user wants Fn combinations, they assign F13 to F24 in their keyboard software and you bind that key.
 

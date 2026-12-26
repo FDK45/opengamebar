@@ -1,5 +1,5 @@
 //! ogb: change everything the app can change. Output is always JSON.
-use crate::config::{Action, Binding, Config, DRUNK, Detail, Item, MUSIC, Only, Part, Preset, Rule, Shipped, Show, When, app_label, can_mute, conflict, file, voice_app};
+use crate::config::{Action, Binding, Config, Detail, Item, MUSIC, Only, PARTY, Part, Preset, Rule, Shipped, Show, When, app_label, can_mute, conflict, file, voice_app};
 use crate::keys::{chord_name, parse_chord};
 use crate::options::{self, OPTIONS};
 use crate::{gsi, i18n, platform};
@@ -17,7 +17,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   bind remove|enable|disable <keys>
   rule [--game <process>] list      general rules, or those of one game
   rule preset <Standard|Focus|Relaxed|Friends>
-  rule --drunk preset <MusicFirst|FiftyFifty>  rules of the Drunk Mode; list, add, remove work too
+  rule --party preset <MusicFirst|FiftyFifty>  rules of the Party Mode; list, add, remove work too
   rule add <Playing|Tight|Out|AnyoneTalks|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
   rule remove|enable|disable <number from rule list>
   rule save <name>                  keep the current mix as a preset; rule forget <name> deletes it
@@ -45,6 +45,7 @@ A running OpenGameBar picks up changes within a second. See AGENTS.md.";
 fn pick<T: std::fmt::Debug + Copy>(text: &str, all: &[T]) -> Result<T, String> {
     let names: Vec<String> = all.iter().map(|v| format!("{v:?}")).collect();
     let plain = text.replace(['-', '_', ' '], "");
+    let plain = if plain.eq_ignore_ascii_case("drunk") { "Party".into() } else { plain }; // its name until 0.6.0
     names.iter().position(|n| n.eq_ignore_ascii_case(&plain)).map(|i| all[i]).ok_or_else(|| format!("unknown value \"{text}\"; use {}", names.join(", ")))
 }
 
@@ -114,13 +115,14 @@ fn mutes(config: &Config) -> Value {
 
 fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     let (game, arguments) = match arguments {
+        // drunk: the name until 0.6.0
+        ["--party" | "--drunk", rest @ ..] | ["--game", "drunk-mode", rest @ ..] => (Some(PARTY.to_string()), rest),
         ["--game", game, rest @ ..] => (Some(voice_app(game)), rest),
-        ["--drunk", rest @ ..] => (Some(DRUNK.to_string()), rest),
         all => (None, all),
     };
     match (&game, arguments) {
-        (Some(game), ["reset"]) if game == DRUNK => config.drunk_rules = Preset::MusicFirst.rules(),
-        (Some(game), ["preset", name]) if game == DRUNK => config.drunk_rules = pick(name, &Preset::DRUNK).map(Preset::rules).or_else(|e| config.named_preset(name).ok_or(e))?,
+        (Some(game), ["reset"]) if game == PARTY => config.party_rules = Preset::MusicFirst.rules(),
+        (Some(game), ["preset", name]) if game == PARTY => config.party_rules = pick(name, &Preset::PARTY).map(Preset::rules).or_else(|e| config.named_preset(name).ok_or(e))?,
         // the presets themselves
         (_, ["save", name]) => {
             let mix = config.rules_for(game.as_deref()).to_vec();
@@ -141,7 +143,7 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 config.games.push(game.clone());
             }
         }
-        (Some(game), _) if game == DRUNK => change_rules(&mut config.drunk_rules, &config.music_player, arguments)?,
+        (Some(game), _) if game == PARTY => change_rules(&mut config.party_rules, &config.music_player, arguments)?,
         (Some(game), ["reset"]) => {
             config.game_rules.remove(game);
         }
@@ -160,10 +162,10 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     }
     config.clamp();
     let show = |(i, r): (usize, &Rule)| json!({ "number": i + 1, "enabled": r.enabled, "when": r.when, "app": r.app, "volume": if r.percent == 0 { json!("pause") } else { json!(r.percent) }, "only": r.only });
-    let own = game.as_ref().is_some_and(|g| g == DRUNK || config.game_rules.contains_key(g));
+    let own = game.as_ref().is_some_and(|g| g == PARTY || config.game_rules.contains_key(g));
     Ok(json!({
         "auto_mix": config.auto_mix,
-        "drunk": config.drunk,
+        "party": config.party,
         "applies_to": if own { json!(game) } else { json!("all games without their own rules") },
         "rules": config.rules_for(game.as_deref()).iter().enumerate().map(show).collect::<Vec<_>>(),
         "games_with_own_rules": config.game_rules.keys().collect::<Vec<_>>(),
@@ -248,6 +250,7 @@ fn overlay(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                     "anchor" => {
                         let corners = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
                         look.anchor = corners.iter().position(|c| *c == pair[1]).ok_or(format!("anchor: use {}", corners.join(", ")))? as u8;
+                        look.nudge = [0.0; 2];
                     }
                     "margin" => look.margin = number(0.0, 300.0)?,
                     "scale" => look.scale = number(0.7, 1.6)?,
@@ -279,11 +282,11 @@ fn check(config: &Config) -> Value {
     let cs2 = gsi::installed(&config.gsi_token);
     let playing = |r: &Rule| r.enabled && (r.when == When::Playing || r.only == Only::WhilePlaying);
     let round = |r: &Rule| playing(r) || r.enabled && matches!(r.when, When::Tight | When::Out);
-    let depends = config.auto_mix && config.rules_for(Some("cs2")).iter().any(round) || config.drunk && config.drunk_rules.iter().any(round);
+    let depends = config.auto_mix && config.rules_for(Some("cs2")).iter().any(round) || config.party && config.party_rules.iter().any(round);
     if depends && config.games.iter().any(|g| g == "cs2") && !cs2 {
         need("agent", "a rule depends on the round but CS2 is not connected: run `connect-cs2`, then ask the user to restart CS2".into());
     }
-    if (config.cs2_kits_off || config.drunk) && crate::cs2_music::loaded_at_start() == Some(false) {
+    if (config.cs2_kits_off || config.party) && crate::cs2_music::loaded_at_start() == Some(false) {
         need("user", format!("to mute the CS2 music kits, add the launch option `{}` to CS2 in Steam and restart the game", crate::cs2_music::LAUNCH_OPTION));
     }
     if config.voice_profile.is_none() {
@@ -345,6 +348,9 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 options::write(config, option, pair[1])?;
                 if option.key == "voice" {
                     config.voice_from_game = false; // otherwise the given key would have no effect
+                }
+                if option.key == "overlay_anchor" {
+                    config.overlay_nudge = [0.0; 2];
                 }
                 done.insert(pair[0].into(), options::read(config, option));
             }
@@ -443,8 +449,8 @@ mod tests {
         go(&mut c, &["rule", "--game", "dota2", "preset", "evening"]).unwrap();
         assert!(c.games.contains(&"dota2".to_string()), "otherwise the rules never apply");
         assert_eq!((c.game_rules["dota2"].clone(), c.rules.clone()), (mine, Preset::Standard.rules()));
-        go(&mut c, &["rule", "--drunk", "preset", "Hear footsteps"]).unwrap();
-        assert_eq!(c.drunk_rules, Shipped::all()[0].rules);
+        go(&mut c, &["rule", "--party", "preset", "Hear footsteps"]).unwrap();
+        assert_eq!(c.party_rules, Shipped::all()[0].rules);
         go(&mut c, &["rule", "forget", "evening"]).unwrap();
         assert!(c.own_presets.is_empty());
         assert!(go(&mut c, &["rule", "forget", "Evening"]).is_err() && go(&mut c, &["rule", "preset", "Evening"]).is_err());
@@ -495,11 +501,15 @@ mod tests {
         assert_eq!(go(&mut c, &["rule", "--game", "cs2", "list"]).unwrap()["applies_to"], "cs2");
         go(&mut c, &["rule", "--game", "cs2", "reset"]).unwrap();
         assert!(c.game_rules.is_empty());
-        go(&mut c, &["set", "drunk", "on"]).unwrap();
-        go(&mut c, &["rule", "--drunk", "preset", "fifty-fifty"]).unwrap();
-        assert!(c.drunk && c.drunk_rules == Preset::FiftyFifty.rules() && c.rules.len() == 3 && c.game_rules.is_empty());
-        assert!(go(&mut c, &["rule", "--drunk", "preset", "focus"]).is_err());
-        assert_eq!(go(&mut c, &["rule", "--drunk", "add", "Tight", "discord", "50"]).unwrap()["applies_to"], "drunk-mode");
+        go(&mut c, &["set", "drunk", "on"]).unwrap(); // the old name
+        go(&mut c, &["bind", "add", "F9", "Drunk"]).unwrap();
+        assert_eq!(c.bindings.last().unwrap().action, Action::Party);
+        go(&mut c, &["rule", "--game", "drunk-mode", "preset", "FiftyFifty"]).unwrap();
+        assert!(!c.games.contains(&"drunk-mode".to_string()) && c.party_rules == Preset::FiftyFifty.rules());
+        go(&mut c, &["rule", "--party", "preset", "fifty-fifty"]).unwrap();
+        assert!(c.party && c.party_rules == Preset::FiftyFifty.rules() && c.rules.len() == 3 && c.game_rules.is_empty());
+        assert!(go(&mut c, &["rule", "--party", "preset", "focus"]).is_err());
+        assert_eq!(go(&mut c, &["rule", "--party", "add", "Tight", "discord", "50"]).unwrap()["applies_to"], "party-mode");
         assert!(go(&mut c, &["rule", "remove", "0"]).is_err());
         go(&mut c, &["game", "add", "Dota2.exe"]).unwrap();
         assert_eq!(c.games, ["cs2", "dota2"]);

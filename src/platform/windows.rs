@@ -32,9 +32,27 @@ pub fn hour() -> u8 {
     unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as u8
 }
 
-pub fn system_is_german() -> bool {
-    // the lower 10 bits are the primary language, 0x07 = German
-    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x07 }
+/// Opens a program that needs administrator rights; Windows asks the user.
+pub fn run_as_admin(program: &std::path::Path) -> bool {
+    let (file, folder) = (HSTRING::from(program), HSTRING::from(program.parent().unwrap_or(program)));
+    unsafe { windows::Win32::UI::Shell::ShellExecuteW(None, windows::core::w!("runas"), &file, None, &folder, SW_SHOWNORMAL) }.0 as isize > 32
+}
+
+/// Two letters, for example "de"
+pub fn system_language() -> &'static str {
+    let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+    // the lower 10 bits are the primary language
+    match id & 0x3ff {
+        0x07 => "de",
+        0x0a => "es",
+        0x16 => "pt",
+        0x0c => "fr",
+        0x19 => "ru",
+        0x15 => "pl",
+        0x1f => "tr",
+        0x04 if matches!(id, 0x0804 | 0x1004) => "zh", // simplified only
+        _ => "en",
+    }
 }
 
 pub fn init_thread() {

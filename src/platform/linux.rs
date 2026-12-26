@@ -37,8 +37,17 @@ pub fn hour() -> u8 {
     output("date", &["+%H"]).and_then(|t| t.trim().parse().ok()).unwrap_or(12)
 }
 
-pub fn system_is_german() -> bool {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).is_some_and(|s| s.starts_with("de"))
+pub fn run_as_admin(_program: &std::path::Path) -> bool {
+    false // only for the driver on Windows
+}
+
+/// Two letters, for example "de"
+pub fn system_language() -> &'static str {
+    let name = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).unwrap_or_default();
+    match name.get(..2).unwrap_or_default() {
+        "zh" if !["zh_CN", "zh_SG"].iter().any(|simplified| name.starts_with(simplified)) => "en",
+        two => crate::i18n::LANGUAGES.iter().map(|(code, _)| *code).find(|code| *code == two).unwrap_or("en"),
+    }
 }
 
 pub fn init_thread() {}

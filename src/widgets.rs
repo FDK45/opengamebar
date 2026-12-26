@@ -64,6 +64,19 @@ pub fn bold(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(FontId::new(size, bold_family()))
 }
 
+const CHINESE: &[&str] = &[
+    "C:/Windows/Fonts/msyh.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+];
+
+pub fn has_chinese() -> bool {
+    static THERE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| CHINESE.iter().any(|p| std::path::Path::new(p).exists()));
+    *THERE
+}
+
 /// The system font; if it is missing, the built-in one stays.
 fn fonts() -> FontDefinitions {
     const REGULAR: &[&str] = &[
@@ -89,7 +102,19 @@ fn fonts() -> FontDefinitions {
         }
         fonts.families.insert(family, list);
     }
+    // Chinese needs its own font; it is large, so only for those who read it
+    if crate::i18n::code() == "zh"
+        && let Some(data) = CHINESE.iter().find_map(|p| std::fs::read(p).ok())
+    {
+        fonts.font_data.insert("chinese".into(), Arc::new(FontData::from_owned(data)));
+        fonts.families.values_mut().for_each(|list| list.insert(1.min(list.len()), "chinese".into()));
+    }
     fonts
+}
+
+/// After the language changed
+pub fn renew_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
 }
 
 pub fn apply_style(ctx: &egui::Context) {
@@ -165,8 +190,8 @@ pub enum Icon {
     Music,
     /// crossed-out microphone
     Muted,
-    /// beer mug: Drunk Mode
-    Drunk,
+    /// disco ball: Party Mode
+    Party,
     Load,
     Notice,
 }
@@ -237,12 +262,13 @@ impl Icon {
                 Line(&[(12.0, 17.0), (12.0, 20.5)]),
                 Line(&[(4.5, 4.0), (19.5, 19.5)]),
             ],
-            Icon::Drunk => &[
-                Line(&[(5.0, 9.5), (5.8, 20.0), (14.7, 20.0), (15.5, 9.5)]),
-                Line(&[(15.3, 11.5), (18.5, 11.5), (19.5, 12.7), (19.2, 15.8), (18.0, 17.0), (15.0, 17.0)]),
-                Line(&[(5.0, 9.5), (3.9, 8.0), (4.6, 6.0), (6.6, 5.6), (8.0, 4.0), (10.6, 3.8), (12.2, 5.2), (14.6, 5.2), (16.3, 6.8), (16.0, 8.8), (15.5, 9.5), (5.0, 9.5)]),
-                Line(&[(8.7, 12.8), (8.9, 16.8)]),
-                Line(&[(11.8, 12.8), (11.6, 16.8)]),
+            Icon::Party => &[
+                Line(&[(12.0, 2.5), (12.0, 6.0)]),
+                Ring(12.0, 13.5, 7.5),
+                Line(&[(4.5, 13.5), (19.5, 13.5)]),
+                Line(&[(6.0, 9.5), (18.0, 9.5)]),
+                Line(&[(6.0, 17.5), (18.0, 17.5)]),
+                Line(&[(12.0, 6.0), (9.2, 9.5), (8.5, 13.5), (9.2, 17.5), (12.0, 21.0), (14.8, 17.5), (15.5, 13.5), (14.8, 9.5), (12.0, 6.0)]),
             ],
             Icon::Load => &[Line(&[(5.5, 19.0), (5.5, 13.0)]), Line(&[(12.0, 19.0), (12.0, 5.0)]), Line(&[(18.5, 19.0), (18.5, 9.5)])],
             Icon::Notice => &[Ring(12.0, 12.0, 8.5), Line(&[(12.0, 11.0), (12.0, 16.5)]), Disc(12.0, 7.8, 1.2)],

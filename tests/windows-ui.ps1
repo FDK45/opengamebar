@@ -18,6 +18,8 @@ public static class Win {
   [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr Ask(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
 }
 '@
 New-Item -ItemType Directory -Force $Pictures | Out-Null
@@ -105,6 +107,22 @@ Test-That 'without taking the focus' { [Win]::GetForegroundWindow() -eq $before 
 Start-Sleep 1; Get-Picture 'overlay-again' | Out-Null
 & $ogb overlay set Performance off | Out-Null
 Test-That 'the overlay goes away' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
+
+# arranging the overlay with the mouse, over the window in front
+function Get-Arranging { [Win]::FindWindow([NullString]::Value, 'OpenGameBar arranging') }
+function Move-Mouse($x, $y) { [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 60; [Windows.Forms.Application]::DoEvents() }
+& $ogb bind add Ctrl+F6 Arrange | Out-Null; Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait('^{F6}')
+Test-That 'the shortcut opens arranging' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Arranging) }
+Start-Sleep 1; Get-Picture 'arrange' | Out-Null
+$area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+Move-Mouse 100 60; [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100
+foreach ($i in 1..8) { Move-Mouse (100 + ($area.Width - 200) * $i / 8) (60 + ($area.Height - 120) * $i / 8) }
+[Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+Test-That 'the overlay stays where it is dropped' { (& $ogb get overlay_anchor) -match 'bottom-right' }
+Start-Sleep 1; Get-Picture 'arranged' | Out-Null
+[Windows.Forms.SendKeys]::SendWait('{ESC}')
+Test-That 'Escape ends arranging' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Arranging)) }
 $game.Close()
 
 [void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)

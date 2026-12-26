@@ -30,7 +30,7 @@ I like music while I play. That meant missing footsteps and friends, or alt-tabb
 | **Two voice chats at once** | Your mic in Discord is muted while you hold the voice key of the game, so nobody hears you twice. |
 | **A clean microphone** | A filter removes fans, typing and whistling on your own computer. The mic can also stay closed until you talk. |
 | **Thin walls** | The edge of the screen glows when you get too loud for the neighbours. |
-| **An evening with music** | Drunk Mode puts the music first and still gets quiet when someone talks. |
+| **An evening with music** | Party Mode puts the music first and still gets quiet when someone talks. |
 
 Screenshots, recording, skip and pause are there as well. Everything can be switched on or off.
 
@@ -40,7 +40,7 @@ Screenshots, recording, skip and pause are there as well. Everything can be swit
 
 ![The mixer: level of each program, and that the music is lower because the round is on](docs/mixer.png)
 
-**The overlay** says what just got quieter and why, whether you are muted, and in TeamSpeak also who is talking. It only shows up when something happens. Each part can be a full entry, one line or just an icon, and every game can have its own corner and size.
+**The overlay** says what just got quieter and why, whether you are muted, and in TeamSpeak also who is talking. It only shows up when something happens. Each part can be a full entry, one line or just an icon, and every game can have its own corner and size. Bind a key to “Arrange the overlay” and you move it right over the game with the mouse.
 
 ![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
 
@@ -78,7 +78,7 @@ This is an early version. Get it from [Releases](https://github.com/FDK45/openga
 
 **Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak with its ClientQuery key. You also need `pactl`, `libxkbcommon-x11`, and `ffmpeg` for recording.
 
-**Noise filter on Windows:** the installer can set up [VB-CABLE](https://www.vb-cable.com) if you tick it. It is made by VB-Audio and is donationware, so please support them if you find it useful.
+**Noise filter on Windows:** the installer or a button in the app can set up [VB-CABLE](https://www.vb-cable.com). It is made by VB-Audio and is donationware, so please support them if you find it useful.
 
 There is no account and there are no ads. Your voice and settings stay on your computer. The only thing it does online is look for a new version on GitHub every few hours and install it for the next start. You can turn that off.
 

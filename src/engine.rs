@@ -102,10 +102,10 @@ pub struct Live {
     pub listening: bool,
     /// Why the music is quieter right now
     pub music_reason: Option<When>,
-    /// The configured player is playing; only queried for Drunk Mode
+    /// The configured player is playing; only queried for Party Mode
     pub music_playing: bool,
-    /// Drunk Mode is on and music is playing
-    pub drunk: bool,
+    /// Party Mode is on and music is playing
+    pub party: bool,
     pub volume_event: Option<(AppVolume, Instant)>,
     /// what the mix sets to which volume on its own, and why
     pub mix_event: Option<((Vec<AppVolume>, &'static str), Instant)>,
@@ -133,8 +133,22 @@ pub struct Live {
     pub perf: platform::Usage,
     pub recording: Option<Instant>,
     pub toggle_panel: bool,
+    /// The overlay is being arranged with the mouse: over this game, or everywhere (None)
+    pub arranging: Option<Option<String>>,
+    /// Setup of the virtual cable for the noise filter
+    pub cable: Cable,
     pub stopped: bool,
     pub quit: bool,
+}
+
+#[derive(Default, Clone, PartialEq, Debug)]
+pub enum Cable {
+    #[default]
+    Idle,
+    Loading,
+    /// The setup of its maker is open or was run
+    Started,
+    Failed(String),
 }
 
 pub struct Shared {
@@ -286,19 +300,19 @@ struct Engine {
     filter_at: Option<Instant>,
 }
 
-/// Which rules apply: those of Drunk Mode, otherwise those of the game while it is running
+/// Which rules apply: those of Party Mode, otherwise those of the game while it is running
 /// Should the music go to full volume because the user is only watching?
-fn full_music(config: &Config, now: &Situation, drunk: bool) -> bool {
-    if !config.music_watching || !(config.auto_mix || drunk) {
+fn full_music(config: &Config, now: &Situation, party: bool) -> bool {
+    if !config.music_watching || !(config.auto_mix || party) {
         return false;
     }
-    let rules = mix(config.rules_for(rule_set(now, drunk)), now);
+    let rules = mix(config.rules_for(rule_set(now, party)), now);
     let music = [MUSIC, &config.music_player].iter().filter_map(|name| rules.get(*name).copied()).min();
     rules::full_music(music, now)
 }
 
-fn rule_set(now: &Situation, drunk: bool) -> Option<&str> {
-    if drunk { Some(config::DRUNK) } else { now.game.as_deref().filter(|_| now.in_game || now.playing) }
+fn rule_set(now: &Situation, party: bool) -> Option<&str> {
+    if party { Some(config::PARTY) } else { now.game.as_deref().filter(|_| now.in_game || now.playing) }
 }
 
 /// Voice chats that count as such even without an open microphone
@@ -369,11 +383,11 @@ impl Engine {
                 s.toast(on_off(tr("Mix rules", "Mix-Regeln"), on));
                 platform::beep(if on { 1000 } else { 400 }, 120);
             }
-            Action::Drunk => {
+            Action::Party => {
                 let mut s = lock(&self.state);
-                s.config.drunk ^= true;
-                let on = s.config.drunk;
-                s.toast(on_off("Drunk Mode", on));
+                s.config.party ^= true;
+                let on = s.config.party;
+                s.toast(on_off(tr("Party Mode", "Party-Modus"), on));
             }
             Action::LoudWarning => {
                 let mut s = lock(&self.state);
@@ -394,6 +408,13 @@ impl Engine {
             Action::Overlay => {
                 let mut s = lock(&self.state);
                 s.config.overlay ^= true;
+            }
+            Action::Arrange => {
+                let live = &mut lock(&self.state).live;
+                live.arranging = match live.arranging {
+                    Some(_) => None,
+                    None => Some(live.situation.game.clone().filter(|_| live.situation.in_game)),
+                };
             }
             Action::Panel => lock(&self.state).live.toggle_panel = true,
             Action::Screenshot => {
@@ -473,13 +494,13 @@ impl Engine {
         let mut shared = lock(&self.state);
         let Shared { config, live } = &mut *shared;
         let now = &live.situation;
-        let game = rule_set(now, live.drunk);
+        let game = rule_set(now, live.party);
         let names: &[&str] = if app == config.music_player { &[&app, MUSIC] } else { &[&app] };
-        let full = full_music(config, now, live.drunk);
-        let mixed = if config.auto_mix || live.drunk { mix(config.rules_for(game), now) } else { BTreeMap::new() };
+        let full = full_music(config, now, live.party);
+        let mixed = if config.auto_mix || live.party { mix(config.rules_for(game), now) } else { BTreeMap::new() };
         let rule = mixed.iter().filter(|(a, percent)| **percent > 0 && names.contains(&a.as_str())).map(|(_, percent)| *percent as f32 / 100.0).reduce(f32::min);
         let goal = self.goals.get(&app).copied().unwrap_or(ducked.factor);
-        let balanced = config.balance && !live.drunk && now.in_game && (now.someone_talks || now.i_talk);
+        let balanced = config.balance && !live.party && now.in_game && (now.someone_talks || now.i_talk);
         if full && app == config.music_player && ducked.normal > 0.01 {
             // applies to watching; in the round it stays as before
             config.music_watching_volume = rules::aim(ducked.volume(), (ducked.normal * goal).min(1.0), volume);
@@ -539,14 +560,14 @@ impl Engine {
     }
 
     /// Applies the mix rules: pause via the media controls, everything else via the volume.
-    fn mix(&mut self, config: &Config, now: &Situation, drunk: bool) {
+    fn mix(&mut self, config: &Config, now: &Situation, party: bool) {
         if self.player != config.music_player {
             if std::mem::take(&mut self.music).paused_by_us {
                 self.media.set_playing(&self.player, true);
             }
             self.player = config.music_player.clone();
         }
-        let mut wanted = if config.auto_mix || drunk { mix(config.rules_for(rule_set(now, drunk)), now) } else { BTreeMap::new() };
+        let mut wanted = if config.auto_mix || party { mix(config.rules_for(rule_set(now, party)), now) } else { BTreeMap::new() };
         let music = wanted.remove(MUSIC);
         let pause = music == Some(0);
         if let Some(percent) = music.filter(|_| !pause) {
@@ -563,7 +584,7 @@ impl Engine {
         }
 
         let mut wanted: BTreeMap<String, f32> = wanted.into_iter().map(|(app, percent)| (app, percent as f32 / 100.0)).collect();
-        if let (true, true, Some(game)) = (config.balance && !drunk, now.in_game, &now.game) {
+        if let (true, true, Some(game)) = (config.balance && !party, now.in_game, &now.game) {
             let peak = self.game_session.iter().map(|s| s.peak()).fold(0.0, f32::max);
             if !now.someone_talks && !now.i_talk {
                 self.game_level.update(peak, 0.03); // measure only while quiet, otherwise the balance is measured too
@@ -580,7 +601,7 @@ impl Engine {
             }
         }
 
-        let full = full_music(config, now, drunk).then(|| config.music_watching_volume.clamp(0.0, 1.0));
+        let full = full_music(config, now, party).then(|| config.music_watching_volume.clamp(0.0, 1.0));
         if full.is_some() {
             wanted.entry(self.player.clone()).or_insert(1.0);
         }
@@ -1160,20 +1181,20 @@ impl Engine {
                 pause: config.pause(),
             };
             let (situation, key_held) = scene.look(seen_now, Instant::now());
-            let drunk;
+            let party;
             {
                 let mut s = lock(&state);
                 s.live.alive = scene.alive();
                 // without music there is nothing the game should step back for
-                drunk = self.music_on.update(Instant::now(), self.music.paused_by_us || s.live.music_playing) && config.drunk;
-                s.live.drunk = drunk;
-                s.live.music_reason = if config.auto_mix || drunk { rules::reason(config.rules_for(rule_set(&situation, drunk)), &situation, MUSIC) } else { None };
+                party = self.music_on.update(Instant::now(), self.music.paused_by_us || s.live.music_playing) && config.party;
+                s.live.party = party;
+                s.live.music_reason = if config.auto_mix || party { rules::reason(config.rules_for(rule_set(&situation, party)), &situation, MUSIC) } else { None };
                 s.live.situation = situation.clone();
                 if let Some(change) = self.hearing.update(&s.live) {
                     s.live.mute_event = Some((change, Instant::now()));
                 }
             }
-            self.mix(&config, &situation, drunk);
+            self.mix(&config, &situation, party);
 
             // voice chats
             let talking = key_held;
@@ -1254,9 +1275,9 @@ impl Engine {
                 mic_apps.dedup();
                 let track = self.media.track(&config.music_player, false);
                 // a video in the browser is not the music that should be in front
-                let music_playing = (config.drunk || self.music.paused_by_us) && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
+                let music_playing = (config.party || self.music.paused_by_us) && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
                 self.music.notice(music_playing);
-                let kits_off = config.cs2_kits_off || config.drunk;
+                let kits_off = config.cs2_kits_off || config.party;
                 if (kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();

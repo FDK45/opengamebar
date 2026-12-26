@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules drunk music shortcuts talking crash filter voice cs2music)
+PARTS=(rules drunk music shortcuts talking crash filter voice cs2music arrange)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -242,6 +242,23 @@ ogb set voice_gate off >/dev/null; "$BIN/opengamebar" 2>>"$T/log" & APP=$!; chec
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1; ogb set voice_gate on >/dev/null; sleep 1.5
 stays_closed "muted by the user: talking does not open it" talk 2.5; check "and the music stayed normal" 80 volume spotify
 ogb set voice_gate off >/dev/null; sleep 1; check "the user's own mute stays afterwards too" True muted discord
+;;
+arrange) # move and resize the overlay over the game with the mouse
+setting() { ogb get "$1" | python3 -c "import json,sys; print(json.load(sys.stdin)['$1']${2:-})"; }
+drag() { xdotool mousemove "$1" "$2"; sleep 0.3; xdotool mousedown 1; for i in 1 2 3 4 5 6 7 8; do xdotool mousemove $(($1 + ($3 - $1) * i / 8)) $(($2 + ($4 - $2) * i / 8)); sleep 0.05; done; sleep 0.2; xdotool mouseup 1; }
+ogb bind add Ctrl+F6 Arrange >/dev/null; sleep 1
+open() { for i in 1 2 3 4; do press ctrl+F6; sleep 1; [ "$(windows arranging)" = 1 ] && break; done; windows arranging; }
+check "outside a game: the shortcut opens it" 1 open; sleep 0.5
+[ -n "${PICTURES:-}" ] && import -window root "$PICTURES/arrange.png"
+drag 100 60 1750 860; check "dropped at the bottom right" bottom-right setting overlay_anchor
+xdotool mousemove 1800 800; for i in 1 2 3 4 5 6; do xdotool click 5; sleep 0.1; done; check "the wheel makes it smaller" True setting overlay_scale "<1"
+[ -n "${PICTURES:-}" ] && import -window root "$PICTURES/arranged.png"
+xdotool key Escape; check "Escape ends it" 0 windows arranging
+"$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
+check "over a game" 1 open; sleep 0.5; drag 1800 950 960 150
+check "the game gets its own place" 1 setting overlay_games "['fakegame']['anchor']"; check "and the general one stays" bottom-right setting overlay_anchor
+xdotool key Return; check "Enter ends it" 0 windows arranging; check "the game is in front again" $GAME game_front
+kill $GAME
 ;;
 cs2music) # music kits off while the user's own music is playing
 kits() { [ -f "$KITS" ] && grep -v '^//' "$KITS" | tr -d '"' | sed 's/snd_//;s/_volume//' | xargs; }

@@ -67,6 +67,10 @@ The version lives in `Cargo.toml` and is changed by release-please only. Tag, pa
 
 Add an entry to `presets/rules.json`: a name and one sentence in English and German, the process names of the games in lower case without `.exe`, and the rules as `ogb rule list` prints them. `cargo test shipped` checks it. Say in the pull request in which game you tried it.
 
+## Improve a translation
+
+Texts are in the code as `tr("English", "German")`. All other languages are in `lang/<code>.json`, from the English text to its translation. They were written by an AI, so corrections by native speakers are very welcome. A test names every missing or outdated text.
+
 ## Record the demo again
 
 `tests/demo/record.sh` films the real app on a virtual Linux screen, `tests/demo/compose.py` turns that into `docs/demo.gif` and `docs/demo.mp4`.

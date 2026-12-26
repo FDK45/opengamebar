@@ -311,7 +311,7 @@ fn notice(text: String) -> Row {
         Some((what, path)) if std::path::Path::new(path).is_absolute() => what.to_string(),
         _ => text,
     };
-    let icon = if text.starts_with("Screenshot") { Icon::Camera } else { Icon::Notice };
+    let icon = if text.starts_with("Screenshot") || text.starts_with(tr("Screenshot saved", "Screenshot gespeichert")) { Icon::Camera } else { Icon::Notice };
     Row::Text(icon, DARK.weak, text, String::new())
 }
 
@@ -386,6 +386,7 @@ fn paint_glow(ui: &Ui, g: Glow) {
 
 const OVERLAY: &str = "OpenGameBar Overlay";
 const GLOW: &str = "OpenGameBar Warning";
+const ARRANGE: &str = "OpenGameBar arranging";
 
 fn window(title: &str, rect: Rect) -> ViewportBuilder {
     ViewportBuilder::default()
@@ -420,8 +421,135 @@ fn place(screen: Rect, dpi: f32, config: &Config) -> (Rect, f32) {
     let size = vec2(wanted.x * shrink, wanted.y.min(space.height()));
     let free: Vec2 = space.size() - size;
     let (column, bottom) = (config.overlay_anchor % 3, config.overlay_anchor >= 3);
-    let position = space.min + vec2(free.x * column as f32 / 2.0, if bottom { free.y } else { 0.0 });
-    (Rect::from_min_size(position, size), shrink)
+    let mut place = Rect::from_min_size(space.min + vec2(free.x * column as f32 / 2.0, if bottom { free.y } else { 0.0 }), size);
+    let [x, y] = config.overlay_nudge.map(|n| n * dpi);
+    if (x, y) != (0.0, 0.0) {
+        // moved with the mouse; whatever the screen is now, it stays on it
+        place = place.translate(vec2(x.clamp(screen.left() - place.left(), screen.right() - place.right()), 0.0));
+        let least = (100.0 * dpi).min(screen.height());
+        if bottom {
+            let edge = (place.bottom() + y).clamp(screen.top() + least, screen.bottom());
+            place = Rect::from_x_y_ranges(place.x_range(), (edge - size.y).max(screen.top())..=edge);
+        } else {
+            let edge = (place.top() + y).clamp(screen.top(), screen.bottom() - least);
+            place = Rect::from_x_y_ranges(place.x_range(), edge..=(edge + size.y).min(screen.bottom()));
+        }
+    }
+    (place, shrink)
+}
+
+/// Where the overlay was dropped: the nearest corner and the distance from it, so that it sits
+/// in the same spot when it grows or the screen changes. `shown` in physical pixels.
+fn settle(screen: Rect, shown: Rect, dpi: f32, margin: f32) -> (u8, [f32; 2]) {
+    let margin = (margin * dpi).min(screen.width().min(screen.height()) / 8.0);
+    let space = screen.shrink(margin);
+    let column = (((shown.center().x - screen.left()) / screen.width() * 3.0) as u8).min(2);
+    let bottom = shown.center().y > screen.center().y;
+    let x = [shown.left() - space.left(), shown.center().x - screen.center().x, shown.right() - space.right()][column as usize];
+    let y = if bottom { shown.bottom() - space.bottom() } else { shown.top() - space.top() };
+    // close to the usual place it snaps in
+    (column + if bottom { 3 } else { 0 }, [x, y].map(|d| if (d / dpi).abs() < 10.0 { 0.0 } else { d / dpi }))
+}
+
+/// Arranging with the mouse: the overlay with sample content over the darkened game.
+fn arrange(ctx: &egui::Context, state: &State, game: Option<String>, screen: Rect, dpi: f32) {
+    // one pixel less so Windows does not treat it as full screen
+    let pixels = Rect::from_min_size(screen.min, screen.size() - vec2(0.0, 1.0));
+    let id = ViewportId::from_hash_of("arrange");
+    // unlike the overlay this window takes the mouse and the keyboard, that is what it is for
+    let builder = window(ARRANGE, pixels / dpi).with_mouse_passthrough(false).with_active(true).with_window_type(egui::X11WindowType::Normal).with_override_redirect(false);
+    let state = state.clone();
+    ctx.show_viewport_deferred(id, builder, move |ui, _| {
+        fit(ui, pixels, dpi);
+        platform::no_frame(ARRANGE);
+        ui.style_mut().interaction.selectable_labels = false; // dragging moves, it does not mark text
+        let mut s = lock(&state);
+        let game = game.as_deref();
+        let before = s.config.look_for(game);
+        let mut look = before;
+        let mut view = s.config.clone().over(game);
+        let content = Content::sample(&view);
+        view.overlay_scale *= grow(screen.height(), dpi);
+        let (place, shrink) = place(screen, dpi, &view);
+        view.overlay_scale *= shrink;
+        let points = ui.ctx().pixels_per_point();
+        let all = ui.max_rect();
+        ui.painter().rect_filled(all, 0.0, Color32::from_black_alpha(120));
+
+        let align = [Align::Min, Align::Center, Align::Max][(view.overlay_anchor % 3) as usize];
+        let area = place.translate(-screen.min.to_vec2()) / points;
+        let known = egui::Id::unique("arranged height");
+        let height = ui.ctx().data(|d| d.get_temp::<f32>(known)).unwrap_or(0.0);
+        let shown = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(area).layout(Layout::top_down(align)), |ui| {
+                if view.overlay_anchor >= 3 {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space((area.height() - height).max(0.0));
+                }
+                content.show(ui, &view).rect
+            })
+            .inner;
+        if (shown.height() - height).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(known, shown.height()));
+            ui.ctx().request_discard("arranged height");
+        }
+        // The whole window listens and the place of the press decides: a quick hand has left the
+        // overlay again before the next frame.
+        let frame = shown.expand(6.0);
+        let hold = ui.interact(all, egui::Id::unique("arranged"), egui::Sense::drag());
+        let held = egui::Id::unique("overlay held");
+        if hold.drag_started() {
+            let hit = ui.input(|i| i.pointer.press_origin()).is_some_and(|p| frame.contains(p));
+            ui.ctx().data_mut(|d| d.insert_temp(held, hit));
+        }
+        let grabbed = (hold.dragged() || hold.drag_stopped()) && ui.ctx().data(|d| d.get_temp(held)).unwrap_or(false);
+        let near = grabbed || hold.hover_pos().is_some_and(|p| frame.contains(p));
+        if near {
+            ui.ctx().set_cursor_icon(if grabbed { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+        }
+        ui.painter().rect_stroke(frame, 8.0, egui::Stroke::new(if near { 2.5 } else { 1.5 }, DARK.accent), egui::StrokeKind::Outside);
+        if grabbed {
+            let moved = hold.drag_delta() * points / dpi;
+            look.nudge = [look.nudge[0] + moved.x, look.nudge[1] + moved.y];
+        }
+        if grabbed && hold.drag_stopped() {
+            let dropped = (shown * points).translate(screen.min.to_vec2());
+            (look.anchor, look.nudge) = settle(screen, dropped, dpi, look.margin);
+        }
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel != 0.0 {
+            look.scale = (look.scale * (1.0 + wheel * 0.001)).clamp(0.7, 1.6);
+        }
+
+        let mut done = ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter) || i.viewport().close_requested());
+        egui::Area::new(egui::Id::unique("arrange help")).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(DARK.surface).corner_radius(8).inner_margin(egui::Margin::same(18)).show(ui, |ui| {
+                ui.set_max_width(360.0);
+                let place = game.map_or(tr("Everywhere", "Überall").to_string(), app_label);
+                ui.label(bold(format!("{}: {place}", tr("Arrange the overlay", "Overlay anordnen")), 17.0).color(DARK.text));
+                ui.label(
+                    RichText::new(tr("Drag it where you want it. The mouse wheel changes its size.", "Zieh es, wohin du willst. Das Mausrad ändert die Größe.")).color(DARK.weak),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let button = |text, fill, color| egui::Button::new(bold(text, 14.0).color(color)).fill(fill);
+                    done |= ui.add(button(tr("Done", "Fertig"), DARK.text, DARK.back)).clicked();
+                    if ui.add(button(tr("Reset", "Zurücksetzen"), DARK.raised, DARK.text)).clicked() {
+                        let start = Config::default().over(game);
+                        look = crate::config::Look { detail: look.detail, ..start.look() };
+                    }
+                });
+            });
+        });
+        if look != before {
+            s.config.set_look(game, look);
+            ui.ctx().request_repaint();
+        }
+        if done {
+            s.live.arranging = None;
+            ui.ctx().request_repaint_of(ViewportId::ROOT);
+        }
+    });
 }
 
 /// On a screen with different scaling the size is wrong after opening;
@@ -511,15 +639,15 @@ fn rest(ctx: &egui::Context, id: ViewportId, title: &str) {
 
 /// `of`: the game whose settings the preview shows
 pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>, of: Option<&str>) {
-    let (config, content, alarm) = {
+    let (config, content, alarm, arranging) = {
         let s = lock(state);
         let game = if preview.is_some() { of } else { s.live.situation.game.as_deref().filter(|_| s.live.situation.in_game) };
         let config = s.config.clone().over(game);
         let content = if preview.is_some() { Content::sample(&config) } else { Content::new(&config, &s.live) };
-        (config, content, s.live.alarm_since.filter(|_| s.config.flash).is_some())
+        (config, content, s.live.alarm_since.filter(|_| s.config.flash).is_some(), s.live.arranging.clone())
     };
     let glowing = alarm || preview.is_some() && config.flash;
-    let visible = (config.overlay || preview.is_some()) && !content.is_empty();
+    let visible = (config.overlay || preview.is_some()) && !content.is_empty() && arranging.is_none();
     let used = egui::Id::unique("glow used");
     if glowing {
         ctx.data_mut(|d| d.insert_temp(used, Instant::now()));
@@ -532,19 +660,27 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>, of:
     }
     let missing = overlay_stays && KEEP && ctx.data(|d| d.get_temp::<Stage>(stage(id))).is_none();
     // If the main window is minimised or in the tray, eframe would not draw other windows either.
-    if (glowing || visible || missing) && ctx.input(|i| i.viewport().visible()) == Some(false) {
+    if (glowing || visible || missing || arranging.is_some()) && ctx.input(|i| i.viewport().visible()) == Some(false) {
         ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
     }
     if !glow_stays {
         (0..16).for_each(|i| forget(ctx, ViewportId::from_hash_of(("glow", i))));
     }
-    if !glow_stays && !overlay_stays {
+    let window_there = egui::Id::unique("arrange window");
+    if arranging.is_none() && ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<bool>(window_there))) {
+        forget(ctx, ViewportId::from_hash_of("arrange"));
+    }
+    if !glow_stays && !overlay_stays && arranging.is_none() {
         return;
     }
     let dpi = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.0);
     let [x, y, w, h] = platform::game_screen().unwrap_or([0.0, 0.0, 1920.0, 1080.0]);
     let screen = Rect::from_min_size(pos2(x, y), vec2(w, h));
 
+    if let Some(game) = arranging {
+        ctx.data_mut(|d| d.insert_temp(window_there, true));
+        arrange(ctx, state, game, screen, dpi);
+    }
     if glow_stays {
         let mut screens = if config.flash_everywhere { platform::screens() } else { Vec::new() };
         if screens.is_empty() {
@@ -712,6 +848,31 @@ mod tests {
         assert!(Content::sample(&Config::default()).0.iter().all(|(_, alpha)| *alpha == 1.0));
         assert_eq!([fade(0.0, 2.5), fade(1.0, 2.5), fade(2.5, 2.5)], [0.0, 1.0, 0.0]);
         assert!((fade(FADE / 2.0, 2.5) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn where_it_is_dropped_it_stays() {
+        let screen = Rect::from_min_size(pos2(-1920.0, 100.0), vec2(1920.0, 1080.0));
+        for dpi in [1.0, 1.5] {
+            for (x, y) in [(0.0, 0.0), (300.0, 200.0), (800.0, 500.0), (1300.0, 40.0), (900.0, 700.0), (1400.0, 640.0)] {
+                let mut config = Config::default();
+                let size = vec2(WIDTH, 200.0) * dpi;
+                let dropped = Rect::from_min_size(screen.min + vec2(x, y), size).intersect(screen);
+                (config.overlay_anchor, config.overlay_nudge) = settle(screen, dropped, dpi, config.overlay_margin);
+                let (now, _) = place(screen, dpi, &config);
+                assert!(screen.expand(0.1).contains_rect(now), "{now:?}");
+                let bottom = config.overlay_anchor >= 3;
+                let off = if bottom { now.bottom() - dropped.bottom() } else { now.top() - dropped.top() };
+                assert!(off.abs() < 10.0 * dpi + 0.1, "{x} {y} at {dpi}: {off}");
+                if dropped.width() == size.x {
+                    assert!((now.left() - dropped.left()).abs() < 10.0 * dpi + 0.1, "{x} {y} at {dpi}: {now:?} {dropped:?}");
+                }
+            }
+        }
+        // a smaller screen later: still fully visible
+        let config = Config { overlay_nudge: [1500.0, 900.0], ..Config::default() };
+        let small = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
+        assert!(small.expand(0.1).contains_rect(place(small, 1.0, &config).0));
     }
 
     #[test]

@@ -64,6 +64,18 @@ pub fn bold(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(FontId::new(size, bold_family()))
 }
 
+const CHINESE: &[&str] = &[
+    "C:/Windows/Fonts/msyh.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+];
+
+pub fn has_chinese() -> bool {
+    CHINESE.iter().any(|p| std::path::Path::new(p).exists())
+}
+
 /// The system font; if it is missing, the built-in one stays.
 fn fonts() -> FontDefinitions {
     const REGULAR: &[&str] = &[
@@ -89,7 +101,19 @@ fn fonts() -> FontDefinitions {
         }
         fonts.families.insert(family, list);
     }
+    // Chinese needs its own font; it is large, so only for those who read it
+    if crate::i18n::code() == "zh"
+        && let Some(data) = CHINESE.iter().find_map(|p| std::fs::read(p).ok())
+    {
+        fonts.font_data.insert("chinese".into(), Arc::new(FontData::from_owned(data)));
+        fonts.families.values_mut().for_each(|list| list.insert(1.min(list.len()), "chinese".into()));
+    }
     fonts
+}
+
+/// After the language changed
+pub fn renew_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
 }
 
 pub fn apply_style(ctx: &egui::Context) {

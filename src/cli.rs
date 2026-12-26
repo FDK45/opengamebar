@@ -248,6 +248,7 @@ fn overlay(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                     "anchor" => {
                         let corners = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
                         look.anchor = corners.iter().position(|c| *c == pair[1]).ok_or(format!("anchor: use {}", corners.join(", ")))? as u8;
+                        look.nudge = [0.0; 2];
                     }
                     "margin" => look.margin = number(0.0, 300.0)?,
                     "scale" => look.scale = number(0.7, 1.6)?,
@@ -345,6 +346,9 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 options::write(config, option, pair[1])?;
                 if option.key == "voice" {
                     config.voice_from_game = false; // otherwise the given key would have no effect
+                }
+                if option.key == "overlay_anchor" {
+                    config.overlay_nudge = [0.0; 2];
                 }
                 done.insert(pair[0].into(), options::read(config, option));
             }

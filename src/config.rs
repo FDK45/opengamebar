@@ -26,13 +26,14 @@ pub enum Action {
     LoudWarning,
     NoiseFilter,
     Overlay,
+    Arrange,
     Panel,
     Screenshot,
     Record,
 }
 
 impl Action {
-    pub const ALL: [Action; 14] = [
+    pub const ALL: [Action; 15] = [
         Action::VolumeUp,
         Action::VolumeDown,
         Action::Mute,
@@ -44,6 +45,7 @@ impl Action {
         Action::LoudWarning,
         Action::NoiseFilter,
         Action::Overlay,
+        Action::Arrange,
         Action::Panel,
         Action::Screenshot,
         Action::Record,
@@ -62,6 +64,7 @@ impl Action {
             Action::LoudWarning => tr("Loudness warning on/off", "Lautstärke-Warnung an/aus"),
             Action::NoiseFilter => tr("Noise filter on/off", "Rauschfilter an/aus"),
             Action::Overlay => tr("Overlay on/off", "Overlay an/aus"),
+            Action::Arrange => tr("Arrange the overlay", "Overlay anordnen"),
             Action::Panel => tr("Open/hide OpenGameBar", "OpenGameBar öffnen/ausblenden"),
             Action::Screenshot => "Screenshot",
             Action::Record => tr("Start/stop recording", "Aufnahme starten/stoppen"),
@@ -458,6 +461,9 @@ pub struct Look {
     pub scale: f32,
     /// for all parts; None = as set for each
     pub detail: Option<Detail>,
+    /// How far the mouse moved it from that corner
+    #[serde(default)]
+    pub nudge: [f32; 2],
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -541,6 +547,8 @@ pub struct Config {
     pub overlay_margin: f32,
     pub overlay_scale: f32,
     pub overlay_opacity: f32,
+    /// How far the mouse moved the overlay from its corner
+    pub overlay_nudge: [f32; 2],
     /// Games with a place of their own
     pub overlay_games: BTreeMap<String, Look>,
     /// API key for TeamSpeak 3 (ClientQuery)
@@ -619,8 +627,9 @@ impl Default for Config {
             overlay_margin: 24.0,
             overlay_scale: 1.0,
             overlay_opacity: 0.85,
+            overlay_nudge: [0.0; 2],
             // in CS2 the kill feed starts a little below the top right corner; one line fits above it
-            overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short) })].into(),
+            overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short), nudge: [0.0; 2] })].into(),
             teamspeak_key: String::new(),
             language: "auto".into(),
             theme: "auto".into(),
@@ -756,10 +765,12 @@ impl Config {
         self.overlay_margin = self.overlay_margin.clamp(0.0, 300.0);
         self.overlay_scale = self.overlay_scale.clamp(0.7, 1.6);
         self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
+        self.overlay_nudge = self.overlay_nudge.map(|n| n.clamp(-8000.0, 8000.0));
         for look in self.overlay_games.values_mut() {
             look.anchor = look.anchor.min(5);
             look.margin = look.margin.clamp(0.0, 300.0);
             look.scale = look.scale.clamp(0.7, 1.6);
+            look.nudge = look.nudge.map(|n| n.clamp(-8000.0, 8000.0));
         }
         self.loud_night = self.loud_night.clamp(0.0, 1.0);
         self.loud_night_from = self.loud_night_from.min(23);
@@ -771,7 +782,7 @@ impl Config {
     /// The settings as they apply over this game: with its own place for the overlay, if it has one
     pub fn over(mut self, game: Option<&str>) -> Self {
         if let Some(look) = game.and_then(|g| self.overlay_games.get(g)).copied() {
-            (self.overlay_anchor, self.overlay_margin, self.overlay_scale) = (look.anchor, look.margin, look.scale);
+            self.set_look(None, look);
             if let Some(detail) = look.detail {
                 self.overlay_items.iter_mut().for_each(|i| i.detail = detail);
             }
@@ -781,7 +792,21 @@ impl Config {
 
     /// The general place, as a start for a game's own
     pub fn look(&self) -> Look {
-        Look { anchor: self.overlay_anchor, margin: self.overlay_margin, scale: self.overlay_scale, detail: None }
+        Look { anchor: self.overlay_anchor, margin: self.overlay_margin, scale: self.overlay_scale, detail: None, nudge: self.overlay_nudge }
+    }
+
+    /// Place over a game, or everywhere (None)
+    pub fn look_for(&self, game: Option<&str>) -> Look {
+        game.and_then(|g| self.overlay_games.get(g)).copied().unwrap_or(self.look())
+    }
+
+    pub fn set_look(&mut self, game: Option<&str>, look: Look) {
+        match game {
+            Some(game) => {
+                self.overlay_games.insert(game.into(), look);
+            }
+            None => (self.overlay_anchor, self.overlay_margin, self.overlay_scale, self.overlay_nudge) = (look.anchor, look.margin, look.scale, look.nudge),
+        }
     }
 
     /// A preset by its name: shipped with the app or saved by the user
@@ -990,7 +1015,7 @@ mod tests {
     #[test]
     fn a_game_can_have_its_own_place_for_the_overlay() {
         let mut config = Config::default();
-        config.overlay_games.insert("cs2".into(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short) });
+        config.overlay_games.insert("cs2".into(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short), nudge: [0.0; 2] });
         assert_eq!(config.clone().over(Some("valorant")), config);
         assert_eq!(config.clone().over(None), config);
         let cs2 = config.over(Some("cs2"));

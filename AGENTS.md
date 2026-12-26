@@ -84,13 +84,14 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `overlay` | on, off | The overlay as a whole |
 | `overlay_items` | `ogb overlay` | Parts, when they show, and their order |
 | `overlay_games` | `ogb overlay place` | Games over which the overlay has its own corner, distance, size and detail |
+| `overlay_nudge` | read only | How far the user moved the overlay from its corner with the mouse; `ogb reset overlay_nudge` puts it back |
 | `overlay_anchor` | top-left, top-center, top-right, bottom-left, bottom-center, bottom-right | Position |
 | `overlay_only_in_game` | on, off | Song, voice chat and performance only over games, not on the desktop |
 | `overlay_margin` | 0 to 300 | Distance from the edge |
 | `overlay_scale` | 0.7 to 1.6 | Size |
 | `overlay_opacity` | 0.3 to 1 | Background opacity |
 | `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
-| `language` | auto, en, de | |
+| `language` | auto, en, de, es, pt, fr, ru, pl, tr, zh | `zh` needs a Chinese font on the system, otherwise the app stays English |
 | `theme` | auto, light, dark | |
 | `menu_entry` | on, off | Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts. |
 | `auto_update` | on, off | Look for a new version on GitHub every six hours, never during a game |
@@ -98,7 +99,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `bindings` | `ogb bind` | Shortcuts |
 | `voice_profile`, `cs2_kits_saved`, `tray_explained`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
-Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Drunk`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Panel` (open or hide the window), `Screenshot`, `Record`.
+Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Drunk`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Panel` (open or hide the window), `Screenshot`, `Record`.
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
 

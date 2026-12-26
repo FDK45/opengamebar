@@ -133,8 +133,22 @@ pub struct Live {
     pub perf: platform::Usage,
     pub recording: Option<Instant>,
     pub toggle_panel: bool,
+    /// The overlay is being arranged with the mouse: over this game, or everywhere (None)
+    pub arranging: Option<Option<String>>,
+    /// Setup of the virtual cable for the noise filter
+    pub cable: Cable,
     pub stopped: bool,
     pub quit: bool,
+}
+
+#[derive(Default, Clone, PartialEq, Debug)]
+pub enum Cable {
+    #[default]
+    Idle,
+    Loading,
+    /// The setup of its maker is open or was run
+    Started,
+    Failed(String),
 }
 
 pub struct Shared {
@@ -394,6 +408,13 @@ impl Engine {
             Action::Overlay => {
                 let mut s = lock(&self.state);
                 s.config.overlay ^= true;
+            }
+            Action::Arrange => {
+                let live = &mut lock(&self.state).live;
+                live.arranging = match live.arranging {
+                    Some(_) => None,
+                    None => Some(live.situation.game.clone().filter(|_| live.situation.in_game)),
+                };
             }
             Action::Panel => lock(&self.state).live.toggle_panel = true,
             Action::Screenshot => {

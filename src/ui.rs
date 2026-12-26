@@ -1,6 +1,6 @@
 //! The main window.
 use crate::config::{Action, Binding, Config, DRUNK, Detail, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
-use crate::engine::{self, Capture, Event, Live, Shared, State, lock};
+use crate::engine::{self, Cable, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
 use crate::overlay::{self, Content};
@@ -81,6 +81,8 @@ struct App {
     preview: Option<Instant>,
     /// Game whose place for the overlay is being edited; None = all others
     overlay_of: Option<String>,
+    /// Language the fonts were loaded for
+    fonts_for: &'static str,
     /// Name for the preset that is about to be saved
     preset_name: Option<String>,
     autostart: bool,
@@ -155,6 +157,7 @@ pub fn run() -> eframe::Result {
                 own_mix: None,
                 preview: None,
                 overlay_of: None,
+                fonts_for: i18n::code(),
                 preset_name: None,
                 autostart: platform::autostart(),
                 visible: !tray || !platform::TRAY,
@@ -994,10 +997,34 @@ impl App {
                         "Windows braucht ihn für ein virtuelles Mikrofon. Installieren, PC neu starten, dann läuft der Filter von selbst",
                     );
                     row(ui, title, detail, |ui| {
-                        if primary(ui, tr("Open website", "Website öffnen")).clicked() {
+                        if ui.button(tr("Open website", "Website öffnen")).clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab("https://vb-audio.com/Cable/"));
                         }
+                        if ui.add_enabled(s.live.cable != Cable::Loading, egui::Button::new(tr("Download and install", "Laden und installieren"))).clicked() {
+                            crate::cable::install(&self.state);
+                        }
                     });
+                    match &s.live.cable {
+                        Cable::Idle => {}
+                        Cable::Loading => hint(ui, tr("Downloading from vb-audio.com …", "Lädt von vb-audio.com …")),
+                        Cable::Started => hint(
+                            ui,
+                            tr(
+                                "Choose Install Driver in the window that opened, then restart the PC. Check your default sound device afterwards",
+                                "Wähle im neuen Fenster „Install Driver“ und starte den PC neu. Prüfe danach dein Standard-Audiogerät",
+                            ),
+                        ),
+                        Cable::Failed(error) => {
+                            ui.label(RichText::new(error).color(colors(ui).danger));
+                        }
+                    }
+                    hint(
+                        ui,
+                        tr(
+                            "It is made by VB-Audio and is donationware: if you find it useful, please support them",
+                            "Er stammt von VB-Audio und ist Donationware: Wenn er dir nützt, unterstütze sie bitte",
+                        ),
+                    );
                 }
                 Status::Failed(error) => {
                     ui.label(RichText::new(error).color(colors(ui).danger));
@@ -1585,7 +1612,11 @@ impl App {
             }
             let mut look = self.overlay_of.as_ref().and_then(|g| c.overlay_games.get(g)).copied().unwrap_or(general);
             ui.horizontal(|ui| {
+                let before = look.anchor;
                 self.position(ui, &mut look.anchor);
+                if look.anchor != before {
+                    look.nudge = [0.0; 2];
+                }
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
                     let slider = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
@@ -1615,17 +1646,23 @@ impl App {
                     options.extend(Detail::ALL.map(|d| (Some(d), d.name())));
                     choice(ui, &mut look.detail, &options);
                 });
-                c.overlay_games.insert(game.clone(), look);
+                c.set_look(Some(&game), look);
                 if ui.button(tr("Use the general place again", "Wieder den allgemeinen Platz nehmen")).clicked() {
                     c.overlay_games.remove(&game);
                 }
             } else {
-                (c.overlay_anchor, c.overlay_margin, c.overlay_scale) = (look.anchor, look.margin, look.scale);
+                c.set_look(None, look);
             }
             ui.add_space(4.0);
-            if primary(ui, tr("Try it on the screen", "Auf dem Bildschirm testen")).clicked() {
-                self.preview = Some(Instant::now());
-            }
+            ui.horizontal(|ui| {
+                if primary(ui, tr("Arrange with the mouse", "Mit der Maus anordnen")).clicked() {
+                    s.live.arranging = Some(self.overlay_of.clone());
+                }
+                if ui.button(tr("Try it on the screen", "Auf dem Bildschirm testen")).clicked() {
+                    self.preview = Some(Instant::now());
+                }
+            });
+            hint(ui, tr("In a game: bind “Arrange the overlay” to a key under Shortcuts", "Im Spiel: Lege „Overlay anordnen“ unter Tastenkürzel auf eine Taste"));
         });
         group(ui, tr("Preview", "Vorschau"), |ui| {
             let c = &c.clone().over(self.overlay_of.as_deref());
@@ -1657,7 +1694,7 @@ impl App {
                 });
             };
             row(ui, tr("Language", "Sprache"), "", |ui| {
-                select(ui, "language", &mut c.language, &[("auto", tr("Same as system", "Wie das System")), ("en", "English"), ("de", "Deutsch")]);
+                select(ui, "language", &mut c.language, &[&[("auto", tr("Same as system", "Wie das System"))], i18n::LANGUAGES.as_slice()].concat());
             });
             line(ui);
             row(ui, tr("Appearance", "Darstellung"), "", |ui| {
@@ -1808,6 +1845,9 @@ impl eframe::App for App {
         }
         if self.preview.is_some_and(|t| t.elapsed() > overlay::PREVIEW) {
             self.preview = None;
+        }
+        if std::mem::replace(&mut self.fonts_for, i18n::code()) != i18n::code() {
+            renew_fonts(ctx);
         }
         overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref().filter(|_| self.page == Page::Overlay));
         ctx.request_repaint_after(Duration::from_millis(if self.visible { 50 } else { 100 }));

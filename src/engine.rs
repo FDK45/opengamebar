@@ -72,6 +72,8 @@ pub struct Live {
     pub chatting: bool,
     /// Redet man, hoert einen gerade auch jemand
     pub heard: bool,
+    /// dasselbe nur fuer Voice-Chats, ohne das Spiel
+    pub chat_hears: bool,
     /// Sprechen oeffnet das Mikrofon: offen oder zu; None = aus oder aus anderem Grund stumm
     pub gate: Option<bool>,
     pub mute_event: Option<(hearing::Change, Instant)>,
@@ -886,11 +888,7 @@ impl Engine {
             let seen_now = Seen {
                 front: in_game.then_some(front.as_str()),
                 key: voice_keys.iter().any(|k| platform::key_down(*k)),
-                my_voice: in_teamspeak
-                    || self.detector.speaking() && {
-                        let s = lock(&state);
-                        s.live.heard || s.live.gate == Some(true)
-                    },
+                my_voice: in_teamspeak || self.detector.speaking() && lock(&state).live.heard,
                 others: self.someone_talks(&config),
             };
             let (situation, key_held) = scene.look(seen_now, Instant::now());
@@ -913,7 +911,7 @@ impl Engine {
             let talking = key_held;
             // Hoert die App selbst nichts, bleibt das Mikrofon offen: lieber zu viel als unbemerkt stumm
             let listening = self.stream.is_some() && self.last_block.elapsed() < Duration::from_secs(1);
-            let gate = (config.voice_gate && listening && !talking && !claude && lock(&state).live.chatting).then(|| self.gate.open(Instant::now()));
+            let gate = (config.voice_gate && listening && !talking && !claude && lock(&state).live.chat_hears).then(|| self.gate.open(Instant::now()));
             lock(&state).live.gate = gate;
             let muting = talking || claude || gate == Some(false);
             if muting != was_muting || fast.elapsed() >= Duration::from_millis(250) {
@@ -927,7 +925,8 @@ impl Engine {
                         tr("Claude is using your microphone", "Claude benutzt dein Mikrofon").into()
                     };
                 }
-                if gate.is_some() && !config.mutes_any() {
+                // auch waehrend der Sprechtaste oder Claude: sonst ginge das geschlossene Mikrofon gerade dann auf
+                if config.voice_gate && !config.mutes_any() {
                     self.mute(&Config { mute_all: true, mute_except: Vec::new(), ..config.clone() }, muting);
                 } else {
                     self.mute(&config, muting);
@@ -949,12 +948,15 @@ impl Engine {
                     }
                 }
                 apps.sort_by(|a, b| (a.app != config.music_player, &a.app).cmp(&(b.app != config.music_player, &b.app)));
-                let mics: Vec<(String, bool, bool)> = platform::sessions(true).iter().map(|s| (config::voice_app(&s.app), s.active, s.muted)).collect();
+                let open = platform::sessions(true);
+                let mics: Vec<(String, bool, bool)> = open.iter().map(|s| (config::voice_app(&s.app), s.active, s.muted)).collect();
                 let discord = mics.iter().filter(|(app, active, _)| app == "discord" && *active).map(|m| m.2).reduce(|a, b| a && b);
                 let chatting = mics.iter().any(|(app, active, _)| *active && config::can_mute(app) && app != "parec");
-                let heard = {
+                let (heard, chat_hears) = {
+                    // was die App selbst stumm schaltet, geht beim Reden wieder auf; nur eigene Stummschaltungen zaehlen
+                    let own: Vec<(String, bool, bool)> = open.iter().map(|s| (config::voice_app(&s.app), s.active, s.muted && !self.undo.muted.contains(&s.id))).collect();
                     let link = lock(&state).live.teamspeak.clone();
-                    hearing::heard(&mics, &link, &config, !voice_keys.is_empty())
+                    (hearing::heard(&own, &link, &config, !voice_keys.is_empty()), hearing::heard(&own, &link, &config, true))
                 };
                 let mut mic_apps: Vec<String> = mics.into_iter().map(|m| m.0).filter(|a| config::can_mute(a) && a != "parec").collect();
                 mic_apps.sort();
@@ -986,6 +988,7 @@ impl Engine {
                 s.live.mic_apps = mic_apps;
                 s.live.chatting = chatting;
                 s.live.heard = heard;
+                s.live.chat_hears = chat_hears;
                 s.live.perf = usage;
             }
 

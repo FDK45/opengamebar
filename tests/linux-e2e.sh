@@ -169,10 +169,13 @@ measure "Pfeifen" 30 200 -f lavfi -i "sine=1500:duration=3.5"
 sleep 0.5; measure "Luefter" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=3.5"
 [ -f "${SPEECH:-}" ] && sleep 0.5 && measure "Stimme bleibt" -3 3 -i "$SPEECH" -t 3.5
 # das Mikrofon im Voice-Chat geht nur beim Sprechen auf
-ogb set voice_gate on >/dev/null; check "still: Mikrofon zu" True muted discord
+ogb mute remove discord >/dev/null; ogb set voice_gate on >/dev/null; check "still: Mikrofon zu, auch ohne Auswahl" True muted discord
+"$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null
+xdotool keydown v; sleep 1; check "Sprechtaste im Spiel: Mikrofon bleibt zu" True muted discord; xdotool keyup v; sleep 0.5; check "und danach auch" True muted discord
+kill $GAME
 if [ -f "${SPEECH:-}" ]; then
   play -i "$SPEECH" -t 3.5 & P=$!; check "ich rede: Mikrofon offen" False muted discord
-  xdotool keydown v; sleep 0.1; xdotool keyup v; wait $P; check "wieder still: Mikrofon zu" True muted discord
+  wait $P; check "wieder still: Mikrofon zu" True muted discord
 fi
 ogb set voice_gate off >/dev/null; check "ausgeschaltet: Mikrofon offen" False muted discord
 pactl set-default-source opengamebar_mic; kill -9 $APP; wait $APP 2>/dev/null; "$BIN/opengamebar" 2>>"$T/log" & APP=$!; sleep 2.5

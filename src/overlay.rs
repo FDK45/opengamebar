@@ -57,8 +57,8 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
 }
 
 /// Steht der neue Zustand ohnehin in einer eigenen Zeile?
-fn lasts(config: &Config, change: &Change) -> bool {
-    let shown = |part| config.overlay_items.iter().any(|i| i.part == part && i.show != Show::Off);
+fn lasts(config: &Config, change: &Change, playing: bool) -> bool {
+    let shown = |part| config.overlay_items.iter().any(|i| i.part == part && i.show != Show::Off && (playing || !part.only_in_game()));
     change.muted && change.apps.iter().all(|app| app == "TeamSpeak" && shown(Part::TeamSpeak) || app == "Discord" && shown(Part::Discord))
 }
 
@@ -93,7 +93,7 @@ impl Content {
                     (live.gate == Some(true)).then(|| steady(Row::Text(Icon::Voice, DARK.accent, tr("Mic open", "Mikro offen").into(), String::new())))
                 }
                 Part::MicMuted if !live.muted_apps.is_empty() => Some(steady(Row::Text(Icon::Muted, DARK.warning, live.muted_apps.join(", "), live.mute_reason.clone()))),
-                Part::MicMuted => recent(&live.mute_event, 2500).filter(|(change, _)| !lasts(config, change)).map(|(change, alpha)| (switched(change), alpha)),
+                Part::MicMuted => recent(&live.mute_event, 2500).filter(|(change, _)| !lasts(config, change, playing)).map(|(change, alpha)| (switched(change), alpha)),
                 Part::Volume => {
                     let player = || live.apps.iter().find(|a| a.app == config.music_player).cloned();
                     match recent(&live.volume_event, 2500) {
@@ -710,6 +710,9 @@ mod tests {
         live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
         live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
         assert_eq!(rows(&live).len(), 1);
+        // auf dem Desktop fehlt sie, also kommt die kurze Meldung
+        live.situation.in_game = false;
+        assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Muted, ..)]));
     }
 
     #[test]

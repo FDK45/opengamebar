@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.3](https://github.com/FDK45/opengamebar/compare/v0.5.2...v0.5.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* see and set when the loudness warning triggers, clearer presets, music back after one second ([#21](https://github.com/FDK45/opengamebar/issues/21)) ([6a312d9](https://github.com/FDK45/opengamebar/commit/6a312d9400b87ce88d90b6ca08f21add0538c0f5))
+
 ## [0.5.2](https://github.com/FDK45/opengamebar/compare/v0.5.1...v0.5.2) (2026-12-26)
 
 

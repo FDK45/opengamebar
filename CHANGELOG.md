@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/FDK45/opengamebar/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* muting is shown, open the microphone by talking, your play or pause wins ([#10](https://github.com/FDK45/opengamebar/issues/10)) ([2f1ad3f](https://github.com/FDK45/opengamebar/commit/2f1ad3ffa3e6968ca93b282976994a366e9c5d0a))
+
 ## [0.3.0](https://github.com/FDK45/opengamebar/compare/v0.2.1...v0.3.0) (2026-12-26)
 
 

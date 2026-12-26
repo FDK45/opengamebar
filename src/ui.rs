@@ -76,6 +76,8 @@ struct App {
     preview: Option<Instant>,
     autostart: bool,
     visible: bool,
+    /// Bilder, bis das Fenster nach einem stillen Start wirklich versteckt ist
+    quiet: u8,
     quitting: bool,
     /// GPU, CPU, RAM der letzten 30 Sekunden
     history: [VecDeque<f32>; 3],
@@ -113,6 +115,7 @@ pub fn run() -> eframe::Result {
             .with_maximize_button(false)
             .with_icon(icon)
             .with_transparent(true)
+            .with_active(!tray || !platform::TRAY)
             .with_visible(!tray || !platform::TRAY),
         ..Default::default()
     };
@@ -121,6 +124,9 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(move |cc| {
             apply_style(&cc.egui_ctx);
+            if tray && platform::TRAY {
+                platform::cloak("OpenGameBar", true);
+            }
             Ok(Box::new(App {
                 state,
                 sender,
@@ -133,6 +139,7 @@ pub fn run() -> eframe::Result {
                 preview: None,
                 autostart: platform::autostart(),
                 visible: !tray || !platform::TRAY,
+                quiet: if tray && platform::TRAY { 5 } else { 0 },
                 quitting: false,
                 history: Default::default(),
                 measured: Instant::now(),
@@ -216,6 +223,9 @@ impl App {
 
     fn show_window(&mut self, ctx: &egui::Context, show: bool) {
         self.visible = show;
+        if show && std::mem::take(&mut self.quiet) > 0 {
+            platform::cloak("OpenGameBar", false);
+        }
         ctx.send_viewport_cmd(ViewportCommand::Visible(show));
         if show {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -1337,6 +1347,16 @@ impl eframe::App for App {
                     tr("OpenGameBar keeps running", "OpenGameBar läuft weiter"),
                     tr("Click the icon next to the clock to open it. Right-click to quit.", "Klick auf das Symbol neben der Uhr öffnet es wieder. Rechtsklick zum Beenden."),
                 );
+            }
+        }
+        // eframe zeigt sein Fenster nach dem ersten Bild immer. Beim stillen Start ist es bis dahin
+        // verhuellt und wird gleich wieder versteckt.
+        if self.quiet > 0 {
+            self.quiet -= 1;
+            if self.quiet > 0 {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            } else {
+                platform::cloak("OpenGameBar", false);
             }
         }
         if self.measured.elapsed() > Duration::from_millis(500) {

@@ -1,5 +1,5 @@
 //! The main window.
-use crate::config::{Action, Binding, Config, DRUNK, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
+use crate::config::{Action, Binding, Config, DRUNK, Detail, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
 use crate::engine::{self, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
@@ -79,6 +79,10 @@ struct App {
     /// Tab and rules that a preset replaced last
     own_mix: Option<(Option<String>, Vec<Rule>)>,
     preview: Option<Instant>,
+    /// Game whose place for the overlay is being edited; None = all others
+    overlay_of: Option<String>,
+    /// Name for the preset that is about to be saved
+    preset_name: Option<String>,
     autostart: bool,
     visible: bool,
     /// Frames until the window is really hidden after a quiet start
@@ -150,6 +154,8 @@ pub fn run() -> eframe::Result {
                 muted_before: None,
                 own_mix: None,
                 preview: None,
+                overlay_of: None,
+                preset_name: None,
                 autostart: platform::autostart(),
                 visible: !tray || !platform::TRAY,
                 quiet: if tray && platform::TRAY { 5 } else { 0 },
@@ -344,6 +350,17 @@ impl App {
             if s.config.auto_mix && s.live.cs2_found && !s.live.cs2_ready {
                 missing(ui, tr("CS2 does not report your rounds yet", "CS2 meldet deine Runden noch nicht"), tr("Connect", "Verbinden"), Some("cs2"));
             }
+            if let Some(game) = s.live.game_silent.clone() {
+                let text = format!("{} {}", app_label(&game), tr("is muted in the volume mixer", "ist im Lautstärkemixer stumm"));
+                row(ui, &text, "", |ui| {
+                    if ui.button(tr("Unmute", "Ton an")).clicked() {
+                        self.send(Event::SetMute(game.clone(), false));
+                        if s.live.apps.iter().any(|a| a.app == game && a.volume < 0.01) {
+                            self.send(Event::SetVolume(game.clone(), 0.5)); // full volume at once would be a shock
+                        }
+                    }
+                });
+            }
             if s.live.alone && s.config.auto_mix && s.config.needs(When::ITalk) {
                 lamp(ui, false, tr("Alone in voice chat: the music stays when you talk", "Allein im Voice-Chat: Die Musik bleibt, wenn du redest"));
             }
@@ -477,8 +494,14 @@ impl App {
             if s.live.apps.is_empty() {
                 hint(ui, tr("Programs appear here as soon as they play sound.", "Programme erscheinen hier, sobald sie Ton ausgeben."));
             }
-            for app in &mut s.live.apps {
+            s.live.mixer_seen = Some(Instant::now());
+            let why = crate::rules::why(&s.live.situation);
+            let Live { apps, levels, mixed, .. } = &mut s.live;
+            for app in apps {
                 self.volume_row(ui, app, 150.0);
+                let level = levels.get(&app.app).copied();
+                let normal = mixed.get(&crate::config::voice_app(&app.app)).or(mixed.get(&app.app)).copied();
+                level_row(ui, level, normal.map(|n| (n, app.volume, why)), 196.0);
             }
         });
         hint(
@@ -730,7 +753,15 @@ impl App {
                     switch(ui, &mut s.config.warn_loud, tr("Warn me", "Warne mich"));
                 });
                 if s.config.warn_loud {
-                    voice_graph(ui, &self.voice, VOICE_LENGTH, &mut s.config.loud_limit, crate::voice::LIMITS);
+                    // shown and changed is what applies right now; at night that is less than what is set
+                    let lower = if s.live.night { s.config.loud_night } else { 0.0 };
+                    let (low, high) = crate::voice::LIMITS.into_inner();
+                    let before = (s.config.loud_limit - lower).max(low);
+                    let mut limit = before;
+                    voice_graph(ui, &self.voice, VOICE_LENGTH, &mut limit, low..=high - lower);
+                    if limit != before {
+                        s.config.loud_limit = limit + lower;
+                    }
                     let peak = self.voice.iter().map(|h| h.score).fold(0.0, f32::max);
                     let (on, text) = if s.live.loud {
                         (true, tr("Too loud, the warning is on", "Zu laut, die Warnung läuft"))
@@ -747,7 +778,7 @@ impl App {
                         let heard = peak > 0.02;
                         for (fine, text) in [(true, tr("That was still fine", "Das war noch okay")), (false, tr("That was too loud", "Das war zu laut"))] {
                             if ui.add_enabled(heard, egui::Button::new(text)).clicked() {
-                                s.config.loud_limit = crate::voice::judged(s.config.loud_limit, peak, fine);
+                                s.config.loud_limit = (crate::voice::judged(limit, peak, fine) + lower).min(high);
                                 self.voice.clear();
                             }
                         }
@@ -768,6 +799,46 @@ impl App {
                         }
                     });
                 });
+                let homes = [
+                    (1.3, 0.2, tr("House on its own", "Eigenes Haus")),
+                    (1.0, 0.3, tr("Flat in a newer building", "Wohnung im Neubau")),
+                    (0.7, 0.3, tr("Old building, thin walls", "Altbau, dünne Wände")),
+                    (0.45, 0.25, tr("Neighbours have complained", "Nachbarn haben sich beschwert")),
+                ];
+                let detail =
+                    tr("Sets the limit and how much stricter it is at night. Then adjust it to your room", "Setzt die Grenze und wie viel strenger es nachts ist. Danach anpassen");
+                row(ui, tr("Starting point for your home", "Startwert für dein Zuhause"), detail, |ui| {
+                    let c = &mut s.config;
+                    let current = homes.iter().find(|h| (h.0 - c.loud_limit).abs() < 0.01 && (h.1 - c.loud_night).abs() < 0.01).map_or(tr("Choose", "Auswählen"), |h| h.2);
+                    egui::ComboBox::from_id_salt("home").width(220.0).selected_text(current).truncate().show_ui(ui, |ui| {
+                        for (limit, night, name) in homes {
+                            if ui.selectable_label(name == current, name).clicked() {
+                                (c.loud_limit, c.loud_night) = (limit, night);
+                            }
+                        }
+                    });
+                });
+                let dark = s.live.night && s.config.loud_night > 0.0;
+                let detail = if dark {
+                    tr("Night right now, so it warns earlier", "Gerade ist Nacht, deshalb warnt es früher")
+                } else {
+                    tr("0 = the same all day", "0 = den ganzen Tag gleich")
+                };
+                row(ui, tr("Stricter at night", "Nachts strenger"), detail, |ui| {
+                    let mut value = s.config.loud_night / 2.0;
+                    slider(ui, |ui| {
+                        if ui.add(egui::Slider::new(&mut value, 0.0..=0.5).fixed_decimals(2)).changed() {
+                            s.config.loud_night = value * 2.0;
+                        }
+                    });
+                });
+                if s.config.loud_night > 0.0 {
+                    row(ui, tr("Night from, until", "Nacht von, bis"), "", |ui| {
+                        // laid out from right to left
+                        ui.add(egui::DragValue::new(&mut s.config.loud_night_to).range(0..=23).suffix(":00"));
+                        ui.add(egui::DragValue::new(&mut s.config.loud_night_from).range(0..=23).suffix(":00"));
+                    });
+                }
                 row(
                     ui,
                     tr("Red glow", "Rotes Leuchten"),
@@ -1117,6 +1188,7 @@ impl App {
                 None => &mut s.config.rules,
             };
             let mut back = false;
+            let own_presets = &mut s.config.own_presets;
             group(ui, "", |ui| {
                 for pair in presets.chunks(2) {
                     ui.horizontal(|ui| {
@@ -1140,8 +1212,55 @@ impl App {
                         }
                     });
                 }
-                let current = presets.iter().find(|p| *rules == p.rules());
-                hint(ui, current.map_or(tr("Your own mix", "Deine eigene Mischung"), |p| p.detail()));
+                // made for this game, or saved by the user
+                let shipped = Shipped::all().iter().filter(|p| game.as_ref().is_some_and(|g| p.games.contains(g)));
+                let named: Vec<(String, Vec<Rule>, Option<&str>)> =
+                    shipped.map(|p| (p.title().to_string(), p.rules.clone(), Some(p.detail()))).chain(own_presets.iter().map(|(n, r)| (n.clone(), r.clone(), None))).collect();
+                let builtin = presets.iter().find(|p| *rules == p.rules()).map(|p| p.detail());
+                let known = builtin.or_else(|| named.iter().find(|(_, r, _)| r == rules).map(|(_, _, detail)| detail.unwrap_or(tr("Your preset", "Dein Preset"))));
+                if !named.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, preset, detail) in &named {
+                            let p = colors(ui);
+                            let selected = preset == rules;
+                            let text = bold(name, 13.0).color(if selected { p.back } else { p.text });
+                            let button = ui.add(egui::Button::new(text).fill(if selected { p.text } else { p.raised }));
+                            if button.on_hover_text(detail.unwrap_or(tr("Your preset", "Dein Preset"))).clicked() {
+                                if known.is_none() {
+                                    self.own_mix = Some((game.clone(), rules.clone()));
+                                }
+                                *rules = preset.clone();
+                            }
+                            if detail.is_none() && icon_button(ui, Icon::Remove, tr("Delete this preset", "Dieses Preset löschen"), 24.0).clicked() {
+                                own_presets.remove(name);
+                            }
+                        }
+                    });
+                }
+                hint(ui, known.unwrap_or(tr("Your own mix", "Deine eigene Mischung")));
+                if let Some(name) = &mut self.preset_name {
+                    let mut done = false;
+                    ui.horizontal(|ui| {
+                        let field = ui.add(
+                            egui::TextEdit::singleline(name).hint_text(tr("Name, for example Late evening", "Name, zum Beispiel Später Abend")).char_limit(30).desired_width(240.0),
+                        );
+                        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let taken = crate::config::shipped_name(name);
+                        let valid = !name.trim().is_empty() && !taken;
+                        if (ui.add_enabled(valid, egui::Button::new(tr("Save", "Speichern"))).clicked() || enter) && valid {
+                            done = crate::config::save_preset(own_presets, name, rules);
+                        }
+                        done |= ui.button(tr("Cancel", "Abbrechen")).clicked();
+                        if taken {
+                            hint(ui, tr("This name is already used", "Den Namen gibt es schon"));
+                        }
+                    });
+                    if done {
+                        self.preset_name = None;
+                    }
+                } else if known.is_none() && ui.button(tr("Save as preset", "Als Preset speichern")).clicked() {
+                    self.preset_name = Some(String::new());
+                }
                 ui.add_space(4.0);
                 line(ui);
                 let count = rules.len();
@@ -1324,7 +1443,7 @@ impl App {
     }
 
     /// Small screen for clicking the position
-    fn position(&self, ui: &mut Ui, c: &mut Config) {
+    fn position(&self, ui: &mut Ui, anchor: &mut u8) {
         let p = colors(ui);
         let (screen, _) = ui.allocate_exact_size(vec2(240.0, 135.0), Sense::hover());
         ui.painter().rect_filled(screen, 5.0, p.back);
@@ -1338,7 +1457,7 @@ impl App {
         ];
         for (i, name) in names.iter().enumerate() {
             let cell = Rect::from_min_size(screen.min + vec2(80.0 * (i % 3) as f32, 67.5 * (i / 3) as f32), vec2(80.0, 67.5));
-            let selected = c.overlay_anchor == i as u8;
+            let selected = *anchor == i as u8;
             let response = ui.interact(cell, ui.scope_id().with(("anchor", i)), Sense::click()).on_hover_text(*name);
             response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, *name));
             let x = [cell.left() + 7.0, cell.center().x - 22.0, cell.right() - 51.0][i % 3];
@@ -1352,7 +1471,7 @@ impl App {
             };
             ui.painter().rect_filled(Rect::from_min_size(egui::pos2(x, y), vec2(44.0, 26.0)), 3.0, color);
             if response.clicked() {
-                c.overlay_anchor = i as u8;
+                *anchor = i as u8;
             }
         }
     }
@@ -1386,6 +1505,14 @@ impl App {
                             }
                             if item.part.has_always() {
                                 options.push((Show::Always, tr("Always", "Immer")));
+                            }
+                            if item.show != Show::Off && !matches!(item.part, crate::config::Part::Notices | crate::config::Part::Performance) {
+                                egui::ComboBox::from_id_salt("detail").width(86.0).selected_text(item.detail.name()).show_ui(ui, |ui| {
+                                    for detail in Detail::ALL {
+                                        ui.selectable_value(&mut item.detail, detail, detail.name());
+                                    }
+                                });
+                                ui.add_space(8.0);
                             }
                             choice(ui, &mut item.show, &options);
                         });
@@ -1431,8 +1558,34 @@ impl App {
             );
         });
         group(ui, tr("Position and look", "Position und Aussehen"), |ui| {
+            if self.overlay_of.as_ref().is_some_and(|g| !c.games.contains(g)) {
+                self.overlay_of = None;
+            }
+            ui.horizontal_wrapped(|ui| {
+                let p = colors(ui);
+                for game in std::iter::once(None).chain(c.games.iter().map(Some)) {
+                    let selected = self.overlay_of.as_ref() == game;
+                    let name = game.map_or(tr("Everywhere", "Überall").to_string(), |g| app_label(g));
+                    let text = if selected { bold(name, 14.0) } else { RichText::new(name).color(p.weak) };
+                    if ui.add(egui::Button::new(text).fill(if selected { p.raised } else { egui::Color32::TRANSPARENT })).clicked() {
+                        self.overlay_of = game.cloned();
+                    }
+                }
+            });
+            let general = c.look();
+            if let Some(game) = &self.overlay_of
+                && !c.overlay_games.contains_key(game)
+            {
+                row(ui, tr("Same place as everywhere", "Gleicher Platz wie überall"), "", |ui| {
+                    if ui.button(tr("Customise", "Anpassen")).clicked() {
+                        c.overlay_games.insert(game.clone(), general);
+                    }
+                });
+                return;
+            }
+            let mut look = self.overlay_of.as_ref().and_then(|g| c.overlay_games.get(g)).copied().unwrap_or(general);
             ui.horizontal(|ui| {
-                self.position(ui, c);
+                self.position(ui, &mut look.anchor);
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
                     let slider = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
@@ -1446,22 +1599,36 @@ impl App {
                         });
                     };
                     slider(ui, tr("Edge distance", "Randabstand"), &mut |ui| {
-                        ui.add(egui::Slider::new(&mut c.overlay_margin, 0.0..=300.0).max_decimals(0));
+                        ui.add(egui::Slider::new(&mut look.margin, 0.0..=300.0).max_decimals(0));
                     });
                     slider(ui, tr("Size", "Größe"), &mut |ui| {
-                        percent(ui, &mut c.overlay_scale, 0.7..=1.6);
+                        percent(ui, &mut look.scale, 0.7..=1.6);
                     });
                     slider(ui, tr("Background", "Hintergrund"), &mut |ui| {
                         percent(ui, &mut c.overlay_opacity, 0.3..=1.0);
                     });
                 });
             });
+            if let Some(game) = self.overlay_of.clone() {
+                row(ui, tr("Detail", "Umfang"), tr("For all parts over this game", "Für alle Teile über diesem Spiel"), |ui| {
+                    let mut options = vec![(None, tr("As set above", "Wie oben"))];
+                    options.extend(Detail::ALL.map(|d| (Some(d), d.name())));
+                    choice(ui, &mut look.detail, &options);
+                });
+                c.overlay_games.insert(game.clone(), look);
+                if ui.button(tr("Use the general place again", "Wieder den allgemeinen Platz nehmen")).clicked() {
+                    c.overlay_games.remove(&game);
+                }
+            } else {
+                (c.overlay_anchor, c.overlay_margin, c.overlay_scale) = (look.anchor, look.margin, look.scale);
+            }
             ui.add_space(4.0);
             if primary(ui, tr("Try it on the screen", "Auf dem Bildschirm testen")).clicked() {
                 self.preview = Some(Instant::now());
             }
         });
         group(ui, tr("Preview", "Vorschau"), |ui| {
+            let c = &c.clone().over(self.overlay_of.as_deref());
             let sample = Content::sample(c);
             if sample.is_empty() {
                 hint(ui, tr("Everything is switched off.", "Es ist alles ausgeschaltet."));
@@ -1620,7 +1787,7 @@ impl eframe::App for App {
             }
             self.voice_at = Instant::now();
             let s = lock(&self.state);
-            self.voice.push_back(Heard { score: s.live.score, limit: s.config.loud_limit, warned: s.live.alarm > 0.0 });
+            self.voice.push_back(Heard { score: s.live.score, limit: s.live.loud_limit, warned: s.live.alarm > 0.0 });
             drop(s);
             if self.voice.len() > VOICE_LENGTH {
                 self.voice.pop_front();
@@ -1642,7 +1809,7 @@ impl eframe::App for App {
         if self.preview.is_some_and(|t| t.elapsed() > overlay::PREVIEW) {
             self.preview = None;
         }
-        overlay::windows(ctx, &self.state, self.preview);
+        overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref().filter(|_| self.page == Page::Overlay));
         ctx.request_repaint_after(Duration::from_millis(if self.visible { 50 } else { 100 }));
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
@@ -1755,6 +1922,9 @@ impl App {
         s.live.apps = [("spotify", 0.32, false), ("cs2", 0.8, false), ("discord", 0.65, false), ("firefox", 0.5, true)]
             .map(|(app, volume, muted)| engine::AppVolume { app: app.into(), volume, muted })
             .into();
+        s.live.levels = [("spotify", 0.03), ("cs2", 0.35), ("discord", 0.12), ("firefox", 0.0)].map(|(app, level)| (app.to_string(), level)).into();
+        s.live.mixed = [("spotify".to_string(), 0.8)].into();
+        s.config.own_presets.insert(tr("Late evening", "Später Abend").into(), Preset::Friends.rules());
         s.live.teamspeak = Link::Online(crate::teamspeak::Status { talking: vec!["Alex".into(), "Kim".into()], ..Default::default() });
         s.live.situation = crate::rules::Situation { game: Some("cs2".into()), in_game: true, playing: true, ..Default::default() };
         for (i, h) in self.history.iter_mut().enumerate() {
@@ -1764,14 +1934,16 @@ impl App {
     }
 
     fn take_shots(&mut self, ctx: &egui::Context) {
-        if std::env::var_os("OPENGAMEBAR_SHOT_OVERLAY").is_some() {
+        if let Some(game) = std::env::var_os("OPENGAMEBAR_SHOT_OVERLAY") {
+            self.page = Page::Overlay;
+            self.overlay_of = game.into_string().ok(); // whose place for the overlay to show
             self.preview.get_or_insert_with(Instant::now); // only the overlay, the test takes the picture
             return;
         }
         const WAIT: usize = 12;
         let number = self.shots / WAIT;
         let pages = Page::ALL.len();
-        if number > 2 * pages + 4 {
+        if number > 2 * pages + 6 {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -1810,6 +1982,12 @@ impl App {
                     Heard { score, limit, warned: score > limit }
                 })
                 .collect();
+        }
+        self.overlay_of = (number > 2 * pages + 4).then(|| "cs2".into());
+        if number > 2 * pages + 4 {
+            // the long pages from top to bottom
+            self.page = if number == 2 * pages + 5 { Page::Overlay } else { Page::Voice };
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(940.0, 1650.0)));
         }
         if number == 2 * pages {
             self.page = Page::Shortcuts;

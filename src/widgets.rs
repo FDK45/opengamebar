@@ -484,6 +484,29 @@ pub fn graph(ui: &mut Ui, width: f32, name: &str, values: &[f32]) {
     painter.add(Shape::line(points.collect(), Stroke::new(1.5, p.accent)));
 }
 
+/// Below a volume slider: how loud the program is right now, and what the mix does to it
+pub fn level_row(ui: &mut Ui, level: Option<f32>, mixed: Option<(f32, f32, &str)>, left: f32) {
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        ui.add_space(left);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if let Some(level) = level {
+                let (rect, response) = ui.allocate_exact_size(vec2((ui.available_width() - VALUE - 8.0).max(80.0), 4.0), Sense::hover());
+                // equal steps for the ear: 60 dB from left to right
+                let heard = if level > 0.001 { (1.0 + level.log10() / 3.0).clamp(0.0, 1.0) } else { 0.0 };
+                let heard = ui.ctx().animate_value_with_time(response.id, heard, 0.09);
+                ui.painter().rect_filled(rect, 2.0, p.back);
+                ui.painter().rect_filled(rect.with_max_x(rect.left() + rect.width() * heard), 2.0, p.weak);
+            }
+            if let Some((normal, now, why)) = mixed {
+                let what = if now < normal { tr("Quieter", "Leiser") } else { tr("Louder", "Lauter") };
+                ui.label(RichText::new(format!("{what}: {why}. {} {:.0} %", tr("Normally", "Normal"), normal * 100.0)).size(12.5).color(p.accent));
+            }
+        });
+    });
+}
+
 /// One moment in the history of the user's voice, as it was. The limit may change afterwards.
 #[derive(Clone, Copy)]
 pub struct Heard {

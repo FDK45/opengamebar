@@ -296,6 +296,57 @@ impl Preset {
     }
 }
 
+/// Presets for certain games from `presets/rules.json`, which anyone can add to
+#[derive(Deserialize, Debug)]
+pub struct Shipped {
+    pub name: String,
+    name_de: String,
+    about: String,
+    about_de: String,
+    /// Process names of the games it was made for
+    pub games: Vec<String>,
+    pub rules: Vec<Rule>,
+}
+
+impl Shipped {
+    pub fn all() -> &'static [Shipped] {
+        static ALL: std::sync::LazyLock<Vec<Shipped>> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../presets/rules.json")).expect("checked by a test"));
+        &ALL
+    }
+
+    pub fn title(&'static self) -> &'static str {
+        tr(&self.name, &self.name_de)
+    }
+
+    pub fn detail(&'static self) -> &'static str {
+        tr(&self.about, &self.about_de)
+    }
+}
+
+/// Is this the name of a preset that comes with the app? Such names stay reserved.
+pub fn shipped_name(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    Preset::ALL.iter().chain(&Preset::DRUNK).any(|p| format!("{p:?}").to_lowercase() == name || p.name().to_lowercase() == name)
+        || Shipped::all().iter().any(|p| p.name.to_lowercase() == name || p.name_de.to_lowercase() == name)
+}
+
+/// Keeps a mix under a name. Upper and lower case make no difference. False: the name is not possible.
+pub fn save_preset(own: &mut BTreeMap<String, Vec<Rule>>, name: &str, rules: &[Rule]) -> bool {
+    if name.trim().is_empty() || shipped_name(name) {
+        return false;
+    }
+    forget_preset(own, name);
+    own.insert(name.trim().into(), rules.to_vec());
+    true
+}
+
+/// False: there is none with this name
+pub fn forget_preset(own: &mut BTreeMap<String, Vec<Rule>>, name: &str) -> bool {
+    let before = own.len();
+    own.retain(|n, _| n.to_lowercase() != name.trim().to_lowercase());
+    own.len() < before
+}
+
 /// When a part of the overlay is visible
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum Show {
@@ -368,10 +419,45 @@ impl Part {
     }
 }
 
+/// How much a part of the overlay says
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+pub enum Detail {
+    /// only the symbol, for volumes with the value
+    Icon,
+    /// one line
+    Short,
+    #[default]
+    Full,
+}
+
+impl Detail {
+    pub const ALL: [Detail; 3] = [Detail::Icon, Detail::Short, Detail::Full];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Detail::Icon => tr("Icon", "Symbol"),
+            Detail::Short => tr("One line", "Eine Zeile"),
+            Detail::Full => tr("Full", "Alles"),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub struct Item {
     pub part: Part,
     pub show: Show,
+    #[serde(default)]
+    pub detail: Detail,
+}
+
+/// Place and size of the overlay over one game
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Look {
+    pub anchor: u8,
+    pub margin: f32,
+    pub scale: f32,
+    /// for all parts; None = as set for each
+    pub detail: Option<Detail>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -403,6 +489,8 @@ pub struct Config {
     /// For an evening with music and beer: own rules that replace all others while music is playing
     pub drunk: bool,
     pub drunk_rules: Vec<Rule>,
+    /// Mixes the user saved under a name
+    pub own_presets: BTreeMap<String, Vec<Rule>>,
     /// Mute music kits in CS2 while the music player is running
     pub cs2_kits_off: bool,
     /// Round rules also where nothing is at stake
@@ -437,6 +525,10 @@ pub struct Config {
     pub voice_profile: Option<Sound>,
     /// 0 = normal voice, 1 = measured loud voice
     pub loud_limit: f32,
+    /// How much lower the limit is at night, and from which to which hour that is
+    pub loud_night: f32,
+    pub loud_night_from: u8,
+    pub loud_night_to: u8,
     /// Seconds until the full warning
     pub loud_growth: f32,
     pub overlay: bool,
@@ -449,6 +541,8 @@ pub struct Config {
     pub overlay_margin: f32,
     pub overlay_scale: f32,
     pub overlay_opacity: f32,
+    /// Games with a place of their own
+    pub overlay_games: BTreeMap<String, Look>,
     /// API key for TeamSpeak 3 (ClientQuery)
     pub teamspeak_key: String,
     /// Program name of the player that `MUSIC` refers to
@@ -491,6 +585,7 @@ impl Default for Config {
             game_rules: BTreeMap::new(),
             drunk: false,
             drunk_rules: Preset::MusicFirst.rules(),
+            own_presets: BTreeMap::new(),
             cs2_kits_off: false,
             casual_rounds: false,
             cs2_kits_saved: BTreeMap::new(),
@@ -511,14 +606,21 @@ impl Default for Config {
             flash_strength: 0.7,
             voice_profile: None,
             loud_limit: 1.0,
+            loud_night: 0.0,
+            loud_night_from: 22,
+            loud_night_to: 7,
             loud_growth: 8.0,
             overlay: true,
             overlay_only_in_game: true,
-            overlay_items: Part::ALL.map(|part| Item { part, show: if matches!(part, Part::Discord | Part::Performance) { Show::Off } else { Show::Events } }).into(),
+            overlay_items: Part::ALL
+                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Discord | Part::Performance) { Show::Off } else { Show::Events } })
+                .into(),
             overlay_anchor: 0,
             overlay_margin: 24.0,
             overlay_scale: 1.0,
             overlay_opacity: 0.85,
+            // in CS2 the kill feed starts a little below the top right corner; one line fits above it
+            overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short) })].into(),
             teamspeak_key: String::new(),
             language: "auto".into(),
             theme: "auto".into(),
@@ -538,6 +640,7 @@ impl Config {
     /// Takes over each valid field individually; one broken field does not cost the whole file.
     pub fn from_json(text: &str) -> Option<Self> {
         let Value::Object(given) = serde_json::from_str(text).ok()? else { return None };
+        let old = !given.contains_key("overlay_games");
         let mut merged = serde_json::to_value(Config::default()).ok()?;
         for (key, value) in given {
             if merged.get(&key).is_some() {
@@ -549,6 +652,10 @@ impl Config {
         }
         let mut config: Config = serde_json::from_value(merged).ok()?;
         config.clamp();
+        // whoever already chose a place keeps it over every game
+        if old && config.look() != Config::default().look() {
+            config.overlay_games.clear();
+        }
         if config.version < 2 {
             config.join_talk_rules();
             // a push-to-talk key chosen by the user stays valid
@@ -615,7 +722,7 @@ impl Config {
         self.mute_except.dedup();
         self.flash_strength = self.flash_strength.clamp(0.2, 1.0);
         self.loud_limit = self.loud_limit.clamp(*crate::voice::LIMITS.start(), *crate::voice::LIMITS.end());
-        for r in self.rules.iter_mut().chain(&mut self.drunk_rules).chain(self.game_rules.values_mut().flatten()) {
+        for r in self.rules.iter_mut().chain(&mut self.drunk_rules).chain(self.game_rules.values_mut().flatten()).chain(self.own_presets.values_mut().flatten()) {
             r.app = voice_app(&r.app);
             if r.app == self.music_player {
                 r.app = MUSIC.into();
@@ -649,8 +756,38 @@ impl Config {
         self.overlay_margin = self.overlay_margin.clamp(0.0, 300.0);
         self.overlay_scale = self.overlay_scale.clamp(0.7, 1.6);
         self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
+        for look in self.overlay_games.values_mut() {
+            look.anchor = look.anchor.min(5);
+            look.margin = look.margin.clamp(0.0, 300.0);
+            look.scale = look.scale.clamp(0.7, 1.6);
+        }
+        self.loud_night = self.loud_night.clamp(0.0, 1.0);
+        self.loud_night_from = self.loud_night_from.min(23);
+        self.loud_night_to = self.loud_night_to.min(23);
         // without calibration the warning would only be guessing
         self.warn_loud &= self.voice_profile.is_some();
+    }
+
+    /// The settings as they apply over this game: with its own place for the overlay, if it has one
+    pub fn over(mut self, game: Option<&str>) -> Self {
+        if let Some(look) = game.and_then(|g| self.overlay_games.get(g)).copied() {
+            (self.overlay_anchor, self.overlay_margin, self.overlay_scale) = (look.anchor, look.margin, look.scale);
+            if let Some(detail) = look.detail {
+                self.overlay_items.iter_mut().for_each(|i| i.detail = detail);
+            }
+        }
+        self
+    }
+
+    /// The general place, as a start for a game's own
+    pub fn look(&self) -> Look {
+        Look { anchor: self.overlay_anchor, margin: self.overlay_margin, scale: self.overlay_scale, detail: None }
+    }
+
+    /// A preset by its name: shipped with the app or saved by the user
+    pub fn named_preset(&self, name: &str) -> Option<Vec<Rule>> {
+        let own = self.own_presets.iter().find(|(n, _)| n.to_lowercase() == name.trim().to_lowercase()).map(|(_, r)| r.clone());
+        own.or_else(|| Shipped::all().iter().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.rules.clone()))
     }
 
     /// The rules that currently apply: the game's own or the general ones
@@ -837,6 +974,50 @@ mod tests {
     }
 
     #[test]
+    fn shipped_presets_are_valid() {
+        let mut names: Vec<String> = Preset::ALL.iter().chain(&Preset::DRUNK).map(|p| format!("{p:?}")).collect();
+        for p in Shipped::all() {
+            assert!(!p.rules.is_empty() && !p.games.is_empty() && [&p.name, &p.name_de, &p.about, &p.about_de].iter().all(|t| !t.is_empty()), "{}", p.name);
+            assert!(p.games.iter().all(|g| *g == voice_app(g)), "{}: process names in lower case, without .exe", p.name);
+            let mut config = Config { rules: p.rules.clone(), ..Config::default() };
+            config.clamp();
+            assert_eq!(config.rules, p.rules, "{}: values out of range", p.name);
+            assert!(!names.contains(&p.name), "{} exists twice", p.name);
+            names.push(p.name.clone());
+        }
+    }
+
+    #[test]
+    fn a_game_can_have_its_own_place_for_the_overlay() {
+        let mut config = Config::default();
+        config.overlay_games.insert("cs2".into(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short) });
+        assert_eq!(config.clone().over(Some("valorant")), config);
+        assert_eq!(config.clone().over(None), config);
+        let cs2 = config.over(Some("cs2"));
+        assert_eq!((cs2.overlay_anchor, cs2.overlay_margin, cs2.overlay_scale), (2, 10.0, 0.9));
+        assert!(cs2.overlay_items.iter().all(|i| i.detail == Detail::Short));
+        // a place chosen before games had their own stays, over CS2 too
+        assert!(Config::from_json(r#"{"overlay_anchor": 3}"#).unwrap().overlay_games.is_empty());
+        assert!(!Config::from_json("{}").unwrap().overlay_games.is_empty());
+        // files from before have no detail level
+        let old = Config::from_json(r#"{"overlay_items": [{"part": "Music", "show": "Off"}]}"#).unwrap();
+        assert_eq!(old.overlay_items[0], Item { part: Part::Music, show: Show::Off, detail: Detail::Full });
+    }
+
+    #[test]
+    fn own_presets_come_back_by_name() {
+        let mut config = Config::default();
+        assert!(save_preset(&mut config.own_presets, " late Evening ", &Preset::Focus.rules()));
+        assert!(save_preset(&mut config.own_presets, "Late evening", &Preset::Friends.rules()));
+        assert_eq!(config.own_presets.len(), 1, "the same name in other letters replaces it");
+        for taken in ["standard", "Hear Footsteps", "Schritte hören", "FiftyFifty", "  "] {
+            assert!(!save_preset(&mut config.own_presets, taken, &[]), "{taken}");
+        }
+        assert_eq!(config.named_preset("late EVENING"), Some(Preset::Friends.rules()));
+        assert!(config.named_preset("Hear footsteps").is_some() && config.named_preset("nothing").is_none());
+    }
+
+    #[test]
     fn the_wheel_is_only_taken_when_a_shortcut_answers() {
         let mut list = vec![Binding::new(CTRL, VOLUME_UP, Action::VolumeUp, MUSIC, 5, true)];
         let up = |mods: u8| 1u32 << (mods + 16);
@@ -900,9 +1081,9 @@ mod tests {
         let text = r#"{"overlay_items": [{"part":"Music","show":"Always"},{"part":"Music","show":"Off"},{"part":"Performance","show":"Events"},{"part":"Loud","show":"Always"}]}"#;
         let items = Config::from_json(text).unwrap().overlay_items;
         assert_eq!(items.len(), Part::ALL.len());
-        assert_eq!(items[0], Item { part: Part::Music, show: Show::Always });
-        assert_eq!(items[1], Item { part: Part::Performance, show: Show::Always });
-        assert_eq!(items[2], Item { part: Part::Loud, show: Show::Events });
+        assert_eq!(items[0], Item { part: Part::Music, show: Show::Always, detail: Detail::Full });
+        assert_eq!(items[1], Item { part: Part::Performance, show: Show::Always, detail: Detail::Full });
+        assert_eq!(items[2], Item { part: Part::Loud, show: Show::Events, detail: Detail::Full });
     }
 
     #[test]

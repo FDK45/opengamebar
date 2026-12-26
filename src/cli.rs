@@ -1,5 +1,5 @@
 //! ogb: change everything the app can change. Output is always JSON.
-use crate::config::{Action, Binding, Config, DRUNK, Item, MUSIC, Only, Part, Preset, Rule, Show, When, app_label, can_mute, conflict, file, voice_app};
+use crate::config::{Action, Binding, Config, DRUNK, Detail, Item, MUSIC, Only, Part, Preset, Rule, Shipped, Show, When, app_label, can_mute, conflict, file, voice_app};
 use crate::keys::{chord_name, parse_chord};
 use crate::options::{self, OPTIONS};
 use crate::{gsi, i18n, platform};
@@ -20,6 +20,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   rule --drunk preset <MusicFirst|FiftyFifty>  rules of the Drunk Mode; list, add, remove work too
   rule add <Playing|Tight|Out|AnyoneTalks|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
   rule remove|enable|disable <number from rule list>
+  rule save <name>                  keep the current mix as a preset; rule forget <name> deletes it
   rule --game <process> reset       use the general rules for this game again
   game list
   game add|remove <process>         programs that count as a game (found automatically; remove = never)
@@ -29,6 +30,10 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   overlay list
   overlay set <part> <off|events|always>
   overlay move <part> <position from 1>
+  overlay detail <part> <icon|short|full>
+  overlay place                     games with their own place for the overlay
+  overlay place <process> anchor <corner> margin <0-300> scale <0.7-1.6> detail <icon|short|full|own>
+  overlay place <process> general   the same place as everywhere
   apps                              programs that have sound right now, for --app
   connect-cs2                       write the official Game State Integration file for CS2
   disconnect-cs2                    remove that file again
@@ -115,7 +120,27 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     };
     match (&game, arguments) {
         (Some(game), ["reset"]) if game == DRUNK => config.drunk_rules = Preset::MusicFirst.rules(),
-        (Some(game), ["preset", name]) if game == DRUNK => config.drunk_rules = pick(name, &Preset::DRUNK)?.rules(),
+        (Some(game), ["preset", name]) if game == DRUNK => config.drunk_rules = pick(name, &Preset::DRUNK).map(Preset::rules).or_else(|e| config.named_preset(name).ok_or(e))?,
+        // the presets themselves
+        (_, ["save", name]) => {
+            let mix = config.rules_for(game.as_deref()).to_vec();
+            if !crate::config::save_preset(&mut config.own_presets, name, &mix) {
+                return Err(format!("\"{name}\" is empty or comes with the app; choose another name"));
+            }
+        }
+        (None, ["forget", name]) => {
+            if !crate::config::forget_preset(&mut config.own_presets, name) {
+                return Err(format!("no preset of your own is called \"{name}\""));
+            }
+        }
+        (None, ["preset", name]) if config.named_preset(name).is_some() => config.rules = config.named_preset(name).unwrap_or_default(),
+        (Some(game), ["preset", name]) if config.named_preset(name).is_some() => {
+            let rules = config.named_preset(name).unwrap_or_default();
+            config.game_rules.insert(game.clone(), rules);
+            if !config.games.contains(game) {
+                config.games.push(game.clone());
+            }
+        }
         (Some(game), _) if game == DRUNK => change_rules(&mut config.drunk_rules, &config.music_player, arguments)?,
         (Some(game), ["reset"]) => {
             config.game_rules.remove(game);
@@ -142,6 +167,8 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         "applies_to": if own { json!(game) } else { json!("all games without their own rules") },
         "rules": config.rules_for(game.as_deref()).iter().enumerate().map(show).collect::<Vec<_>>(),
         "games_with_own_rules": config.game_rules.keys().collect::<Vec<_>>(),
+        "own_presets": config.own_presets.keys().collect::<Vec<_>>(),
+        "presets_for_games": Shipped::all().iter().map(|p| json!({ "name": p.name, "games": p.games })).collect::<Vec<_>>(),
     }))
 }
 
@@ -205,6 +232,34 @@ fn overlay(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             }
             config.overlay_items.iter_mut().filter(|i| i.part == part).for_each(|i| i.show = show);
         }
+        ["detail", part, detail] => {
+            let (part, detail) = (pick(part, &Part::ALL)?, pick(detail, &Detail::ALL)?);
+            config.overlay_items.iter_mut().filter(|i| i.part == part).for_each(|i| i.detail = detail);
+        }
+        ["place", game, "general"] => {
+            config.overlay_games.remove(&voice_app(game));
+            return Ok(json!(config.overlay_games));
+        }
+        ["place", game, pairs @ ..] if !pairs.is_empty() && pairs.len() % 2 == 0 => {
+            let mut look = config.overlay_games.get(&voice_app(game)).copied().unwrap_or(config.look());
+            for pair in pairs.chunks(2) {
+                let number = |low: f32, high: f32| pair[1].parse::<f32>().ok().filter(|v| (low..=high).contains(v)).ok_or(format!("{}: use {low} to {high}", pair[0]));
+                match pair[0] {
+                    "anchor" => {
+                        let corners = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
+                        look.anchor = corners.iter().position(|c| *c == pair[1]).ok_or(format!("anchor: use {}", corners.join(", ")))? as u8;
+                    }
+                    "margin" => look.margin = number(0.0, 300.0)?,
+                    "scale" => look.scale = number(0.7, 1.6)?,
+                    "detail" if pair[1] == "own" => look.detail = None,
+                    "detail" => look.detail = Some(pick(pair[1], &Detail::ALL).map_err(|e| format!("{e}, or own"))?),
+                    other => return Err(format!("unknown \"{other}\"; use anchor, margin, scale or detail")),
+                }
+            }
+            config.overlay_games.insert(voice_app(game), look);
+            return Ok(json!(config.overlay_games));
+        }
+        ["place"] => return Ok(json!(config.overlay_games)),
         ["move", part, position] => {
             let part = pick(part, &Part::ALL)?;
             let count = config.overlay_items.len();
@@ -213,7 +268,7 @@ fn overlay(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             let item: Item = config.overlay_items.remove(from);
             config.overlay_items.insert(to - 1, item);
         }
-        _ => return Err("use overlay list, set or move; see `help`".into()),
+        _ => return Err("use overlay list, set, detail, move or place; see `help`".into()),
     }
     Ok(json!(config.overlay_items))
 }
@@ -373,9 +428,40 @@ mod tests {
         let mut c = Config::default();
         go(&mut c, &["overlay", "set", "teamspeak", "always"]).unwrap();
         go(&mut c, &["overlay", "move", "TeamSpeak", "1"]).unwrap();
-        assert_eq!(c.overlay_items[0], Item { part: Part::TeamSpeak, show: Show::Always });
+        assert_eq!(c.overlay_items[0], Item { part: Part::TeamSpeak, show: Show::Always, detail: Detail::Full });
         assert!(go(&mut c, &["overlay", "move", "Music", "99"]).is_err());
         assert!(go(&mut c, &["overlay", "set", "Loud", "always"]).is_err());
+    }
+
+    #[test]
+    fn own_and_shipped_presets() {
+        let mut c = Config::default();
+        go(&mut c, &["rule", "add", "Tight", "music", "10"]).unwrap();
+        let mine = c.rules.clone();
+        assert_eq!(go(&mut c, &["rule", "save", "Evening"]).unwrap()["own_presets"][0], "Evening");
+        go(&mut c, &["rule", "preset", "Standard"]).unwrap();
+        go(&mut c, &["rule", "--game", "dota2", "preset", "evening"]).unwrap();
+        assert!(c.games.contains(&"dota2".to_string()), "otherwise the rules never apply");
+        assert_eq!((c.game_rules["dota2"].clone(), c.rules.clone()), (mine, Preset::Standard.rules()));
+        go(&mut c, &["rule", "--drunk", "preset", "Hear footsteps"]).unwrap();
+        assert_eq!(c.drunk_rules, Shipped::all()[0].rules);
+        go(&mut c, &["rule", "forget", "evening"]).unwrap();
+        assert!(c.own_presets.is_empty());
+        assert!(go(&mut c, &["rule", "forget", "Evening"]).is_err() && go(&mut c, &["rule", "preset", "Evening"]).is_err());
+        assert!(go(&mut c, &["rule", "save", "standard"]).is_err(), "would hide the built-in one");
+    }
+
+    #[test]
+    fn a_place_for_each_game() {
+        let mut c = Config::default();
+        go(&mut c, &["overlay", "place", "Dota2.exe", "anchor", "bottom-left", "detail", "icon"]).unwrap();
+        let look = c.overlay_games["dota2"];
+        assert_eq!((look.anchor, look.margin, look.detail), (3, c.overlay_margin, Some(Detail::Icon)));
+        assert!(go(&mut c, &["overlay", "place", "dota2", "scale", "9"]).is_err());
+        go(&mut c, &["overlay", "place", "dota2", "general"]).unwrap();
+        assert!(!c.overlay_games.contains_key("dota2"));
+        go(&mut c, &["overlay", "detail", "Music", "short"]).unwrap();
+        assert!(c.overlay_items.iter().all(|i| (i.detail == Detail::Short) == (i.part == Part::Music)));
     }
 
     #[test]

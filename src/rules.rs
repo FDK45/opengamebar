@@ -89,6 +89,31 @@ pub fn why(now: &Situation) -> &'static str {
     }
 }
 
+/// Notices that the game in front makes no sound, and says so once.
+#[derive(Default)]
+pub struct Silence(Option<(String, std::time::Instant, bool)>);
+
+impl Silence {
+    /// `game`: the one in front; `silent`: it could play sound but is muted.
+    /// Returns (say it now, it still is).
+    pub fn update(&mut self, now: std::time::Instant, game: Option<&str>, silent: bool) -> (bool, bool) {
+        // nothing is forgotten on the desktop, otherwise every Alt+Tab would bring the notice again
+        let Some(game) = game else { return (false, false) };
+        if !silent {
+            self.0 = None;
+            return (false, false);
+        }
+        if self.0.as_ref().is_none_or(|(g, ..)| g != game) {
+            self.0 = Some((game.into(), now, false));
+        }
+        let Some((_, since, told)) = &mut self.0 else { return (false, false) };
+        // a game that is just starting may well be silent for a moment
+        let say = !*told && now.duration_since(*since) > std::time::Duration::from_secs(4);
+        *told |= say;
+        (say, *told)
+    }
+}
+
 /// Which changes of the mix the overlay mentions. In a conversation it changes constantly, so it
 /// shows that only now and then.
 #[derive(Default)]
@@ -367,6 +392,21 @@ mod tests {
 
     fn on(when: When, app: &str, percent: u8, only: Only) -> Rule {
         Rule { enabled: true, ..Rule::new(when, app, percent, only) }
+    }
+
+    #[test]
+    fn a_silent_game_is_mentioned_once() {
+        let start = std::time::Instant::now();
+        let at = |s| start + std::time::Duration::from_secs(s);
+        let mut silence = Silence::default();
+        assert_eq!(silence.update(at(0), Some("cs2"), true), (false, false));
+        assert_eq!(silence.update(at(5), Some("cs2"), true), (true, true));
+        assert_eq!(silence.update(at(6), None, false), (false, false), "on the desktop");
+        assert_eq!(silence.update(at(20), Some("cs2"), true), (false, true), "not again after Alt+Tab");
+        assert_eq!(silence.update(at(21), Some("dota2"), true), (false, false));
+        assert_eq!(silence.update(at(26), Some("dota2"), true), (true, true), "another game counts on its own");
+        assert_eq!(silence.update(at(27), Some("dota2"), false), (false, false));
+        assert_eq!(silence.update(at(28), Some("dota2"), true), (false, false), "muted anew");
     }
 
     #[test]

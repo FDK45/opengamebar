@@ -27,6 +27,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb mute list`, `ogb mute add\|remove <app>` | Voice chats muted while the user talks in game |
 | `ogb rule [--game <process>] list` | Mix rules for all games, or for one game |
 | `ogb rule [--game <process>] preset <Standard\|Focus\|Relaxed\|Friends>` | Replace the rules with a ready-made set |
+| `ogb rule save <name>`, `ogb rule forget <name>` | Keep the current mix as a preset of the user, or delete it. `preset <name>` applies it, for one game or all |
 | `ogb rule --drunk preset <MusicFirst\|FiftyFifty>` | The same for the Drunk Mode; `list`, `add` and `remove` work too |
 | `ogb rule [--game <process>] add <when> <app> <percent\|pause> [--only InGame\|WhilePlaying]` | New rule |
 | `ogb rule [--game <process>] remove\|enable\|disable <number>` | Change a rule |
@@ -36,6 +37,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb overlay list` | Overlay parts, top to bottom |
 | `ogb overlay set <part> <off\|events\|always>` | When a part is shown |
 | `ogb overlay move <part> <position>` | Order, starting at 1 |
+| `ogb overlay detail <part> <icon\|short\|full>` | How much a part says: the symbol (volumes with their value), one line, or everything |
+| `ogb overlay place <process> anchor <corner> margin <n> scale <n> detail <icon\|short\|full\|own>` | Own place over one game; `general` instead of the values removes it. CS2 has one by default: top right, one line, above the kill feed |
 | `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
 | `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same |
 | `ogb disconnect-cs2` | Removes that file again; uninstalling does this by itself |
@@ -57,6 +60,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `games` | `ogb game` | Programs that count as a game; found games are added by themselves |
 | `detect_games` | on, off | Recognise games: the list Windows keeps, launcher folders, or full screen with a busy graphics card |
 | `not_games` | `ogb game remove` | Never a game |
+| `own_presets` | `ogb rule save` | Mixes the user saved under a name |
 | `casual_rounds` | on, off | Round rules in warmup, deathmatch and arms race too. Off (default): dying there does not move the music, only talking lowers it |
 | `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; needs the launch option `+exec opengamebar_music` once |
 | `voice` | a key | The key the user holds to talk in the game. Setting it turns `voice_from_game` off |
@@ -70,6 +74,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
 | `warn_loud` | on, off | Too-loud warning; needs a calibrated voice |
 | `loud_limit` | 0.1 to 1.8 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier. The app shows half of it, as 0 to 1, in a live view under Voice where the user can drag it |
+| `loud_night` | 0 to 1 | How much lower the limit is at night; 0 = the same all day |
+| `loud_night_from`, `loud_night_to` | 0 to 23 | Hours between which the night lasts |
 | `loud_growth` | 2 to 30 | Seconds until the glow fills the screen |
 | `flash` | on, off | The red glow |
 | `flash_everywhere` | on, off | Glow on every screen instead of only the one with the game |
@@ -77,6 +83,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `warn_beep` | on, off | Extra beep |
 | `overlay` | on, off | The overlay as a whole |
 | `overlay_items` | `ogb overlay` | Parts, when they show, and their order |
+| `overlay_games` | `ogb overlay place` | Games over which the overlay has its own corner, distance, size and detail |
 | `overlay_anchor` | top-left, top-center, top-right, bottom-left, bottom-center, bottom-right | Position |
 | `overlay_only_in_game` | on, off | Song, voice chat and performance only over games, not on the desktop |
 | `overlay_margin` | 0 to 300 | Distance from the edge |
@@ -97,7 +104,7 @@ Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `R
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
-Presets, from the player's view, with their name in the app: `Standard` (Quieter in the round) music at 40 % in the round and 20 % when someone talks (default). `Focus` (Paused in the round) music pauses while alive. `Relaxed` (Only a bit quieter) music at 65 % in the round. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks.
+Presets, from the player's view, with their name in the app: `Standard` (Quieter in the round) music at 40 % in the round and 20 % when someone talks (default). `Focus` (Paused in the round) music pauses while alive. `Relaxed` (Only a bit quieter) music at 65 % in the round. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks. Presets made for certain games live in `presets/rules.json`; `ogb rule list` names them with their games.
 
 Drunk Mode (`ogb set drunk on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (Music over game, default) puts the music in front, `FiftyFifty` (Both equally loud) keeps both equally loud while the player is alive; in both the music drops sharply when someone talks or it gets tight.
 

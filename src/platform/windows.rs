@@ -27,6 +27,11 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 pub const SUPPORTED: bool = true;
 pub const TRAY: bool = true;
 
+/// Hour of the local time
+pub fn hour() -> u8 {
+    unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as u8
+}
+
 pub fn system_is_german() -> bool {
     // the lower 10 bits are the primary language, 0x07 = German
     unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x07 }

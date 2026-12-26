@@ -11,14 +11,14 @@ mkdir -p "$T"/{run,home,config,ogb}; chmod 700 "$T/run"
 export PULSE_SERVER=unix:$T/run/pulse/native DBUS_SESSION_BUS_ADDRESS=unix:path=$T/run/bus
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$T"' EXIT
 quiet() { "$@" >/dev/null 2>&1; }
+service() { exec "$@" >/dev/null 2>&1; } # for the background: exec, so that the trap ends the program and not just a shell around it
 ogb() { quiet "$BIN/ogb" "$@"; }
 mark() { echo "$(date +%s.%N) $*" >>"$T/marks"; } # what the viewer reads from now on
 
-quiet Xvfb $DISPLAY -screen 0 1280x720x24 & sleep 1; mkdir -p "$T/config/openbox"
-echo '<openbox_config xmlns="http://openbox.org/3.4/rc"><applications><application name="*"><decor>no</decor></application></applications></openbox_config>' >"$T/config/openbox/rc.xml"
-quiet openbox --config-file "$T/config/openbox/rc.xml" & quiet picom --backend xrender --config /dev/null &
-quiet dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork &
-quiet pulseaudio --exit-idle-time=-1 -n -L "module-native-protocol-unix" -L "module-null-sink sink_name=out" & sleep 1
+service Xvfb $DISPLAY -screen 0 1280x720x24 & sleep 1; mkdir -p "$T/config"
+service openbox & MANAGER=$!; service picom --backend xrender --config /dev/null &
+service dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork &
+service pulseaudio --exit-idle-time=-1 -n -L "module-native-protocol-unix" -L "module-null-sink sink_name=out" & sleep 1
 convert "$HERE/scene.png" -resize 1440x810! "$T/scene.png"; convert "$T/scene.png" -modulate 45,40 -resize 1280x720! "$T/desk.png"
 ffplay -v error -loop 0 -noborder -left 0 -top 0 "$T/desk.png" >/dev/null 2>&1 &
 cp "$(which pacat)" "$T/spotify"; "$T/spotify" --playback /dev/zero 2>/dev/null &
@@ -42,7 +42,9 @@ mark "Your own volume keys, for any app."; for i in 1 2; do quiet xdotool key ct
 ogb game report example-game watching; mark "Out of the round? Full volume."; sleep 4.5
 ogb game report example-game playing; mark "Next round. Quiet again."; sleep 3.5
 kill $GAME; ogb game report example-game idle; mark "Game over. Everything is as loud as before."; sleep 2.2
-quiet xdotool search --name '^OpenGameBar$' windowmap windowsize 960 680 windowmove 160 20 windowraise; mark "Every part can be changed or switched off."; sleep 4
+quiet xdotool search --name '^OpenGameBar$' windowmap; sleep 0.3
+kill $MANAGER; sleep 0.2 # and with it the title bar; only the window itself is of interest
+quiet xdotool search --name '^OpenGameBar$' windowsize 960 680 windowmove 160 20 windowraise; mark "Every part can be changed or switched off."; sleep 4
 wait $GRAB; mark end
 cp "$T/raw.mkv" "$T/marks" "$T/volume" "$OUT"
 echo "recorded; now run: python3 tests/demo/compose.py $OUT docs"

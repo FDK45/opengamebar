@@ -210,7 +210,7 @@ fn mute_status(config: &Config, live: &Live) -> (bool, String) {
 }
 
 /// Warum die Musik gerade leiser ist
-fn music_status(live: &Live) -> Option<String> {
+fn music_status(live: &Live, player: &str) -> Option<String> {
     let talking = match &live.teamspeak {
         Link::Online(t) if !t.talking.is_empty() => format!("{} {}", t.talking.join(", "), tr("talking", "am Reden")),
         _ => tr("someone talks in voice chat", "jemand spricht im Voice-Chat").into(),
@@ -222,7 +222,8 @@ fn music_status(live: &Live) -> Option<String> {
         When::Out => tr("you are out", "du bist draußen").into(),
         _ => talking,
     };
-    Some(format!("{}: {why}", if live.drunk { "Drunk Mode" } else { tr("Mix rules at work", "Mix-Regeln greifen") }))
+    let what = format!("{} {}", app_label(player), tr("is quieter", "ist leiser"));
+    Some(format!("{}{what}: {why}", if live.drunk { "Drunk Mode · " } else { "" }))
 }
 
 impl App {
@@ -311,7 +312,7 @@ impl App {
             ui.add_space(4.0);
             self.volume_row(ui, app, 0.0);
         }
-        if let Some(why) = music_status(live) {
+        if let Some(why) = music_status(live, player) {
             lamp(ui, true, &why);
         }
     }

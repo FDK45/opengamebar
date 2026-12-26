@@ -19,7 +19,8 @@ pub const PREVIEW: Duration = Duration::from_secs(9);
 enum Row {
     /// Symbol und seine Farbe, Titel, Zusatz
     Text(Icon, Color32, String, String),
-    Volume(AppVolume),
+    /// Programm und Lautstaerke, dazu der Grund, wenn die App selbst geregelt hat
+    Volume(AppVolume, &'static str),
     Usage(Usage),
 }
 
@@ -73,13 +74,33 @@ fn switched(change: Change) -> Row {
     Row::Text(icon, color, change.apps.join(", "), text.into())
 }
 
+/// Was der Mix gerade von allein aendert: jedes Programm mit Namen und Ziel, der Grund einmal darunter
+fn automatic(config: &Config, live: &Live, always: bool) -> Option<Vec<(Row, f32)>> {
+    if recent(&live.volume_event, 2500).is_some() {
+        return None; // der Nutzer regelt selbst, das geht vor
+    }
+    let ((apps, why), alpha) = recent(&live.mix_event, 3000)?;
+    let last = apps.len().min(3) - 1;
+    let row = |(i, v): (usize, AppVolume)| {
+        let alpha = if always && v.app == config.music_player { 1.0 } else { alpha };
+        (Row::Volume(v, if i == last { why } else { "" }), alpha)
+    };
+    Some(apps.into_iter().take(3).enumerate().map(row).collect())
+}
+
 impl Content {
     pub fn new(config: &Config, live: &Live) -> Self {
         let playing = live.situation.in_game || live.situation.playing || !config.overlay_only_in_game;
-        let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off && (playing || !i.part.only_in_game())).filter_map(|item| {
+        let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off && (playing || !i.part.only_in_game())).flat_map(|item| {
             let always = item.show == Show::Always;
+            if item.part == Part::Volume
+                && playing
+                && let Some(rows) = automatic(config, live, always)
+            {
+                return rows;
+            }
             let steady = |row: Row| (row, 1.0);
-            match item.part {
+            let row = match item.part {
                 Part::Loud => (live.alarm > 0.0).then(|| {
                     let title = match live.grade {
                         Some(Grade::Extreme) => tr("Extremely loud", "Extrem laut"),
@@ -98,9 +119,9 @@ impl Content {
                     let player = || live.apps.iter().find(|a| a.app == config.music_player).cloned();
                     match recent(&live.volume_event, 2500) {
                         // bleibt danach ohnehin stehen
-                        Some((v, _)) if always && v.app == config.music_player => Some((Row::Volume(v), 1.0)),
-                        Some((v, alpha)) => Some((Row::Volume(v), alpha)),
-                        None => always.then(player).flatten().map(|v| steady(Row::Volume(v))),
+                        Some((v, _)) if always && v.app == config.music_player => Some((Row::Volume(v, ""), 1.0)),
+                        Some((v, alpha)) => Some((Row::Volume(v, ""), alpha)),
+                        None => always.then(player).flatten().map(|v| steady(Row::Volume(v, ""))),
                     }
                 }
                 Part::Music => {
@@ -120,7 +141,8 @@ impl Content {
                 Part::Recording => live.recording.map(|t| steady(recording(t.elapsed()))),
                 Part::Performance => Some(steady(Row::Usage(live.perf))),
                 Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),
-            }
+            };
+            row.into_iter().collect()
         });
         Content(rows.collect())
     }
@@ -134,7 +156,7 @@ impl Content {
             alarm: 0.5,
             muted_apps: vec!["Discord".into(), "TeamSpeak".into()],
             mute_reason: format!("{} ({})", tr("You are talking in game", "Du sprichst im Spiel"), crate::keys::key_name(config.voice)),
-            volume_event: Some((volume, now)),
+            mix_event: Some(((vec![volume], tr("The round is on", "Runde läuft")), now)),
             track_event: Some((track.clone(), now)),
             track: Some(track),
             situation: crate::rules::Situation { in_game: true, ..Default::default() },
@@ -171,7 +193,7 @@ impl Content {
                 // so breit wie noetig; nur ein Regler braucht die ganze Breite
                 let width = (WIDTH - 26.0) * scale;
                 ui.set_max_width(width);
-                if self.0.iter().any(|(row, _)| matches!(row, Row::Volume(_))) {
+                if self.0.iter().any(|(row, _)| matches!(row, Row::Volume(..))) {
                     ui.set_width(width);
                 }
                 ui.spacing_mut().item_spacing = vec2(10.0, 8.0) * scale;
@@ -208,7 +230,7 @@ impl Content {
                     }
                 });
             }
-            Row::Volume(v) => {
+            Row::Volume(v, why) => {
                 if v.muted { Icon::Silent } else { Icon::Sound }.show(ui, 20.0 * scale, if v.muted { DARK.warning } else { DARK.accent });
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 5.0 * scale;
@@ -222,6 +244,9 @@ impl Content {
                     ui.painter().rect_filled(rect, 2.0 * scale, Color32::from_white_alpha(40));
                     if !v.muted && v.volume > 0.0 {
                         ui.painter().rect_filled(rect.with_max_x(rect.left() + rect.width() * v.volume.min(1.0)), 2.0 * scale, DARK.accent);
+                    }
+                    if !why.is_empty() {
+                        ui.add(egui::Label::new(small(why)).truncate());
                     }
                 });
             }
@@ -681,7 +706,23 @@ mod tests {
         assert!(Content::sample(&config).is_empty());
         config.overlay_items.iter_mut().filter(|i| matches!(i.part, Part::TeamSpeak | Part::Volume)).for_each(|i| i.show = Show::Events);
         assert_eq!(Content::sample(&config).0.len(), 2);
-        assert!(matches!(Content::sample(&config).0[0].0, Row::Volume(_)));
+        assert!(matches!(Content::sample(&config).0[0].0, Row::Volume(..)));
+    }
+
+    #[test]
+    fn automatic_changes_say_which_app_and_why() {
+        let config = Config::default();
+        let app = |app: &str, volume| AppVolume { app: app.into(), volume, muted: false };
+        let mut live = Live { situation: crate::rules::Situation { in_game: true, ..Default::default() }, ..Live::default() };
+        let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
+        live.mix_event = Some(((vec![app("spotify", 0.4), app("cs2", 0.45)], "why"), Instant::now()));
+        assert_eq!(rows(&live), [Row::Volume(app("spotify", 0.4), ""), Row::Volume(app("cs2", 0.45), "why")]);
+        // wer selbst regelt, sieht nur das
+        live.volume_event = Some((app("discord", 0.7), Instant::now()));
+        assert_eq!(rows(&live), [Row::Volume(app("discord", 0.7), "")]);
+        live.volume_event = None;
+        live.situation.in_game = false;
+        assert!(rows(&live).is_empty(), "not on the desktop");
     }
 
     #[test]

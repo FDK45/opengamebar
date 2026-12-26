@@ -69,6 +69,48 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
     result
 }
 
+/// Weshalb der Mix gerade so ist, in wenigen Worten fuer das Overlay
+pub fn why(now: &Situation) -> &'static str {
+    use crate::i18n::tr;
+    if now.i_talk {
+        tr("You are talking", "Du sprichst")
+    } else if now.someone_talks {
+        tr("Someone is talking", "Jemand spricht")
+    } else if now.playing && now.tight {
+        tr("It gets tight", "Es wird eng")
+    } else if now.playing {
+        tr("The round is on", "Runde läuft")
+    } else if now.in_game && now.watching {
+        tr("You are watching", "Du schaust zu")
+    } else if now.in_game && now.out {
+        tr("Not in a round", "Nicht in der Runde")
+    } else {
+        tr("Back to normal", "Wieder normal")
+    }
+}
+
+/// Welche Aenderungen des Mix das Overlay nennt. In einem Gespraech wechselt er staendig, das zeigt
+/// es nur ab und zu.
+#[derive(Default)]
+pub struct Announce {
+    talked: bool,
+    last_talk: Option<std::time::Instant>,
+}
+
+impl Announce {
+    /// Bei jeder Aenderung aufrufen
+    pub fn allows(&mut self, now: std::time::Instant, talking: bool) -> bool {
+        let about_talk = std::mem::replace(&mut self.talked, talking) || talking;
+        if about_talk && self.last_talk.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(30)) {
+            return false;
+        }
+        if about_talk {
+            self.last_talk = Some(now);
+        }
+        true
+    }
+}
+
 /// Darf die Musik voll aufdrehen? Beim Zuschauen, solange niemand spricht und keine Regel sie
 /// leiser haben will. `music`: was die Regeln fuer sie ergeben.
 pub fn full_music(music: Option<u8>, now: &Situation) -> bool {
@@ -427,6 +469,18 @@ mod tests {
         assert_eq!(d.normal, 0.5);
         assert_eq!(aim(0.3, 1.0, 0.35), 1.0, "louder while fading up keeps full music");
         assert_eq!(aim(1.0, 1.0, 0.7), 0.7);
+    }
+
+    #[test]
+    fn a_conversation_is_announced_only_now_and_then() {
+        use std::time::{Duration, Instant};
+        let (mut a, start) = (Announce::default(), Instant::now());
+        let at = |s| start + Duration::from_secs(s);
+        assert!(a.allows(at(0), false), "the round begins");
+        assert!(a.allows(at(5), true), "first words");
+        assert!(!a.allows(at(7), false) && !a.allows(at(9), true) && !a.allows(at(11), false), "the conversation goes on");
+        assert!(a.allows(at(12), false), "died");
+        assert!(a.allows(at(40), true), "talking again much later");
     }
 
     #[test]

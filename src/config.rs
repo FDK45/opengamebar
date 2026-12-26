@@ -311,7 +311,10 @@ impl Part {
         match self {
             Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
             Part::MicMuted => tr("Shows every change when you mute or unmute, and why", "Zeigt jeden Wechsel beim Stummschalten und warum"),
-            Part::Volume => tr("On events: after a change. Always: your music player", "Bei Ereignissen: nach einer Änderung. Immer: dein Musik-Player"),
+            Part::Volume => tr(
+                "On events: which app gets quieter or louder, and why. Always: your music player",
+                "Bei Ereignissen: welches Programm leiser oder lauter wird und warum. Immer: dein Musik-Player",
+            ),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
             Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),
             Part::Discord => tr("Whether Discord uses your mic or is muted", "Ob Discord dein Mikro benutzt oder stumm ist"),

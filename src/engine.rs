@@ -90,6 +90,8 @@ pub struct Live {
     /// Drunk Mode ist an, und es laeuft Musik
     pub drunk: bool,
     pub volume_event: Option<(AppVolume, Instant)>,
+    /// was der Mix von allein auf welche Lautstaerke stellt, und warum
+    pub mix_event: Option<((Vec<AppVolume>, &'static str), Instant)>,
     pub toast: Option<(String, Instant)>,
     /// Zustand des Spiels, wie ihn das Spiel meldet
     pub alive: Option<bool>,
@@ -177,6 +179,7 @@ struct Engine {
     game_level: Loudness,
     /// worauf jede veraenderte Lautstaerke gerade zugeht
     goals: BTreeMap<String, f32>,
+    announce: rules::Announce,
     game_session: Vec<platform::Session>,
     stream: Option<cpal::Stream>,
     /// Mikrofon, fuer das `stream` geoeffnet wurde
@@ -378,8 +381,12 @@ impl Engine {
             // gilt fuer das Zuschauen, in der Runde bleibt es wie zuvor
             config.music_watching_volume = rules::aim(ducked.volume(), (ducked.normal * goal).min(1.0), volume);
             ducked.factor = volume / ducked.normal;
+            self.goals.insert(app, config.music_watching_volume / ducked.normal);
         } else if let Some(percent) = ducked.user_set(volume, goal, ruled) {
             rules::retune(config.rules_for_mut(game), now, names, percent);
+            self.goals.insert(app, percent as f32 / 100.0);
+        } else {
+            self.goals.insert(app, 1.0);
         }
         drop(shared);
         self.undo.save();
@@ -474,7 +481,20 @@ impl Engine {
         let calm = !now.someone_talks && !now.i_talk && !now.tight;
         let elapsed = self.mixed.elapsed();
         let moving = self.undo.volumes.iter().any(|(app, d)| d.factor != target(app, d));
-        self.goals = self.undo.volumes.iter().map(|(app, d)| (app.clone(), target(app, d))).collect();
+        let goals: BTreeMap<String, f32> = self.undo.volumes.iter().map(|(app, d)| (app.clone(), target(app, d))).collect();
+        let changed = |app: &String, d: &Ducked| (goals[app] - self.goals.get(app).copied().unwrap_or(1.0)).abs() * d.normal > 0.03;
+        let mut news: Vec<AppVolume> = self
+            .undo
+            .volumes
+            .iter()
+            .filter(|(app, d)| changed(app, d))
+            .map(|(app, d)| AppVolume { app: app.clone(), volume: (d.normal * goals[app]).min(1.0), muted: false })
+            .collect();
+        self.goals = goals;
+        if !news.is_empty() && self.announce.allows(Instant::now(), now.someone_talks || now.i_talk) {
+            news.sort_by_key(|v| v.app != self.player);
+            lock(&self.state).live.mix_event = Some(((news, rules::why(now)), Instant::now()));
+        }
         let new = wanted.keys().any(|app| !self.undo.volumes.contains_key(app));
         if elapsed < Duration::from_millis(40)
             || !(moving || (new || !self.undo.volumes.is_empty()) && elapsed > Duration::from_secs(1) || new && elapsed > Duration::from_millis(200))
@@ -789,6 +809,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         voice_level: Loudness::default(),
         game_level: Loudness::default(),
         goals: BTreeMap::new(),
+        announce: rules::Announce::default(),
         game_session: Vec::new(),
         stream: None,
         heard: String::new(),

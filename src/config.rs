@@ -323,6 +323,30 @@ impl Shipped {
     }
 }
 
+/// Is this the name of a preset that comes with the app? Such names stay reserved.
+pub fn shipped_name(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    Preset::ALL.iter().chain(&Preset::DRUNK).any(|p| format!("{p:?}").to_lowercase() == name || p.name().to_lowercase() == name)
+        || Shipped::all().iter().any(|p| p.name.to_lowercase() == name || p.name_de.to_lowercase() == name)
+}
+
+/// Keeps a mix under a name. Upper and lower case make no difference. False: the name is not possible.
+pub fn save_preset(own: &mut BTreeMap<String, Vec<Rule>>, name: &str, rules: &[Rule]) -> bool {
+    if name.trim().is_empty() || shipped_name(name) {
+        return false;
+    }
+    forget_preset(own, name);
+    own.insert(name.trim().into(), rules.to_vec());
+    true
+}
+
+/// False: there is none with this name
+pub fn forget_preset(own: &mut BTreeMap<String, Vec<Rule>>, name: &str) -> bool {
+    let before = own.len();
+    own.retain(|n, _| n.to_lowercase() != name.trim().to_lowercase());
+    own.len() < before
+}
+
 /// When a part of the overlay is visible
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum Show {
@@ -762,7 +786,7 @@ impl Config {
 
     /// A preset by its name: shipped with the app or saved by the user
     pub fn named_preset(&self, name: &str) -> Option<Vec<Rule>> {
-        let own = self.own_presets.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, r)| r.clone());
+        let own = self.own_presets.iter().find(|(n, _)| n.to_lowercase() == name.trim().to_lowercase()).map(|(_, r)| r.clone());
         own.or_else(|| Shipped::all().iter().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.rules.clone()))
     }
 
@@ -983,7 +1007,12 @@ mod tests {
     #[test]
     fn own_presets_come_back_by_name() {
         let mut config = Config::default();
-        config.own_presets.insert("Late evening".into(), Preset::Friends.rules());
+        assert!(save_preset(&mut config.own_presets, " late Evening ", &Preset::Focus.rules()));
+        assert!(save_preset(&mut config.own_presets, "Late evening", &Preset::Friends.rules()));
+        assert_eq!(config.own_presets.len(), 1, "the same name in other letters replaces it");
+        for taken in ["standard", "Hear Footsteps", "Schritte hören", "FiftyFifty", "  "] {
+            assert!(!save_preset(&mut config.own_presets, taken, &[]), "{taken}");
+        }
         assert_eq!(config.named_preset("late EVENING"), Some(Preset::Friends.rules()));
         assert!(config.named_preset("Hear footsteps").is_some() && config.named_preset("nothing").is_none());
     }

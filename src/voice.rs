@@ -215,10 +215,13 @@ pub enum Grade {
 }
 
 /// Where the limit may be: just above the normal voice up to just short of the loudest shouting
+pub fn is_night(hour: u8, from: u8, to: u8) -> bool {
+    if from <= to { (from..to).contains(&hour) } else { hour >= from || hour < to }
+}
+
 /// The limit that applies right now: lower at night, from the hour `from` until `to`
 pub fn limit_at(hour: u8, limit: f32, night: f32, from: u8, to: u8) -> f32 {
-    let dark = if from <= to { (from..to).contains(&hour) } else { hour >= from || hour < to };
-    if dark { (limit - night).max(*LIMITS.start()) } else { limit }
+    if is_night(hour, from, to) { (limit - night).max(*LIMITS.start()) } else { limit }
 }
 
 pub const LIMITS: std::ops::RangeInclusive<f32> = 0.1..=1.8;

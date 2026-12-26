@@ -122,20 +122,24 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         (Some(game), ["reset"]) if game == DRUNK => config.drunk_rules = Preset::MusicFirst.rules(),
         (Some(game), ["preset", name]) if game == DRUNK => config.drunk_rules = pick(name, &Preset::DRUNK).map(Preset::rules).or_else(|e| config.named_preset(name).ok_or(e))?,
         // the presets themselves
-        (_, ["save", name]) if !name.trim().is_empty() => {
-            if pick(name, &Preset::ALL).is_ok() || pick(name, &Preset::DRUNK).is_ok() {
-                return Err(format!("\"{name}\" is a built-in preset; choose another name"));
-            }
+        (_, ["save", name]) => {
             let mix = config.rules_for(game.as_deref()).to_vec();
-            config.own_presets.insert(name.trim().into(), mix);
+            if !crate::config::save_preset(&mut config.own_presets, name, &mix) {
+                return Err(format!("\"{name}\" is empty or comes with the app; choose another name"));
+            }
         }
         (None, ["forget", name]) => {
-            config.own_presets.remove(*name).ok_or_else(|| format!("no preset of your own is called \"{name}\""))?;
+            if !crate::config::forget_preset(&mut config.own_presets, name) {
+                return Err(format!("no preset of your own is called \"{name}\""));
+            }
         }
         (None, ["preset", name]) if config.named_preset(name).is_some() => config.rules = config.named_preset(name).unwrap_or_default(),
         (Some(game), ["preset", name]) if config.named_preset(name).is_some() => {
             let rules = config.named_preset(name).unwrap_or_default();
             config.game_rules.insert(game.clone(), rules);
+            if !config.games.contains(game) {
+                config.games.push(game.clone());
+            }
         }
         (Some(game), _) if game == DRUNK => change_rules(&mut config.drunk_rules, &config.music_player, arguments)?,
         (Some(game), ["reset"]) => {
@@ -437,10 +441,11 @@ mod tests {
         assert_eq!(go(&mut c, &["rule", "save", "Evening"]).unwrap()["own_presets"][0], "Evening");
         go(&mut c, &["rule", "preset", "Standard"]).unwrap();
         go(&mut c, &["rule", "--game", "dota2", "preset", "evening"]).unwrap();
+        assert!(c.games.contains(&"dota2".to_string()), "otherwise the rules never apply");
         assert_eq!((c.game_rules["dota2"].clone(), c.rules.clone()), (mine, Preset::Standard.rules()));
         go(&mut c, &["rule", "--drunk", "preset", "Hear footsteps"]).unwrap();
         assert_eq!(c.drunk_rules, Shipped::all()[0].rules);
-        go(&mut c, &["rule", "forget", "Evening"]).unwrap();
+        go(&mut c, &["rule", "forget", "evening"]).unwrap();
         assert!(c.own_presets.is_empty());
         assert!(go(&mut c, &["rule", "forget", "Evening"]).is_err() && go(&mut c, &["rule", "preset", "Evening"]).is_err());
         assert!(go(&mut c, &["rule", "save", "standard"]).is_err(), "would hide the built-in one");

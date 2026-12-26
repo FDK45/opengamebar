@@ -753,7 +753,15 @@ impl App {
                     switch(ui, &mut s.config.warn_loud, tr("Warn me", "Warne mich"));
                 });
                 if s.config.warn_loud {
-                    voice_graph(ui, &self.voice, VOICE_LENGTH, &mut s.config.loud_limit, crate::voice::LIMITS);
+                    // shown and changed is what applies right now; at night that is less than what is set
+                    let lower = if s.live.night { s.config.loud_night } else { 0.0 };
+                    let (low, high) = crate::voice::LIMITS.into_inner();
+                    let before = (s.config.loud_limit - lower).max(low);
+                    let mut limit = before;
+                    voice_graph(ui, &self.voice, VOICE_LENGTH, &mut limit, low..=high - lower);
+                    if limit != before {
+                        s.config.loud_limit = limit + lower;
+                    }
                     let peak = self.voice.iter().map(|h| h.score).fold(0.0, f32::max);
                     let (on, text) = if s.live.loud {
                         (true, tr("Too loud, the warning is on", "Zu laut, die Warnung läuft"))
@@ -770,7 +778,7 @@ impl App {
                         let heard = peak > 0.02;
                         for (fine, text) in [(true, tr("That was still fine", "Das war noch okay")), (false, tr("That was too loud", "Das war zu laut"))] {
                             if ui.add_enabled(heard, egui::Button::new(text)).clicked() {
-                                s.config.loud_limit = crate::voice::judged(s.config.loud_limit, peak, fine);
+                                s.config.loud_limit = (crate::voice::judged(limit, peak, fine) + lower).min(high);
                                 self.voice.clear();
                             }
                         }
@@ -810,7 +818,7 @@ impl App {
                         }
                     });
                 });
-                let dark = s.live.loud_limit > 0.0 && s.live.loud_limit < s.config.loud_limit - 0.001;
+                let dark = s.live.night && s.config.loud_night > 0.0;
                 let detail = if dark {
                     tr("Night right now, so it warns earlier", "Gerade ist Nacht, deshalb warnt es früher")
                 } else {
@@ -1237,12 +1245,15 @@ impl App {
                             egui::TextEdit::singleline(name).hint_text(tr("Name, for example Late evening", "Name, zum Beispiel Später Abend")).char_limit(30).desired_width(240.0),
                         );
                         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let valid = !name.trim().is_empty();
+                        let taken = crate::config::shipped_name(name);
+                        let valid = !name.trim().is_empty() && !taken;
                         if (ui.add_enabled(valid, egui::Button::new(tr("Save", "Speichern"))).clicked() || enter) && valid {
-                            own_presets.insert(name.trim().into(), rules.clone());
-                            done = true;
+                            done = crate::config::save_preset(own_presets, name, rules);
                         }
                         done |= ui.button(tr("Cancel", "Abbrechen")).clicked();
+                        if taken {
+                            hint(ui, tr("This name is already used", "Den Namen gibt es schon"));
+                        }
                     });
                     if done {
                         self.preset_name = None;
@@ -1798,7 +1809,7 @@ impl eframe::App for App {
         if self.preview.is_some_and(|t| t.elapsed() > overlay::PREVIEW) {
             self.preview = None;
         }
-        overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref());
+        overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref().filter(|_| self.page == Page::Overlay));
         ctx.request_repaint_after(Duration::from_millis(if self.visible { 50 } else { 100 }));
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
@@ -1924,6 +1935,7 @@ impl App {
 
     fn take_shots(&mut self, ctx: &egui::Context) {
         if let Some(game) = std::env::var_os("OPENGAMEBAR_SHOT_OVERLAY") {
+            self.page = Page::Overlay;
             self.overlay_of = game.into_string().ok(); // whose place for the overlay to show
             self.preview.get_or_insert_with(Instant::now); // only the overlay, the test takes the picture
             return;

@@ -19,6 +19,8 @@ pub struct Told {
     pub tight: bool,
     /// Er ist aus der Runde und schaut den anderen zu
     pub watching: bool,
+    /// Es geht um nichts, zum Beispiel Warmup oder Deathmatch
+    pub casual: bool,
 }
 
 pub struct Game {
@@ -122,11 +124,28 @@ pub struct Report {
     pub told: Told,
 }
 
+impl Report {
+    /// Geht es um nichts, zaehlt das Leben nicht: Wer im Deathmatch alle paar Sekunden stirbt, soll
+    /// die Musik nicht springen hoeren. `rules`: Der Nutzer will die Regeln trotzdem.
+    pub fn settle(mut self, rules: bool) -> Self {
+        if self.told.casual && !rules {
+            self.told = Told { playing: Some(false), tight: false, watching: false, ..self.told };
+        }
+        self
+    }
+}
+
 /// {"token": "...", "game": "dota2", "playing": true}
 fn parse_open(json: &Value) -> Option<Report> {
     let game = json["game"].as_str()?.trim().trim_end_matches(".exe").to_lowercase();
     let is = |key: &str| json[key].as_bool();
-    let told = Told { playing: is("playing"), typing: is("typing").unwrap_or(false), tight: is("tight").unwrap_or(false), watching: is("watching").unwrap_or(false) };
+    let told = Told {
+        playing: is("playing"),
+        typing: is("typing").unwrap_or(false),
+        tight: is("tight").unwrap_or(false),
+        watching: is("watching").unwrap_or(false),
+        casual: is("casual").unwrap_or(false),
+    };
     (!game.is_empty()).then_some(Report { game, told })
 }
 

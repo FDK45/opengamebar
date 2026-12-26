@@ -54,7 +54,7 @@ Friends are noticed by the sound of the voice chat, so on Windows the Discord an
 
 ## Which games
 
-It knows whether you are alive in CS2, because the game reports that itself through Valve's Game State Integration. Click *Connect* once under Mix rules > Counter-Strike 2, then restart CS2. For other games the rules go by whether the game is in front, unless the game or a script [tells it more](AGENTS.md#other-games).
+It knows whether you are alive in CS2, because the game reports that itself through Valve's Game State Integration. Click *Connect* once under Mix rules > Counter-Strike 2, then restart CS2. Warmup and deathmatch do not count as a round, so the music does not jump every time you die there; you can change that. For other games the rules go by whether the game is in front, unless the game or a script [tells it more](AGENTS.md#other-games).
 
 CS2 music kits can stay silent while your own music plays. For that, add `+exec opengamebar_music` to the launch options in Steam.
 

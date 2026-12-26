@@ -951,7 +951,8 @@ impl Engine {
                         }
                     }
                     Event::Game(new) => {
-                        scene.report(new, Instant::now());
+                        let casual = lock(&state).config.casual_rounds;
+                        scene.report(new.settle(casual), Instant::now());
                     }
                     Event::Run(binding) => self.run(&binding),
                     Event::SetVolume(app, volume) => {

@@ -1216,6 +1216,14 @@ impl App {
                 }
             });
             line(ui);
+            let detail = tr(
+                "Off: the music does not jump every time you die there. Talking always lowers it",
+                "Aus: Die Musik springt dort nicht bei jedem Tod. Beim Reden wird sie immer leiser",
+            );
+            row(ui, tr("Round rules in warmup and deathmatch too", "Rundenregeln auch im Warmup und Deathmatch"), detail, |ui| {
+                switch(ui, &mut s.config.casual_rounds, "Casual");
+            });
+            line(ui);
             let detail = tr("Bomb and 10-second music stay, they are useful", "Bomben- und 10-Sekunden-Musik bleiben, die sind nützlich");
             row(ui, tr("Mute music kits while your own music runs", "Musikkits stumm, wenn eigene Musik läuft"), detail, |ui| {
                 switch(ui, &mut s.config.cs2_kits_off, "Kits");

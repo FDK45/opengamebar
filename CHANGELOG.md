@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/FDK45/opengamebar/compare/v0.5.0...v0.5.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* say when the CS2 music kits cannot be muted yet, and keep all their volumes ([#15](https://github.com/FDK45/opengamebar/issues/15)) ([9d75799](https://github.com/FDK45/opengamebar/commit/9d75799e30a22de25db86f9c666af43384cea2bc))
+
 ## [0.5.0](https://github.com/FDK45/opengamebar/compare/v0.4.0...v0.5.0) (2026-12-26)
 
 

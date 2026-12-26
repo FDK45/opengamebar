@@ -46,7 +46,7 @@ impl Scene {
 
     /// Wie das Spiel es meldet
     pub fn alive(&self) -> Option<bool> {
-        self.report.as_ref().and_then(|(r, _)| r.told.playing)
+        self.report.as_ref().filter(|(r, _)| self.game.as_deref().is_none_or(|g| g == r.game)).and_then(|(r, _)| r.told.playing)
     }
 
     /// Liefert die Lage und ob gerade ueber die Sprechtaste im Spiel gesprochen wird.
@@ -55,7 +55,8 @@ impl Scene {
         if self.report.as_ref().is_some_and(|(r, t)| now.duration_since(*t) > games::silence(&r.game)) {
             self.report = None;
         }
-        let last = self.report.as_ref().map(|(r, _)| r);
+        // CS2 kann im Hintergrund weiter melden, waehrend man laengst etwas anderes spielt
+        let last = self.report.as_ref().map(|(r, _)| r).filter(|r| seen.front.is_none_or(|front| front == r.game));
         // auch nach Alt+Tab ist das zuletzt gesehene Spiel gemeint
         self.game = last.map(|r| r.game.clone()).or(seen.front.map(Into::into)).or(self.game.take());
         // auf dem Desktop und beim Schreiben im Chat ist die Sprechtaste nur ein Buchstabe
@@ -154,6 +155,17 @@ mod tests {
         e.seen.front = Some("cs2");
         assert!(full(&mut e), "back in the game");
         assert!(!full(e.cs2("intermission", "playing", "me", 0)), "half-time");
+    }
+
+    #[test]
+    fn a_game_left_open_does_not_decide_for_the_one_in_front() {
+        let mut e = Evening::new(Preset::Standard);
+        e.cs2("", "menu", "me", 0);
+        e.seen.front = Some("valorant");
+        assert_eq!(e.music().0, 40, "Valorant is in front and does not report");
+        assert_eq!((e.scene.game(), e.scene.alive()), (Some("valorant"), None));
+        e.seen.front = Some("cs2");
+        assert_eq!(e.music().0, 100, "back in the CS2 menu");
     }
 
     #[test]

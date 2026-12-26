@@ -758,7 +758,9 @@ mod tests {
 
     #[test]
     fn teamspeak_nur_wenn_es_etwas_gibt() {
-        let online = |mic_muted, talking: &[&str]| Link::Online(Status { mic_muted, sound_muted: false, i_talk: false, talking: talking.iter().map(|s| s.to_string()).collect() });
+        let online = |mic_muted, talking: &[&str]| {
+            Link::Online(Status { mic_muted, sound_muted: false, i_talk: false, alone: false, talking: talking.iter().map(|s| s.to_string()).collect() })
+        };
         assert!(teamspeak(&online(false, &[]), false).is_none());
         assert!(teamspeak(&online(false, &[]), true).is_some());
         assert!(teamspeak(&online(true, &[]), false).is_some());

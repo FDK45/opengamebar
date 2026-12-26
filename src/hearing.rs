@@ -2,15 +2,42 @@
 use crate::config::{Config, app_label, can_mute};
 use crate::engine::Live;
 use crate::teamspeak::Link;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
-/// Hoert mich gerade jemand, wenn ich rede? `mics`: Programm, hoert zu, stumm.
-pub fn heard(mics: &[(String, bool, bool)], teamspeak: &Link, config: &Config, voice_key: bool) -> bool {
-    let mic_off = matches!(teamspeak, Link::Online(s) if s.mic_muted);
+/// Ist im Gespraech ueberhaupt noch jemand? Nur TeamSpeak sagt das. Bei den anderen gilt man als
+/// allein, wenn von dort fuenf Minuten lang gar nichts zu hoeren war.
+#[derive(Default)]
+pub struct Company(BTreeMap<String, Instant>);
+
+impl Company {
+    const QUIET: Duration = Duration::from_secs(300);
+
+    /// `sound`: Von dort kommt etwas, oder man koennte es gar nicht hoeren und weiss es deshalb nicht.
+    pub fn notice(&mut self, now: Instant, app: String, sound: bool) {
+        let last = self.0.entry(app).or_insert(now);
+        if sound {
+            *last = now;
+        }
+    }
+
+    /// `calls`: Programme, mit denen gerade ein Gespraech laeuft. Ein neues Gespraech zaehlt von vorn.
+    pub fn alone(&mut self, now: Instant, calls: &BTreeSet<String>) -> BTreeSet<String> {
+        self.0.retain(|app, _| calls.contains(app));
+        self.0.iter().filter(|(_, last)| now.duration_since(**last) > Self::QUIET).map(|(app, _)| app.clone()).collect()
+    }
+}
+
+/// Hoert mich gerade jemand, wenn ich rede? `mics`: Programm, hoert zu, stumm. `alone`: Dort ist sonst niemand.
+pub fn heard(mics: &[(String, bool, bool)], teamspeak: &Link, config: &Config, voice_key: bool, alone: &BTreeSet<String>) -> bool {
+    let nobody = |app: &str| match teamspeak {
+        Link::Online(s) if app == "teamspeak" => s.mic_muted || s.alone,
+        _ => alone.contains(app),
+    };
     mics.iter().any(|(app, active, muted)| {
         // bei Spielen mit Sprechtaste zaehlt die Taste, nicht das offene Mikrofon
         let listens = can_mute(app) && app != "parec" || !voice_key && config.games.contains(app);
-        *active && !muted && listens && !(app == "teamspeak" && mic_off)
+        *active && !muted && listens && !nobody(app)
     })
 }
 
@@ -83,20 +110,52 @@ mod tests {
         let config = Config { games: vec!["cs2".into()], ..Config::default() };
         let mic = |app: &str, active, muted| (app.to_string(), active, muted);
         let open = teamspeak(false, false);
-        assert!(heard(&[mic("discord", true, false)], &Link::NoKey, &config, true));
-        assert!(!heard(&[mic("discord", true, true)], &Link::NoKey, &config, true), "muted");
-        assert!(!heard(&[mic("discord", false, false)], &Link::NoKey, &config, true), "not in a call");
-        assert!(heard(&[mic("teamspeak", true, false)], &open, &config, true));
-        assert!(!heard(&[mic("teamspeak", true, false)], &teamspeak(true, false), &config, true), "muted inside TeamSpeak");
-        assert!(heard(&[mic("discord", true, true), mic("teamspeak", true, false)], &open, &config, true), "one of them still hears me");
+        assert!(heard(&[mic("discord", true, false)], &Link::NoKey, &config, true, &BTreeSet::new()));
+        assert!(!heard(&[mic("discord", true, true)], &Link::NoKey, &config, true, &BTreeSet::new()), "muted");
+        assert!(!heard(&[mic("discord", false, false)], &Link::NoKey, &config, true, &BTreeSet::new()), "not in a call");
+        assert!(heard(&[mic("teamspeak", true, false)], &open, &config, true, &BTreeSet::new()));
+        assert!(!heard(&[mic("teamspeak", true, false)], &teamspeak(true, false), &config, true, &BTreeSet::new()), "muted inside TeamSpeak");
+        assert!(heard(&[mic("discord", true, true), mic("teamspeak", true, false)], &open, &config, true, &BTreeSet::new()), "one of them still hears me");
         // ein Spiel ohne Sprechtaste hoert immer zu, eines mit Taste nur solange sie unten ist
-        assert!(heard(&[mic("cs2", true, false)], &Link::NoKey, &config, false) && !heard(&[mic("cs2", true, false)], &Link::NoKey, &config, true));
-        assert!(!heard(&[mic("obs64", true, true), mic("claude", true, false)], &Link::NoKey, &config, true));
+        assert!(
+            heard(&[mic("cs2", true, false)], &Link::NoKey, &config, false, &BTreeSet::new()) && !heard(&[mic("cs2", true, false)], &Link::NoKey, &config, true, &BTreeSet::new())
+        );
+        assert!(!heard(&[mic("obs64", true, true), mic("claude", true, false)], &Link::NoKey, &config, true, &BTreeSet::new()));
 
         assert!(audible("teamspeak", 0.8, false, &open));
         assert!(!audible("teamspeak", 0.8, false, &teamspeak(false, true)), "sound off inside TeamSpeak");
         assert!(!audible("discord", 0.8, true, &open) && !audible("discord", 0.0, false, &open), "muted or turned down in the mixer");
         assert!(audible("discord", 0.8, false, &teamspeak(false, true)));
+    }
+
+    #[test]
+    fn talking_alone_disturbs_nobody() {
+        let config = Config::default();
+        let mics = |app: &str| [(app.to_string(), true, false)];
+        let nobody = |app: &str| BTreeSet::from([app.to_string()]);
+        let room = |alone| Link::Online(Status { alone, ..Status::default() });
+        assert!(!heard(&mics("teamspeak"), &room(true), &config, true, &BTreeSet::new()), "alone in the channel");
+        assert!(heard(&mics("teamspeak"), &room(false), &config, true, &nobody("teamspeak")), "TeamSpeak knows better than the silence");
+        assert!(!heard(&mics("discord"), &room(false), &config, true, &nobody("discord")));
+        assert!(heard(&mics("discord"), &Link::NoKey, &config, true, &BTreeSet::new()));
+    }
+
+    #[test]
+    fn five_silent_minutes_mean_alone() {
+        let (mut company, start) = (Company::default(), Instant::now());
+        let at = |s| start + Duration::from_secs(s);
+        let calls = BTreeSet::from(["discord".to_string()]);
+        company.notice(at(0), "discord".into(), false);
+        assert!(company.alone(at(200), &calls).is_empty(), "not sure yet");
+        company.notice(at(250), "discord".into(), true);
+        assert!(company.alone(at(540), &calls).is_empty(), "someone was there");
+        assert_eq!(company.alone(at(560), &calls), calls);
+        company.notice(at(561), "discord".into(), true);
+        assert!(company.alone(at(562), &calls).is_empty(), "someone joined, at once");
+        // aufgelegt und neu angerufen: zaehlt von vorn
+        company.alone(at(900), &BTreeSet::new());
+        company.notice(at(901), "discord".into(), false);
+        assert!(company.alone(at(902), &calls).is_empty());
     }
 
     #[test]

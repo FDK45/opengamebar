@@ -11,6 +11,8 @@ pub struct Status {
     pub i_talk: bool,
     /// Namen der anderen, die gerade sprechen
     pub talking: Vec<String>,
+    /// niemand sonst ist im Channel
+    pub alone: bool,
 }
 
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -54,10 +56,11 @@ fn status(me: &str, clients: &str) -> Option<(Status, Vec<String>)> {
         .filter(|c| value(c, "clid") != Some(id) && value(c, "cid") == Some(channel) && on(c, "client_flag_talking"))
         .filter_map(|c| Some((value(c, "clid")?.to_string(), unescape(value(c, "client_nickname")?))))
         .unzip();
+    let alone = !clients.split('|').any(|c| value(c, "clid") != Some(id) && value(c, "cid") == Some(channel));
     let mic_muted = on(own, "client_input_muted");
     // stumm geschaltet hoert einen niemand, auch wenn man redet
     let i_talk = on(own, "client_flag_talking") && !mic_muted;
-    Some((Status { mic_muted, sound_muted: on(own, "client_output_muted"), i_talk, talking }, ids))
+    Some((Status { mic_muted, sound_muted: on(own, "client_output_muted"), i_talk, talking, alone }, ids))
 }
 
 pub struct Client {
@@ -134,7 +137,9 @@ mod tests {
     fn wertet_die_antwort_aus() {
         let (s, ids) = status("clid=4 cid=1", CLIENTS).unwrap();
         assert_eq!(ids, ["5"]);
-        assert_eq!(s, Status { mic_muted: true, sound_muted: false, i_talk: false, talking: vec!["Anna B|".into()] });
+        assert_eq!(s, Status { mic_muted: true, sound_muted: false, i_talk: false, talking: vec!["Anna B|".into()], alone: false });
+        // allein im Channel, auch wenn auf dem Server noch andere sind
+        assert!(status("clid=6 cid=2", CLIENTS).unwrap().0.alone);
         assert_eq!(status("clid=9 cid=1", CLIENTS), None);
         assert_eq!(status("", ""), None);
     }

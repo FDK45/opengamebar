@@ -66,6 +66,8 @@ if [ $2 = drunk ] || [ $2 = musik ]; then # ein Musik-Player, der sich wie jeder
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 &
   sleep 0.5; echo Playing >"$T/status"; /usr/bin/python3 "$(dirname "$0")/fake-player.py" "$T/status" &
   cp "$T/spotify" "$T/dota2"; "$T/dota2" --playback /dev/zero 2>/dev/null &
+  # the window of the same game: a report only counts for the game in front
+  mkdir "$T/window"; cp "$(which xterm)" "$T/window/dota2"; ogb game add dota2 >/dev/null
 fi
 if [ $2 = cs2musik ]; then # nachgestellter Steam-Ordner
   STEAM=$HOME/.local/share/Steam; KITS=$STEAM/steamapps/common/Counter-Strike\ Global\ Offensive/game/csgo/cfg/opengamebar_music.cfg; ACCOUNT=$STEAM/userdata/1
@@ -89,6 +91,10 @@ check "in der Runde lauter gestellt" 42 volume spotify; sleep 2.5; check "und es
 ogb game report dota2 idle >/dev/null; check "Runde vorbei: Musik wie vorher" 80 volume spotify
 ogb game report dota2 playing >/dev/null; check "naechste Runde: so laut wie eingestellt" 42 volume spotify
 ogb rule preset Standard >/dev/null; ogb game report dota2 idle >/dev/null; check "wieder normal" 80 volume spotify
+ogb game report dota2 playing >/dev/null; check "in a round again" 32 volume spotify; sleep 2.5
+pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 50%; sleep 2.5; check "set in the system mixer: it stays" 50 volume spotify
+ogb game report dota2 idle >/dev/null; check "and outside a round it is as before" 80 volume spotify
+ogb rule preset Standard >/dev/null; sleep 0.5
 check "fremde Meldung wird abgelehnt" 403 curl -s -o /dev/null -w '%{http_code}' -d '{"token":"x","game":"a","playing":true}' http://127.0.0.1:$OPENGAMEBAR_PORT
 ogb game report dota2 playing >/dev/null; check "wieder leiser" 32 volume spotify
 ogb set auto_mix off >/dev/null; check "Regeln aus: sofort normal, ohne Neustart der App" 80 volume spotify
@@ -103,7 +109,7 @@ curl -s -d "{\"token\":\"$(python3 -c "import json;print(json.load(open('$OPENGA
 check "es wird eng: Musik faellt stark ab" "12 65" both
 echo Paused >"$T/status"; check "keine Musik: das Spiel tritt nicht zurueck" 50 volume dota2
 echo Playing >"$T/status"; ogb game report dota2 playing >/dev/null; check "Musik wieder an" "52 65" both
-"$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null
+"$T/window/dota2" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null
 ogb game report dota2 watching >/dev/null; check "aus der Runde: Musik voll" 100 volume spotify
 ogb bind add Ctrl+F8 VolumeDown --app music --step 30 >/dev/null; sleep 1; press_until ctrl+F8 100 volume spotify
 check "beim Zuschauen leiser gestellt" 70 volume spotify; sleep 2.5; check "und es bleibt so" 70 volume spotify
@@ -127,7 +133,7 @@ ogb game report dota2 playing >/dev/null; check "Runde beginnt: Pause" Paused st
 ogb game report dota2 idle >/dev/null; check "Runde vorbei: laeuft weiter" Playing status
 echo Paused >"$T/status"; ogb game report dota2 playing >/dev/null; sleep 1; ogb game report dota2 idle >/dev/null; stays "vorher selbst angehalten: bleibt aus" Paused
 echo Playing >"$T/status"; sleep 1; ogb game report dota2 playing >/dev/null; check "naechste Runde: Pause" Paused status; sleep 1.5
-"$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null; press_until ctrl+F6 Paused status; stays "im Spiel selbst gestartet: laeuft in der Runde weiter" Playing
+"$T/window/dota2" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null; press_until ctrl+F6 Paused status; stays "im Spiel selbst gestartet: laeuft in der Runde weiter" Playing
 press_until ctrl+F6 Playing status; ogb game report dota2 idle >/dev/null; stays "im Spiel wieder angehalten: bleibt nach der Runde aus" Paused
 echo Playing >"$T/status"; sleep 1; ogb game report dota2 playing >/dev/null; check "wieder Pause zur Runde" Paused status; sleep 1.5
 echo Playing >"$T/status"; sleep 1.5; echo Paused >"$T/status"; sleep 1.5; ogb game report dota2 idle >/dev/null; stays "direkt im Player gestartet und angehalten: bleibt aus" Paused

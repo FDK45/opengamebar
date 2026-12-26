@@ -318,7 +318,16 @@ impl App {
     }
 
     fn home(&mut self, ui: &mut Ui, s: &mut Shared) {
-        group(ui, "", |ui| self.media(ui, &mut s.live, &s.config.music_player));
+        group(ui, "", |ui| {
+            self.media(ui, &mut s.live, &s.config.music_player);
+            if s.live.kits_unloaded {
+                lamp(
+                    ui,
+                    false,
+                    tr("CS2 music kits are not muted yet: launch option missing, see Mix rules", "CS2-Musikkits noch nicht stumm: Startoption fehlt, siehe Mix-Regeln"),
+                );
+            }
+        });
         let state = |on: bool, text: &'static str| if on { text } else { tr("Off", "Aus") };
         // im schmalen Fenster zwei statt vier Kacheln je Reihe
         let columns = if ui.available_width() < 620.0 { 2.0 } else { 4.0 };
@@ -1158,7 +1167,14 @@ impl App {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
                 line(ui);
-                let detail = tr("Add it once in Steam. It applies from the next start of the game", "Einmal bei Steam eintragen. Gilt ab dem nächsten Start des Spiels");
+                let detail = if s.live.kits_unloaded {
+                    tr(
+                        "Still missing, the music kits stay on. In Steam: right-click CS2, Properties, Launch options. Then restart the game",
+                        "Fehlt noch, die Musikkits bleiben an. In Steam: Rechtsklick auf CS2, Eigenschaften, Startoptionen. Danach das Spiel neu starten",
+                    )
+                } else {
+                    tr("Add it once in Steam. It applies from the next start of the game", "Einmal bei Steam eintragen. Gilt ab dem nächsten Start des Spiels")
+                };
                 row(ui, &format!("{}: {}", tr("Launch option", "Startoption"), crate::cs2_music::LAUNCH_OPTION), detail, |ui| {
                     if ui.button(tr("Copy", "Kopieren")).clicked() {
                         ui.ctx().copy_text(crate::cs2_music::LAUNCH_OPTION.into());

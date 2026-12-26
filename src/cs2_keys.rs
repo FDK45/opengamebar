@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 /// Inhalt einer Einstellungsdatei des Spielers, leer wenn es sie nicht gibt
 pub fn settings(name: &str) -> String {
     let steam = PathBuf::from(crate::platform::steam_path().unwrap_or_default());
-    newest(&steam.join("userdata"), name).unwrap_or_default()
+    newest(&steam.join("userdata"), &format!("730/local/cfg/{name}")).unwrap_or_default()
 }
 
 /// Bei mehreren Steam-Konten zaehlt das zuletzt gespielte.
-fn newest(accounts: &Path, name: &str) -> Option<String> {
-    let files = std::fs::read_dir(accounts).ok()?.flatten().map(|account| account.path().join("730/local/cfg").join(name));
+pub fn newest(accounts: &Path, name: &str) -> Option<String> {
+    let files = std::fs::read_dir(accounts).ok()?.flatten().map(|account| account.path().join(name));
     let (_, path) = files.filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path))).max()?;
     std::fs::read_to_string(path).ok()
 }
@@ -119,8 +119,8 @@ mod tests {
             std::fs::File::options().write(true).open(folder.join("a.vcfg")).unwrap().set_modified(time).unwrap();
         }
         std::fs::create_dir_all(root.join("3")).unwrap();
-        assert_eq!(newest(&root, "a.vcfg").as_deref(), Some("new"));
-        assert_eq!(newest(&root, "b.vcfg"), None);
+        assert_eq!(newest(&root, "730/local/cfg/a.vcfg").as_deref(), Some("new"));
+        assert_eq!(newest(&root, "730/local/cfg/b.vcfg"), None);
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -3,7 +3,7 @@
 # umbenannte Hilfsprogramme. Aufruf: tests/linux-e2e.sh <Ordner mit opengamebar und ogb> [Teil]
 # Ohne Teil laufen alle Teile gleichzeitig, jeder mit eigenem Bildschirm, Ton und Port.
 set -u
-PARTS=(regeln drunk musik tasten sprechen absturz filter)
+PARTS=(regeln drunk musik tasten sprechen absturz filter stimme cs2musik)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # jeder Teil zeichnet mit Software-Grafik; auf kleinen Rechnern deshalb weniger zugleich
@@ -43,6 +43,11 @@ press_until() { # Taste, alter Wert, Kommando: die App uebernimmt ein neues Kuer
 }
 game_front() { # wie beim Spielen: das Fenster der App ist nicht im Weg
   xdotool search --name '^OpenGameBar$' windowminimize >/dev/null 2>&1; xdotool search --pid $GAME windowactivate >/dev/null 2>&1; sleep 0.2; xdotool getactivewindow getwindowpid; }
+room() { # nachgestelltes Mikrofon, in das der Test hineinspielt
+  pactl load-module module-null-sink sink_name=room >/dev/null
+  pactl load-module module-remap-source master=room.monitor source_name=headset >/dev/null; pactl set-default-source headset
+}
+play() { ffmpeg -v error "$@" -ar 48000 -ac 1 -f f32le - | pacat --playback --raw --format=float32le --rate=48000 --channels=1 --latency-msec=20 --device=room --client-name=Test; }
 windows() { xwininfo -root -tree | grep -c "OpenGameBar $1"; }
 
 Xvfb $DISPLAY -screen 0 "${SCREEN:-1920x1080x24}" >/dev/null 2>&1 &
@@ -61,6 +66,13 @@ if [ $2 = drunk ] || [ $2 = musik ]; then # ein Musik-Player, der sich wie jeder
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 &
   sleep 0.5; echo Playing >"$T/status"; /usr/bin/python3 "$(dirname "$0")/fake-player.py" "$T/status" &
   cp "$T/spotify" "$T/dota2"; "$T/dota2" --playback /dev/zero 2>/dev/null &
+fi
+if [ $2 = cs2musik ]; then # nachgestellter Steam-Ordner
+  STEAM=$HOME/.local/share/Steam; KITS=$STEAM/steamapps/common/Counter-Strike\ Global\ Offensive/game/csgo/cfg/opengamebar_music.cfg; ACCOUNT=$STEAM/userdata/1
+  mkdir -p "$(dirname "$KITS")" "$ACCOUNT/730/local/cfg" "$ACCOUNT/config"
+  volumes() { printf '"x"\n{\n"snd_mvp_volume$4" "%s"\n"snd_roundend_volume$4" "%s"\n"snd_tensecondwarning_volume$4" "0.3"\n}\n' "$1" "$2" >"$ACCOUNT/730/local/cfg/cs2_machine_convars.vcfg"; }
+  launch() { printf '"UserLocalConfigStore"\n{\n"apps"\n{\n"730"\n{\n"LaunchOptions" "%s"\n}\n}\n}\n' "$1" >"$ACCOUNT/config/localconfig.vdf"; }
+  volumes 0.16 0.2; launch -novid
 fi
 ogb game add fakegame >/dev/null; ogb set voice V >/dev/null; ogb mute add discord >/dev/null; ogb rule add Playing game 50 >/dev/null
 "$BIN/opengamebar" 2>"$T/log" &
@@ -161,10 +173,7 @@ check "Neustart hebt Stummschaltung auf" False muted discord
 check "Neustart stellt Lautstaerke her" 80 volume spotify
 ;;
 filter)
-# nachgestelltes Mikrofon, in das der Test hineinspielt
-pactl load-module module-null-sink sink_name=room >/dev/null
-pactl load-module module-remap-source master=room.monitor source_name=headset >/dev/null; pactl set-default-source headset
-play() { ffmpeg -v error "$@" -ar 48000 -ac 1 -f f32le - | pacat --playback --raw --format=float32le --rate=48000 --channels=1 --device=room --client-name=Test; }
+room
 level() { # Quelle: Lautstaerke in dB ueber 1,5 s
   timeout 1.5 parec --raw --format=float32le --rate=48000 --channels=1 --latency-msec=20 --device="$1" | python3 -c "
 import sys,array,math
@@ -194,6 +203,44 @@ pactl set-default-source opengamebar_mic; kill -9 $APP; wait $APP 2>/dev/null; "
 check "nach Absturz genau ein Mikrofon, nicht mit sich selbst verbunden" 1 source_there
 check "hoert weiter aufs echte Mikrofon" 1 sh -c "pactl -f json list source-outputs | python3 -c \"import json,sys; print(sum(s['properties'].get('application.name')=='OpenGameBar' for s in json.load(sys.stdin)))\""
 ogb set noise_filter off >/dev/null; check "ausgeschaltet: Mikrofon verschwindet" 0 source_there
+;;
+stimme) # das Mikrofon geht nur beim Reden auf, und die Musik macht Platz
+room
+# Vokal mit Obertoenen und leicht schwankender Hoehe; braucht keine Aufnahme und laeuft deshalb immer
+VOICE="0.25*(sin(2*PI*150*t+3*sin(2*PI*2*t))+0.7*sin(4*PI*150*t+6*sin(2*PI*2*t))+0.5*sin(6*PI*150*t+9*sin(2*PI*2*t))+0.3*sin(8*PI*150*t+12*sin(2*PI*2*t)))"
+talk() { play -f lavfi -i "aevalsrc='$VOICE':s=48000:d=$1"; }
+stays_closed() { # Beschreibung, laeuft waehrenddessen
+  local open=0; "${@:2}" & local p=$!; while kill -0 $p 2>/dev/null; do [ "$(muted discord)" = True ] || open=$((open + 1)); sleep 0.05; done
+  if [ $open = 0 ]; then echo "ok    $1"; else echo "FEHLER $1: $open-mal offen"; FAILED=1; fi
+}
+ogb mute remove discord >/dev/null; sleep 1; check "ausgeschaltet: Mikrofon immer offen" False muted discord
+ogb set voice_gate on >/dev/null; check "still: Mikrofon zu" True muted discord; check "still: Musik normal" 80 volume spotify
+talk 5 & P=$!; check "ich rede: Mikrofon offen" False muted discord; check "ich rede: Musik leiser" 16 volume spotify; wait $P
+check "wieder still: Mikrofon zu" True muted discord; check "wieder still: Musik wie vorher" 80 volume spotify
+talk 1.5; O=0; for i in 1 2 3 4 5 6; do [ "$(muted discord)" = False ] || O=1; sleep 0.05; done; talk 1.5 & P=$!; sleep 0.5; [ "$(muted discord)" = False ] || O=1
+check "kurze Pause im Satz: bleibt offen" 0 echo $O; wait $P; check "danach zu" True muted discord
+stays_closed "Pfeifen oeffnet nicht" play -f lavfi -i "sine=1500:duration=2"
+stays_closed "Luefter oeffnet nicht" play -f lavfi -i "anoisesrc=amplitude=0.05:duration=2"
+if [ -f "${SPEECH:-}" ]; then play -i "$SPEECH" -t 3.5 & P=$!; check "echte Aufnahme: Mikrofon offen" False muted discord; wait $P; check "und wieder zu" True muted discord; fi
+"$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null; xdotool keydown v; sleep 0.3
+stays_closed "mit Sprechtaste zum Team geredet: Voice-Chat hoert nichts" talk 2.5; xdotool keyup v; kill $GAME; sleep 1.5
+kill -9 $APP; wait $APP 2>/dev/null; check "Absturz bei geschlossenem Mikrofon" True muted discord
+ogb set voice_gate off >/dev/null; "$BIN/opengamebar" 2>>"$T/log" & APP=$!; check "naechster Start macht es wieder auf" False muted discord
+pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1; ogb set voice_gate on >/dev/null; sleep 1.5
+stays_closed "selbst stummgeschaltet: Reden oeffnet nicht" talk 2.5; check "und die Musik blieb normal" 80 volume spotify
+ogb set voice_gate off >/dev/null; sleep 1; check "eigene Stummschaltung bleibt auch danach" True muted discord
+;;
+cs2musik) # Musikkits aus, solange die eigene Musik laeuft
+kits() { [ -f "$KITS" ] && grep -v '^//' "$KITS" | tr -d '"' | sed 's/snd_//;s/_volume//' | xargs; }
+loaded() { ogb check | python3 -c "import json,sys; print(json.load(sys.stdin)['cs2_music_kits_file_loaded'])"; }
+sleep 6; check "ausgeschaltet: keine Datei angelegt" 1 sh -c "[ -f '$KITS' ]; echo \$?"
+ogb set cs2_kits_off on >/dev/null; check "Musik laeuft: Musikkits stumm, 10-Sekunden-Musik nicht" "mvp 0 roundend 0" kits
+check "Startoption fehlt" False loaded; launch "-novid +exec opengamebar_music"; check "Startoption eingetragen" True loaded
+volumes 0 0; sleep 6; check "CS2 hat die Nullen uebernommen: bleibt stumm" "mvp 0 roundend 0" kits
+pkill -f "$T/spotify"; check "Player beendet: alte Lautstaerken zurueck" "mvp 0.16 roundend 0.2" kits
+volumes 0.16 0.2; check "zurueckgestellt: nichts mehr zu tun" "" kits
+"$T/spotify" --playback /dev/zero 2>/dev/null & check "Player wieder an: wieder stumm" "mvp 0 roundend 0" kits
+volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "im Spiel einen Regler geaendert: der andere kommt trotzdem zurueck" "mvp 0.5 roundend 0.2" kits
 ;;
 esac
 check "Ausgabegeraet unveraendert" "$OUTPUT" output

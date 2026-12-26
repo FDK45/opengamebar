@@ -1,6 +1,6 @@
 [package]
 name = "opengamebar"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.92"
 description = "The open-source game bar: app mixer, shortcuts, capture, performance and an overlay that knows what happens in your game"

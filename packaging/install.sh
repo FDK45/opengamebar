@@ -43,7 +43,7 @@ cat > "$entry" <<END
 [Desktop Entry]
 Type=Application
 Name=OpenGameBar
-Comment=Everything around your game
+Comment=Music and volume that follow your game
 Comment[de]=Alles rund um dein Spiel
 Exec="$app/opengamebar"
 Icon=opengamebar

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/FDK45/opengamebar/compare/v0.5.6...v0.6.0) (2026-12-26)
+
+
+### Features
+
+* live mix view, own presets, night limit and an overlay per game ([#31](https://github.com/FDK45/opengamebar/issues/31)) ([2081134](https://github.com/FDK45/opengamebar/commit/2081134e22c76b8a0babd4ba1258c9e023912284))
+
 ## [0.5.6](https://github.com/FDK45/opengamebar/compare/v0.5.5...v0.5.6) (2026-12-26)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/FDK45/opengamebar/compare/v0.5.1...v0.5.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* changing the volume while someone talks no longer weakens the rule twice ([#19](https://github.com/FDK45/opengamebar/issues/19)) ([84cf00b](https://github.com/FDK45/opengamebar/commit/84cf00b0fec383885ab5abc4937d32fb25c26a6e))
+
 ## [0.5.1](https://github.com/FDK45/opengamebar/compare/v0.5.0...v0.5.1) (2026-12-26)
 
 

@@ -227,6 +227,9 @@ fn check(config: &Config) -> Value {
     if depends && config.games.iter().any(|g| g == "cs2") && !cs2 {
         need("agent", "a rule depends on the round but CS2 is not connected: run `connect-cs2`, then ask the user to restart CS2".into());
     }
+    if (config.cs2_kits_off || config.drunk) && crate::cs2_music::loaded_at_start() == Some(false) {
+        need("user", format!("to mute the CS2 music kits, add the launch option `{}` to CS2 in Steam and restart the game", crate::cs2_music::LAUNCH_OPTION));
+    }
     if config.voice_profile.is_none() {
         need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (a few seconds of normal talking)".into());
     }
@@ -242,6 +245,7 @@ fn check(config: &Config) -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "settings_file": file("config.json"),
         "app_running": platform::is_running(),
+        "cs2_music_kits_file_loaded": crate::cs2_music::loaded_at_start(),
         "platform_supported": platform::SUPPORTED,
         "cs2_connected": cs2,
         "voice_calibrated": config.voice_profile.is_some(),

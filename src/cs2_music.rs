@@ -33,28 +33,69 @@ fn is_zero(value: &str) -> bool {
 }
 
 /// Bestimmt den Inhalt der Config-Datei und merkt sich in `saved`, was der Nutzer eingestellt hatte.
-fn plan(current: &Volumes, saved: &mut Volumes, off: bool) -> String {
+/// `ours`: Die Datei war bisher nicht leer, Nullen in CS2 stammen also vermutlich von ihr.
+fn plan(current: &Volumes, saved: &mut Volumes, off: bool, ours: bool) -> String {
     if current.values().any(|v| !is_zero(v)) {
-        // CS2 ist gerade hoerbar eingestellt: das ist der Wunsch des Nutzers
-        *saved = current.clone();
+        if !ours {
+            saved.clear();
+        }
+        for (name, value) in current {
+            // eine Null von uns ist nicht der Wunsch des Nutzers, der alte Wert gilt weiter
+            if !is_zero(value) || !saved.contains_key(name) {
+                saved.insert(name.clone(), value.clone());
+            }
+        }
     }
     let line = |(name, value): (&String, &str)| format!("{name} \"{value}\"\n");
+    let still_silent = |(name, value): (&String, &String)| !is_zero(value) && current.get(name).is_some_and(|v| is_zero(v));
     if off && !saved.is_empty() {
         saved.keys().map(|name| line((name, "0"))).collect()
-    } else if !off && !saved.is_empty() && !current.is_empty() && current.values().all(|v| is_zero(v)) {
+    } else if !off && ours && saved.iter().any(still_silent) {
         saved.iter().map(|(name, value)| line((name, value))).collect()
     } else {
         EMPTY.into()
     }
 }
 
+/// Laedt CS2 die Datei beim Start? None, wenn sich das nicht feststellen laesst.
+/// Steam schreibt seine Datei mit Verzoegerung, spaetestens beim Beenden.
+pub fn loaded_at_start() -> Option<bool> {
+    let ours = |text: &str| text.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("opengamebar_music"));
+    if crate::gsi::folder().and_then(|f| std::fs::read_to_string(f.join("autoexec.cfg")).ok()).is_some_and(|t| ours(&t)) {
+        return Some(true);
+    }
+    let accounts = std::path::PathBuf::from(crate::platform::steam_path()?).join("userdata");
+    crate::cs2_keys::newest(&accounts, "config/localconfig.vdf").map(|t| ours(launch_options(&t)))
+}
+
+/// Die Startoptionen von CS2 (App 730) aus der Datei, in der Steam sie ablegt
+fn launch_options(vdf: &str) -> &str {
+    let (mut path, mut name): (Vec<&str>, &str) = (Vec::new(), "");
+    for line in vdf.lines().map(str::trim) {
+        match line {
+            "{" => path.push(name),
+            "}" => drop(path.pop()),
+            _ => {
+                let mut parts = line.strip_prefix('"').unwrap_or("").splitn(2, '"');
+                name = parts.next().unwrap_or("");
+                // unter "apps" stehen die Spiele; dieselbe Nummer gibt es auch in anderen Listen
+                if name.eq_ignore_ascii_case("LaunchOptions") && matches!(path[..], [.., apps, "730"] if apps.eq_ignore_ascii_case("apps")) {
+                    return parts.next().unwrap_or("").trim();
+                }
+            }
+        }
+    }
+    ""
+}
+
 /// Bringt die Datei auf den neuen Stand. `off` = Musikkits sollen beim naechsten Laden stumm sein.
 pub fn update(saved: &mut Volumes, off: bool) -> Result<(), String> {
     let folder = crate::gsi::folder().ok_or(crate::i18n::tr("CS2 was not found", "CS2 wurde nicht gefunden"))?;
     let current = read(&crate::cs2_keys::settings("cs2_machine_convars.vcfg"));
-    let text = plan(&current, saved, off);
     let path = folder.join(FILE);
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(&text) {
+    let old = std::fs::read_to_string(&path).ok();
+    let text = plan(&current, saved, off, old.as_ref().is_some_and(|t| t != EMPTY));
+    if old.as_deref() != Some(&text) {
         std::fs::write(path, text).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -77,21 +118,45 @@ mod tests {
     fn aus_und_wieder_zurueck() {
         let mut saved = Volumes::new();
         let loud = read(LOUD);
-        let off = plan(&loud, &mut saved, true);
+        let off = plan(&loud, &mut saved, true, false);
         assert!(off.contains("snd_mvp_volume \"0\"\n") && !off.contains("tensecond"));
         // CS2 hat die Nullen uebernommen und gespeichert
         let silent = loud.keys().map(|k| (k.clone(), "0.000000".to_string())).collect();
-        assert_eq!(plan(&silent, &mut saved, true), off);
-        assert!(plan(&silent, &mut saved, false).contains("snd_mvp_volume \"0.16\"\n"));
+        assert_eq!(plan(&silent, &mut saved, true, true), off);
+        assert!(plan(&silent, &mut saved, false, true).contains("snd_mvp_volume \"0.16\"\n"));
         // alles wieder hoerbar: eigene Aenderungen im Spiel nicht mehr ueberschreiben
-        assert_eq!(plan(&loud, &mut saved, false), EMPTY);
+        assert_eq!(plan(&loud, &mut saved, false, true), EMPTY);
     }
 
     #[test]
     fn wer_ohnehin_alles_stumm_hat_behaelt_das() {
         let mut saved = Volumes::new();
         let silent = Volumes::from([("snd_mvp_volume".into(), "0".into())]);
-        assert_eq!(plan(&silent, &mut saved, false), EMPTY);
-        assert_eq!(plan(&silent, &mut saved, true), EMPTY);
+        assert_eq!(plan(&silent, &mut saved, false, false), EMPTY);
+        assert_eq!(plan(&silent, &mut saved, true, false), EMPTY);
+    }
+
+    #[test]
+    fn one_volume_changed_in_game_keeps_the_others() {
+        let volumes = |mvp: &str, end: &str| Volumes::from([("snd_mvp_volume".to_string(), mvp.to_string()), ("snd_roundend_volume".to_string(), end.to_string())]);
+        let mut saved = Volumes::new();
+        plan(&volumes("0.16", "0.2"), &mut saved, true, false);
+        // alles stumm, dann stellt der Nutzer im Spiel nur die MVP-Musik an
+        plan(&volumes("0.5", "0"), &mut saved, true, true);
+        assert_eq!(saved, volumes("0.5", "0.2"));
+        let back = plan(&volumes("0.5", "0"), &mut saved, false, true);
+        assert!(back.contains("snd_mvp_volume \"0.5\"\n") && back.contains("snd_roundend_volume \"0.2\"\n"), "{back}");
+        // ohne uns stummgestellt ist sein Wunsch
+        assert_eq!(plan(&volumes("0.5", "0"), &mut saved, false, false), EMPTY);
+        assert_eq!(saved, volumes("0.5", "0"));
+    }
+
+    #[test]
+    fn finds_the_launch_options_of_cs2_only() {
+        let game = |id: &str, options: &str| format!("\t\"{id}\"\n\t{{\n\t\t\"LastPlayed\"\t\t\"1\"\n\t\t\"LaunchOptions\"\t\t\"{options}\"\n\t}}\n");
+        let file = |list: &str, games: &str| format!("\"{list}\"\n{{\n{games}}}\n");
+        assert_eq!(launch_options(&file("apps", &(game("570", "+exec opengamebar_music") + &game("730", "-novid +exec a")))), "\"-novid +exec a\"");
+        assert_eq!(launch_options(&file("other", &game("730", "+exec opengamebar_music"))), "");
+        assert_eq!(launch_options("\"apps\"\n{\n"), "");
     }
 }

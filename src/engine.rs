@@ -97,6 +97,8 @@ pub struct Live {
     pub alive: Option<bool>,
     pub situation: Situation,
     pub kits_error: Option<String>,
+    /// Musikkits sollen stumm sein, aber CS2 laedt unsere Datei beim Start nicht
+    pub kits_unloaded: bool,
     pub filter: filter::Status,
     pub cs2_ready: bool,
     pub port_busy: bool,
@@ -1029,8 +1031,10 @@ impl Engine {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
                     let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player));
+                    let unloaded = kits_off && result.is_ok() && cs2_music::loaded_at_start() == Some(false);
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();
+                    s.live.kits_unloaded = unloaded;
                     if kits != config.cs2_kits_saved {
                         s.config.cs2_kits_saved = kits;
                     }

@@ -100,14 +100,19 @@ Test-That 'quits cleanly while hidden' { $process.HasExited }
 Test-That 'without an error' { $process.ExitCode -eq 0 }
 
 # started with Windows: only the icon, no window
+$game = [Windows.Forms.Form]@{ FormBorderStyle = 'None'; WindowState = 'Maximized'; BackColor = 'White'; Text = 'Game' }
+$game.Show(); $game.Activate(); [Windows.Forms.Application]::DoEvents(); Start-Sleep 1
 $front = [Win]::GetForegroundWindow()
-$quiet = Start-Process $app -ArgumentList '--tray' -PassThru; $null = $quiet.Handle
+if ($front -ne $game.Handle) { "        note: the game window did not get the focus" }
+# without a console of its own, which would take the focus and only exists in this debug build
+$quiet = Start-Process $app -ArgumentList '--tray' -PassThru -NoNewWindow; $null = $quiet.Handle
 Test-That 'the tray icon is there after a quiet start' { (Get-Tray) -ne [IntPtr]::Zero }
-$seen = $false
-foreach ($i in 1..60) { if (Test-Shown (Get-Main)) { $seen = $true }; Start-Sleep -Milliseconds 100 }
+$seen = $false; $stolen = $false
+foreach ($i in 1..60) { if (Test-Shown (Get-Main)) { $seen = $true }; if ([Win]::GetForegroundWindow() -ne $front) { $stolen = $true }; [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
 Test-That 'and no window appears' { -not $seen }
 Test-That 'it is really hidden, not only invisible' { -not [Win]::IsWindowVisible((Get-Main)) }
-Test-That 'and the window in front stays in front' { [Win]::GetForegroundWindow() -eq $front }
+Test-That 'and the game keeps the focus all the time' { -not $stolen }
+$game.Close()
 [void][Win]::PostMessage((Get-Tray), 0x8001, 0, 0x202)
 Test-That 'a click on the icon opens it' { Test-Shown (Get-Main) }
 [void][Win]::PostMessage((Get-Tray), 0x10, 0, 0)

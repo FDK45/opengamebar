@@ -208,12 +208,14 @@ impl Ducked {
     /// Der Nutzer regelt selbst. Was er einstellt, gilt sofort und bleibt.
     /// Waehrend eine Regel wirkt, stellt er damit deren Staerke ein (Ergebnis: neue Prozent der
     /// Regel); danach ist es wieder so laut wie zuvor. Ohne Regel gilt es als normale Lautstaerke.
-    /// `goal`: Anteil, auf den es gerade zugeht.
-    pub fn user_set(&mut self, volume: f32, goal: f32, ruled: bool) -> Option<u8> {
+    /// `goal`: Anteil, auf den es gerade zugeht. `rule`: Anteil, den davon die Regel verlangt; der
+    /// Rest kommt vom Ausgleich, der ohnehin dazukommt und deshalb nicht in die Regel gehoert.
+    pub fn user_set(&mut self, volume: f32, goal: f32, rule: Option<f32>) -> Option<u8> {
         let aim = aim(self.volume(), (self.normal * goal).clamp(0.0, 1.0), volume);
-        self.normal = if ruled { self.normal.max(aim) } else { aim };
+        self.normal = if rule.is_some() { self.normal.max(aim) } else { aim };
         self.factor = if self.normal > 0.0 { volume / self.normal } else { 1.0 };
-        ruled.then(|| (aim / self.normal.max(0.01) * 100.0).round().clamp(5.0, 100.0) as u8)
+        let balance = goal.max(0.001) / rule?.max(0.001);
+        Some((aim / self.normal.max(0.01) / balance * 100.0).round().clamp(5.0, 100.0) as u8)
     }
 }
 
@@ -410,7 +412,7 @@ mod tests {
         (0..10).for_each(|_| d.step(0.5, 0.05));
         assert_eq!((d.factor, d.volume()), (0.5, 0.4));
         // waehrend die Regel wirkt, aendert man ihre Staerke, nicht die normale Lautstaerke
-        assert_eq!(d.user_set(0.2, 0.5, true), Some(25));
+        assert_eq!(d.user_set(0.2, 0.5, Some(0.5)), Some(25));
         assert!((d.normal - 0.8).abs() < 1e-6 && (d.volume() - 0.2).abs() < 1e-6);
         (0..20).for_each(|_| d.step(1.0, 0.05));
         assert!((d.volume() - 0.8).abs() < 1e-6);
@@ -440,18 +442,18 @@ mod tests {
     fn louder_stays_louder_while_a_rule_lowers_the_music() {
         // reported by a user: normal volume at 100 %, rule at 40 %, every step up jumped back
         let mut d = Ducked { normal: 1.0, factor: 0.4 };
-        assert_eq!(d.user_set(0.5, 0.4, true), Some(50));
+        assert_eq!(d.user_set(0.5, 0.4, Some(0.4)), Some(50));
         assert!((d.volume() - 0.5).abs() < 1e-6 && d.normal == 1.0);
         let mut d = Ducked { normal: 0.5, factor: 0.4 };
-        assert_eq!(d.user_set(0.9, 0.4, true), Some(100));
+        assert_eq!(d.user_set(0.9, 0.4, Some(0.4)), Some(100));
         assert!((d.volume() - 0.9).abs() < 1e-6, "even above the former normal volume");
         // the rule just ended and the volume is on its way back to 100 %
         let mut d = Ducked { normal: 1.0, factor: 0.6 };
-        assert_eq!(d.user_set(0.65, 1.0, false), None);
+        assert_eq!(d.user_set(0.65, 1.0, None), None);
         assert!((d.volume() - 0.65).abs() < 1e-6 && d.normal == 1.0);
-        d.user_set(0.3, 1.0, false);
+        d.user_set(0.3, 1.0, None);
         assert_eq!((d.normal, d.volume()), (0.3, 0.3));
-        d.user_set(0.0, 1.0, false);
+        d.user_set(0.0, 1.0, None);
         assert_eq!(d.volume(), 0.0);
     }
 
@@ -459,13 +461,13 @@ mod tests {
     fn a_key_during_a_fade_moves_the_goal_not_the_passing_volume() {
         // back in the round after watching: normal 50 %, rule 40 %, still at 90 %
         let mut d = Ducked { normal: 0.5, factor: 1.8 };
-        assert_eq!(d.user_set(0.85, 0.4, true), Some(40), "quieter must not raise the rule");
+        assert_eq!(d.user_set(0.85, 0.4, Some(0.4)), Some(40), "quieter must not raise the rule");
         assert!(d.normal == 0.5 && (d.volume() - 0.85).abs() < 1e-6);
-        assert_eq!(d.user_set(0.9, 0.4, true), Some(50), "louder: one step more than the rule");
+        assert_eq!(d.user_set(0.9, 0.4, Some(0.4)), Some(50), "louder: one step more than the rule");
         assert_eq!(d.normal, 0.5);
         // tabbed out while watching
         let mut d = Ducked { normal: 0.5, factor: 1.8 };
-        assert_eq!(d.user_set(0.85, 1.0, false), None);
+        assert_eq!(d.user_set(0.85, 1.0, None), None);
         assert_eq!(d.normal, 0.5);
         assert_eq!(aim(0.3, 1.0, 0.35), 1.0, "louder while fading up keeps full music");
         assert_eq!(aim(1.0, 1.0, 0.7), 0.7);
@@ -481,6 +483,15 @@ mod tests {
         assert!(!a.allows(at(7), false) && !a.allows(at(9), true) && !a.allows(at(11), false), "the conversation goes on");
         assert!(a.allows(at(12), false), "died");
         assert!(a.allows(at(40), true), "talking again much later");
+    }
+
+    #[test]
+    fn the_balance_does_not_end_up_in_the_rule() {
+        // Regel 20 %, der Ausgleich halbiert zusaetzlich: zu hoeren sind 10 %
+        let mut d = Ducked { normal: 1.0, factor: 0.1 };
+        assert_eq!(d.user_set(0.15, 0.1, Some(0.2)), Some(30), "louder must raise the rule");
+        let mut d = Ducked { normal: 1.0, factor: 0.1 };
+        assert_eq!(d.user_set(0.05, 0.1, Some(0.2)), Some(10));
     }
 
     #[test]

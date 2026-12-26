@@ -377,16 +377,17 @@ impl Engine {
         let game = rule_set(now, live.drunk);
         let names: &[&str] = if app == config.music_player { &[&app, MUSIC] } else { &[&app] };
         let full = full_music(config, now, live.drunk);
-        let ruled = (config.auto_mix || live.drunk) && mix(config.rules_for(game), now).iter().any(|(a, percent)| *percent > 0 && names.contains(&a.as_str()));
+        let mixed = if config.auto_mix || live.drunk { mix(config.rules_for(game), now) } else { BTreeMap::new() };
+        let rule = mixed.iter().filter(|(a, percent)| **percent > 0 && names.contains(&a.as_str())).map(|(_, percent)| *percent as f32 / 100.0).reduce(f32::min);
         let goal = self.goals.get(&app).copied().unwrap_or(ducked.factor);
         if full && app == config.music_player && ducked.normal > 0.01 {
             // gilt fuer das Zuschauen, in der Runde bleibt es wie zuvor
             config.music_watching_volume = rules::aim(ducked.volume(), (ducked.normal * goal).min(1.0), volume);
             ducked.factor = volume / ducked.normal;
             self.goals.insert(app, config.music_watching_volume / ducked.normal);
-        } else if let Some(percent) = ducked.user_set(volume, goal, ruled) {
+        } else if let Some(percent) = ducked.user_set(volume, goal, rule) {
             rules::retune(config.rules_for_mut(game), now, names, percent);
-            self.goals.insert(app, percent as f32 / 100.0);
+            self.goals.insert(app, percent as f32 / 100.0 * goal / rule.unwrap_or(goal).max(0.001));
         } else {
             self.goals.insert(app, 1.0);
         }

@@ -1,4 +1,4 @@
-//! Die Anzeige ueber dem Spiel: normale, durchklickbare Fenster. Nichts wird ins Spiel eingeschleust.
+//! The display on top of the game: normal, click-through windows. Nothing is injected into the game.
 use crate::config::{Config, Part, Show, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
 use crate::hearing::{Change, What};
@@ -17,20 +17,20 @@ pub const PREVIEW: Duration = Duration::from_secs(9);
 
 #[derive(Clone, PartialEq, Debug)]
 enum Row {
-    /// Symbol und seine Farbe, Titel, Zusatz
+    /// Icon and its colour, title, detail
     Text(Icon, Color32, String, String),
-    /// Programm und Lautstaerke, dazu der Grund, wenn die App selbst geregelt hat
+    /// Program and volume, plus the reason if the app changed it itself
     Volume(AppVolume, &'static str),
     Usage(Usage),
 }
 
-/// Zeilen mit ihrer Deckkraft: Kurze Meldungen kommen und gehen weich.
+/// Rows with their opacity: short notices fade in and out.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Content(Vec<(Row, f32)>);
 
 const FADE: f32 = 0.18;
 
-/// Deckkraft einer Meldung, die `age` Sekunden alt ist und `life` Sekunden bleibt
+/// Opacity of a notice that is `age` seconds old and stays for `life` seconds
 fn fade(age: f32, life: f32) -> f32 {
     (age / FADE).min((life - age) / FADE).clamp(0.0, 1.0)
 }
@@ -40,7 +40,7 @@ fn recent<T: Clone>(event: &Option<(T, Instant)>, millis: u64) -> Option<(T, f32
     event.as_ref().map(|(v, t)| (v, t.elapsed().as_secs_f32())).filter(|(_, age)| *age < life).map(|(v, age)| (v.clone(), fade(age, life).max(0.01)))
 }
 
-/// Wer spricht, steht vorn; der Name des Programms nur, wenn es um seinen Zustand geht.
+/// Whoever is talking comes first; the program's name only when it is about its state.
 fn teamspeak(link: &Link, always: bool) -> Option<Row> {
     let Link::Online(s) = link else {
         return (always && *link == Link::NoServer)
@@ -57,13 +57,13 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
     }
 }
 
-/// Steht der neue Zustand ohnehin in einer eigenen Zeile?
+/// Is the new state shown in a row of its own anyway?
 fn lasts(config: &Config, change: &Change, playing: bool) -> bool {
     let shown = |part| config.overlay_items.iter().any(|i| i.part == part && i.show != Show::Off && (playing || !part.only_in_game()));
     change.muted && change.apps.iter().all(|app| app == "TeamSpeak" && shown(Part::TeamSpeak) || app == "Discord" && shown(Part::Discord))
 }
 
-/// Kurz zeigen, was gerade stumm oder wieder laut geworden ist
+/// Briefly show what has just been muted or unmuted
 fn switched(change: Change) -> Row {
     let (icon, color, text) = match (change.what, change.muted) {
         (What::Mic, true) => (Icon::Muted, DARK.warning, tr("Mic off", "Mikro aus")),
@@ -74,10 +74,10 @@ fn switched(change: Change) -> Row {
     Row::Text(icon, color, change.apps.join(", "), text.into())
 }
 
-/// Was der Mix gerade von allein aendert: jedes Programm mit Namen und Ziel, der Grund einmal darunter
+/// What the mix is changing by itself: each program with name and target, the reason once below
 fn automatic(config: &Config, live: &Live, always: bool) -> Option<Vec<(Row, f32)>> {
     if recent(&live.volume_event, 2500).is_some() {
-        return None; // der Nutzer regelt selbst, das geht vor
+        return None; // the user is adjusting it, that takes priority
     }
     let ((apps, why), alpha) = recent(&live.mix_event, 3000)?;
     let last = apps.len().min(3) - 1;
@@ -109,7 +109,7 @@ impl Content {
                     };
                     (Row::Text(Icon::Sound, DARK.danger, title.into(), String::new()), (live.alarm / Alarm::START).clamp(0.01, 1.0))
                 }),
-                // still reicht nichts; wer spricht, sieht, dass er zu hoeren ist
+                // silence is not enough; whoever talks sees that they can be heard
                 Part::MicMuted if live.gate.is_some() => {
                     (live.gate == Some(true)).then(|| steady(Row::Text(Icon::Voice, DARK.accent, tr("Mic open", "Mikro offen").into(), String::new())))
                 }
@@ -118,7 +118,7 @@ impl Content {
                 Part::Volume => {
                     let player = || live.apps.iter().find(|a| a.app == config.music_player).cloned();
                     match recent(&live.volume_event, 2500) {
-                        // bleibt danach ohnehin stehen
+                        // stays afterwards anyway
                         Some((v, _)) if always && v.app == config.music_player => Some((Row::Volume(v, ""), 1.0)),
                         Some((v, alpha)) => Some((Row::Volume(v, ""), alpha)),
                         None => always.then(player).flatten().map(|v| steady(Row::Volume(v, ""))),
@@ -147,7 +147,7 @@ impl Content {
         Content(rows.collect())
     }
 
-    /// Beispielwerte fuer die Vorschau, in der eingestellten Auswahl und Reihenfolge
+    /// Sample values for the preview, with the configured selection and order
     pub fn sample(config: &Config) -> Self {
         let now = Instant::now();
         let track = Track { title: tr("Song title", "Songtitel").into(), artist: tr("Artist", "Künstler").into(), playing: true };
@@ -167,7 +167,7 @@ impl Content {
             toast: Some((tr("Screenshot saved", "Screenshot gespeichert").into(), now)),
             ..Live::default()
         };
-        // ein Standbild, also ohne Ein- und Ausblenden
+        // a still image, so no fading
         Content(Content::new(config, &live).0.into_iter().map(|(row, _)| (row, 1.0)).collect())
     }
 
@@ -175,7 +175,7 @@ impl Content {
         self.0.is_empty()
     }
 
-    /// So deckend wie die deutlichste Zeile
+    /// As opaque as the most visible row
     fn alpha(&self) -> f32 {
         self.0.iter().map(|(_, alpha)| *alpha).fold(0.0, f32::max)
     }
@@ -183,14 +183,14 @@ impl Content {
     pub fn show(&self, ui: &mut Ui, config: &Config) -> egui::Response {
         let scale = config.overlay_scale;
         let fill = Color32::from_rgba_unmultiplied(18, 18, 19, (config.overlay_opacity * 255.0) as u8);
-        // duenne helle Kante, damit die Flaeche auch auf dunklem Spielbild erkennbar bleibt
+        // thin light edge so the panel stays visible on a dark game picture
         let edge = Stroke::new(1.0, Color32::from_white_alpha(22));
         ui.multiply_opacity(self.alpha());
         let margin = Margin::symmetric((12.0 * scale) as i8, (10.0 * scale) as i8);
         let frame = Frame::new().fill(fill).stroke(edge).corner_radius(CornerRadius::same(6)).inner_margin(margin);
         frame
             .show(ui, |ui| {
-                // so breit wie noetig; nur ein Regler braucht die ganze Breite
+                // as wide as needed; only a slider needs the full width
                 let width = (WIDTH - 26.0) * scale;
                 ui.set_max_width(width);
                 if self.0.iter().any(|(row, _)| matches!(row, Row::Volume(..))) {
@@ -213,14 +213,14 @@ impl Content {
     fn row(&self, ui: &mut Ui, row: &Row, scale: f32) {
         let title = |ui: &mut Ui, text: &str| ui.add(egui::Label::new(bold(text, 14.5 * scale).color(DARK.text)).truncate());
         let small = |text: &str| RichText::new(text).size(12.5 * scale).color(DARK.weak);
-        // eine Spalte fuer die Symbole, alle Texte beginnen auf derselben Linie
+        // one column for the icons, all text starts on the same line
         ui.horizontal(|ui| match row {
             Row::Text(icon, color, text, detail) => {
                 icon.show(ui, 20.0 * scale, *color);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     if *icon == Icon::Notice || *icon == Icon::Camera {
-                        // Hinweise liest man nur einmal, die duerfen nicht abgeschnitten sein
+                        // hints are only read once, they must not be cut off
                         ui.add(egui::Label::new(bold(text, 14.5 * scale).color(DARK.text)).wrap());
                     } else {
                         title(ui, text);
@@ -265,7 +265,7 @@ impl Content {
     }
 }
 
-/// Ueber dem Spiel ohne Dateipfad: Er ist lang und verraet im Stream den Namen des Nutzers.
+/// No file path over the game: it is long and reveals the user's name on stream.
 fn notice(text: String) -> Row {
     let text = match text.split_once(": ") {
         Some((what, path)) if std::path::Path::new(path).is_absolute() => what.to_string(),
@@ -280,34 +280,34 @@ fn recording(time: Duration) -> Row {
     Row::Text(Icon::Record, DARK.danger, format!("{:02}:{:02}", seconds / 60, seconds % 60), String::new())
 }
 
-// ---------------------------------------------------------------- Warnung
+// ---------------------------------------------------------------- Warning
 
-/// Wie das Leuchten in einem Moment aussieht.
+/// What the glow looks like at one moment.
 #[derive(Debug, PartialEq, Clone, Copy)]
 struct Glow {
-    /// Anteil der halben Bildschirmhoehe, bis zu dem der Rand reicht
+    /// Share of half the screen height that the edge reaches
     reach: f32,
     edge: f32,
     center: f32,
 }
 
-/// `level` waechst von 0 auf 1, je laenger man zu laut ist: erst ein schmaler Rand, zuletzt der
-/// ganze Bildschirm. Es pulsiert mit weniger als einem Impuls je Sekunde; schnelles Blitzen kann
-/// Anfaelle ausloesen.
+/// `level` grows from 0 to 1 the longer you are too loud: a thin edge first, finally the
+/// whole screen. It pulses less than once a second; fast flashing can
+/// trigger seizures.
 fn glow(level: f32, strength: f32, time: f32) -> Glow {
     let pulse = 0.5 - 0.5 * (time * std::f32::consts::TAU / 1.1).cos();
-    // am Ende klingt es aus, statt zu verschwinden
+    // at the end it fades out instead of vanishing
     let edge = strength * (0.55 + 0.4 * level) * pulse * (level / Alarm::START).min(1.0);
     Glow { reach: 0.10 + 0.90 * level, edge, center: edge * 0.5 * ((level - 0.6) / 0.4).clamp(0.0, 1.0) }
 }
 
-/// Ablauf der Vorschau: sieben Sekunden zu laut, danach ruhig
+/// Timeline of the preview: seven seconds too loud, then quiet
 fn preview_level(time: f32) -> f32 {
     if time < 7.0 { (time / 6.0).clamp(0.08, 1.0) } else { (1.0 - (time - 7.0) / 1.5).max(0.0) }
 }
 
-/// Wie stark es an einer Stelle leuchtet: 1 am Rand, 0 ab `reach` davon entfernt. In den Ecken
-/// gehen beide Raender ineinander ueber, ohne Naht.
+/// How strongly a point glows: 1 at the edge, 0 from `reach` away from it. In the corners
+/// both edges blend into each other without a seam.
 fn falloff(x: f32, y: f32, reach: f32) -> f32 {
     let near = |distance: f32| (1.0 - distance / reach).clamp(0.0, 1.0).powi(2);
     1.0 - (1.0 - near(x)) * (1.0 - near(y))
@@ -318,7 +318,7 @@ fn paint_glow(ui: &Ui, g: Glow) {
     let area = ui.max_rect();
     let half = area.size() / 2.0;
     let reach = half.x.min(half.y) * g.reach;
-    // Linien liegen dort dicht, wo sich etwas aendert
+    // lines are dense where something changes
     let lines = |size: f32| -> Vec<f32> {
         let side = (0..=STEPS).map(|i| reach * i as f32 / STEPS as f32);
         side.clone().chain(side.rev().map(|d| size - d)).collect()
@@ -342,7 +342,7 @@ fn paint_glow(ui: &Ui, g: Glow) {
     ui.painter().add(mesh);
 }
 
-// ---------------------------------------------------------------- Fenster
+// ---------------------------------------------------------------- Windows
 
 const OVERLAY: &str = "OpenGameBar Overlay";
 const GLOW: &str = "OpenGameBar Warning";
@@ -361,17 +361,17 @@ fn window(title: &str, rect: Rect) -> ViewportBuilder {
         .with_active(false)
         .with_resizable(false)
         .with_window_type(egui::X11WindowType::Notification)
-        // am Fenstermanager vorbei: das Overlay kann dem Spiel nie den Fokus nehmen (nur X11)
+        // bypass the window manager: the overlay can never take focus from the game (X11 only)
         .with_override_redirect(true)
 }
 
-/// Auf hohen Bildschirmen waechst das Overlay mit, auch wenn das System nicht vergroessert.
+/// On high screens the overlay grows too, even if the system does not scale.
 fn grow(height: f32, dpi: f32) -> f32 {
     (height / 1200.0 / dpi).clamp(1.0, 2.5)
 }
 
-/// Lage des Overlays in echten Pixeln. Es passt immer ganz auf den Bildschirm.
-/// Gibt zusaetzlich zurueck, wie stark der Inhalt dafuer verkleinert werden muss.
+/// Position of the overlay in physical pixels. It always fits entirely on the screen.
+/// Also returns how much the content has to shrink for that.
 fn place(screen: Rect, dpi: f32, config: &Config) -> (Rect, f32) {
     let margin = (config.overlay_margin * dpi).min(screen.width().min(screen.height()) / 8.0);
     let space = screen.shrink(margin);
@@ -384,8 +384,8 @@ fn place(screen: Rect, dpi: f32, config: &Config) -> (Rect, f32) {
     (Rect::from_min_size(position, size), shrink)
 }
 
-/// Auf einem Bildschirm mit anderer Skalierung stimmt die Groesse nach dem Oeffnen nicht;
-/// hier wird sie anhand der tatsaechlichen Skalierung einmal nachgezogen.
+/// On a screen with different scaling the size is wrong after opening;
+/// here it is corrected once using the actual scaling.
 fn fit(ui: &Ui, pixels: Rect, assumed: f32) {
     let ctx = ui.ctx();
     let dpi = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(assumed);
@@ -399,16 +399,16 @@ fn fit(ui: &Ui, pixels: Rect, assumed: f32) {
     }
 }
 
-/// Die Fenster gibt es nur, solange etwas zu sehen ist; sonst kosten sie im Spiel nichts.
-/// Windows spielt fuer jedes neue Fenster eine Animation ab, mitten im Spiel. Darum bleiben die
-/// Fenster dort bestehen und werden nur verhuellt; unter X11 gibt es die Animation nicht.
+/// The windows only exist while there is something to see; otherwise they cost nothing in game.
+/// Windows plays an animation for every new window, in the middle of the game. So the
+/// windows stay there and are only cloaked; X11 has no such animation.
 const KEEP: bool = cfg!(windows);
-/// So lange bleibt der Leuchtrand bereit, nachdem er zuletzt gebraucht wurde
+/// How long the glow stays ready after it was last needed
 const GLOW_KEEPS: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 struct Stage {
-    /// Beginn; die Animation des neuen Fensters laeuft ab, solange noch nichts darin steht
+    /// Start; the new window's animation runs while there is nothing in it yet
     born: Instant,
     shown: bool,
 }
@@ -417,12 +417,12 @@ fn stage(id: ViewportId) -> egui::Id {
     egui::Id::unique("stage").with(id)
 }
 
-/// Lage und Skalierungen, fuer die das Fenster zuletzt eingepasst wurde
+/// Position and scalings the window was last fitted for
 fn fitted(id: ViewportId) -> egui::Id {
     egui::Id::unique("fitted").with(id)
 }
 
-/// Das Fenster gibt es nicht mehr; das naechste mit diesem Namen beginnt von vorn
+/// The window is gone; the next one with this name starts from scratch
 fn forget(ctx: &egui::Context, id: ViewportId) {
     ctx.data_mut(|d| {
         d.remove::<Stage>(stage(id));
@@ -430,7 +430,7 @@ fn forget(ctx: &egui::Context, id: ViewportId) {
     });
 }
 
-/// Am Ende eines Bildes: enthuellt das Fenster, sobald etwas darin steht. false = noch nichts zeichnen
+/// At the end of a frame: uncloaks the window once there is something in it. false = draw nothing yet
 fn on_stage(ctx: &egui::Context, title: &str, wanted: bool) -> bool {
     if !KEEP {
         return wanted;
@@ -453,8 +453,8 @@ fn on_stage(ctx: &egui::Context, title: &str, wanted: bool) -> bool {
     wanted && ready
 }
 
-/// Verhuellt ein Fenster, das gerade nicht gebraucht wird. Vorher zeichnet es einmal leer, damit
-/// beim naechsten Mal kein altes Bild aufblitzt.
+/// Cloaks a window that is not needed right now. It draws once empty first, so that
+/// no old picture flashes up next time.
 fn rest(ctx: &egui::Context, id: ViewportId, title: &str) {
     let (key, cleared) = (stage(id), egui::Id::unique("cleared").with(id));
     let Some(now) = ctx.data(|d| d.get_temp::<Stage>(key)).filter(|s| s.shown) else { return };
@@ -488,7 +488,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
         forget(ctx, id);
     }
     let missing = overlay_stays && KEEP && ctx.data(|d| d.get_temp::<Stage>(stage(id))).is_none();
-    // Ist das Hauptfenster minimiert oder im Infobereich, zeichnet eframe sonst auch keine anderen Fenster.
+    // If the main window is minimised or in the tray, eframe would not draw other windows either.
     if (glowing || visible || missing) && ctx.input(|i| i.viewport().visible()) == Some(false) {
         ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
     }
@@ -507,13 +507,13 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
         if screens.is_empty() {
             screens.push([x, y, w, h]);
         }
-        // ein Bildschirm kann ausgehen und wiederkommen
+        // a screen can turn off and come back
         (screens.len()..16).for_each(|i| forget(ctx, ViewportId::from_hash_of(("glow", i))));
         for (i, [x, y, w, h]) in screens.into_iter().enumerate().take(16) {
-            // ein Pixel weniger, damit Windows es nicht als Vollbild behandelt
+            // one pixel less so Windows does not treat it as full screen
             let pixels = Rect::from_min_size(pos2(x, y), vec2(w, h - 1.0));
             let state = state.clone();
-            // jedes Fenster braucht seinen eigenen Titel, daran erkennt es `no_frame`
+            // each window needs its own title, `no_frame` recognises it by that
             let title = if i == 0 { GLOW.to_string() } else { format!("{GLOW} {}", i + 1) };
             let id = ViewportId::from_hash_of(("glow", i));
             if glowing {
@@ -552,7 +552,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
         if !visible {
             rest(ctx, id, OVERLAY);
         }
-        // das Fenster zeichnet nur auf Anforderung; ohne sie bliebe alter Inhalt stehen
+        // the window only draws on request; without it, old content would stay
         let last = egui::Id::unique("overlay content");
         let now = (content.clone(), pixels, config.overlay_opacity);
         if ctx.data(|d| d.get_temp::<(Content, Rect, f32)>(last)).as_ref() != Some(&now) {
@@ -569,7 +569,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
                 return;
             }
             ui.with_layout(Layout::top_down(align), |ui| {
-                // unten am Bildschirm: um die Hoehe von eben nach unten schieben
+                // bottom of the screen: push down by the previous height
                 let known = egui::Id::unique("overlay height");
                 let height = ui.ctx().data(|d| d.get_temp::<f32>(known)).unwrap_or(0.0);
                 if bottom {
@@ -579,7 +579,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>) {
                 let now = content.show(ui, &config).rect.height();
                 if (now - height).abs() > 0.5 {
                     ui.ctx().data_mut(|d| d.insert_temp(known, now));
-                    // dieses Bild stuende falsch, gleich noch einmal zeichnen statt es zu zeigen
+                    // this frame would be wrong, draw again right away instead of showing it
                     ui.ctx().request_discard("overlay height");
                     ui.ctx().request_repaint();
                 }
@@ -593,13 +593,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn waechst_mit_dem_bildschirm() {
+    fn grows_with_the_screen() {
         assert_eq!([grow(1080.0, 1.0), grow(720.0, 1.0), grow(2160.0, 1.8)], [1.0; 3]);
         assert!((grow(2160.0, 1.0) - 1.8).abs() < 0.01 && grow(1440.0, 1.0) > 1.15);
     }
 
     #[test]
-    fn overlay_passt_auf_jeden_bildschirm() {
+    fn overlay_fits_every_screen() {
         let screens = [
             (0.0, 0.0, 1280.0, 720.0),
             (0.0, 0.0, 1024.0, 768.0),
@@ -611,7 +611,7 @@ mod tests {
             (0.0, 0.0, 3440.0, 1440.0),
             (0.0, 0.0, 5120.0, 1440.0),
             (0.0, 0.0, 3840.0, 2160.0),
-            // zweiter Bildschirm links, darueber, hochkant, Steam Deck
+            // second screen to the left, above, portrait, Steam Deck
             (-1920.0, 0.0, 1920.0, 1080.0),
             (0.0, -1440.0, 2560.0, 1440.0),
             (2560.0, -300.0, 1080.0, 1920.0),
@@ -626,7 +626,7 @@ mod tests {
                         let (r, shrink) = place(screen, dpi, &config);
                         assert!(screen.expand(0.01).contains_rect(r), "{w}x{h} {dpi} {anchor}: {r:?}");
                         assert!(r.width() > 100.0 && r.height() > 100.0 && shrink > 0.3);
-                        // sitzt auf der richtigen Seite
+                        // sits on the correct side
                         assert_eq!(anchor >= 3, r.center().y > screen.center().y + 0.5 || (anchor >= 3 && (r.center().y - screen.center().y).abs() < 1.0));
                     }
                 }
@@ -635,19 +635,19 @@ mod tests {
     }
 
     #[test]
-    fn warnung_beginnt_schmal_und_fuellt_am_ende_den_bildschirm() {
+    fn warning_starts_thin_and_ends_filling_the_screen() {
         let peak = |level| (0..110).map(|i| glow(level, 1.0, i as f32 / 100.0)).max_by(|a, b| a.edge.total_cmp(&b.edge)).unwrap();
         let (start, middle, end) = (peak(0.08), peak(0.5), peak(1.0));
         assert!(start.reach < 0.2 && start.center == 0.0);
         assert!(start.reach < middle.reach && middle.reach < end.reach && start.edge < end.edge);
         assert!(end.reach >= 1.0 && end.center > 0.3);
-        // man sieht das Spiel immer noch
+        // the game is still visible
         assert!(end.center < 0.6 && end.edge < 1.0);
     }
 
     #[test]
     fn the_glow_has_no_seams_and_fades_out() {
-        // entlang der Diagonale und quer dazu nirgends ein Sprung
+        // no jump anywhere along the diagonal or across it
         for i in 0..200 {
             let d = i as f32 / 100.0;
             let step = (falloff(d, d, 1.0) - falloff(d + 0.01, d + 0.01, 1.0)).abs().max((falloff(d, 0.5, 1.0) - falloff(d + 0.01, 0.5, 1.0)).abs());
@@ -678,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn warnung_blitzt_nie_schneller_als_einmal_je_sekunde() {
+    fn warning_never_flashes_faster_than_once_a_second() {
         let values: Vec<f32> = (0..1000).map(|i| glow(1.0, 1.0, i as f32 / 100.0).edge).collect();
         let peaks = values.windows(3).filter(|w| w[1] > w[0] && w[1] >= w[2]).count();
         assert!((5..=10).contains(&peaks), "{peaks} in 10 s");
@@ -698,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn auswahl_und_reihenfolge_bestimmen_den_inhalt() {
+    fn selection_and_order_decide_the_content() {
         crate::i18n::set("en");
         let mut config = Config::default();
         assert!(Content::new(&config, &Live::default()).is_empty());
@@ -717,7 +717,7 @@ mod tests {
         let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
         live.mix_event = Some(((vec![app("spotify", 0.4), app("cs2", 0.45)], "why"), Instant::now()));
         assert_eq!(rows(&live), [Row::Volume(app("spotify", 0.4), ""), Row::Volume(app("cs2", 0.45), "why")]);
-        // wer selbst regelt, sieht nur das
+        // whoever adjusts it themselves sees only that
         live.volume_event = Some((app("discord", 0.7), Instant::now()));
         assert_eq!(rows(&live), [Row::Volume(app("discord", 0.7), "")]);
         live.volume_event = None;
@@ -739,7 +739,7 @@ mod tests {
         assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Voice, _, app, _)] if app == "Discord"));
         live.mute_event = Some((on, long_ago(2_600)));
         assert!(rows(&live).is_empty(), "and then it is gone");
-        // Mikrofon oeffnet beim Sprechen
+        // microphone opens when talking
         live.muted_apps = vec!["Discord".into()];
         live.gate = Some(false);
         assert!(rows(&live).is_empty());
@@ -747,17 +747,17 @@ mod tests {
         live.gate = Some(true);
         assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Voice, ..)]));
         live.gate = None;
-        // die Zeile von TeamSpeak zeigt es schon
+        // the TeamSpeak row already shows it
         live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
         live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
         assert_eq!(rows(&live).len(), 1);
-        // auf dem Desktop fehlt sie, also kommt die kurze Meldung
+        // it is missing on the desktop, so the short notice appears
         live.situation.in_game = false;
         assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Muted, ..)]));
     }
 
     #[test]
-    fn teamspeak_nur_wenn_es_etwas_gibt() {
+    fn teamspeak_only_when_there_is_something() {
         let online = |mic_muted, talking: &[&str]| {
             Link::Online(Status { mic_muted, sound_muted: false, i_talk: false, alone: false, talking: talking.iter().map(|s| s.to_string()).collect() })
         };

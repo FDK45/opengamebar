@@ -1,5 +1,5 @@
-//! Rauschfilter fuers eigene Mikrofon: Mikrofon -> RNNoise -> virtuelles Mikrofon.
-//! Nur das Mikrofon laeuft hier durch, nie der Ton von Spielen oder Musik. Alles bleibt auf dem Rechner.
+//! Noise filter for the user's microphone: microphone -> RNNoise -> virtual microphone.
+//! Only the microphone passes through here, never game or music audio. Everything stays on this computer.
 use crate::i18n::tr;
 use crate::voice::is_whistle;
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -10,25 +10,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const RATE: u32 = 48_000;
 const FRAME: usize = DenoiseState::FRAME_SIZE; // 10 ms
-/// So viele Bloecke wartet der Ton, damit der Anfang eines Pfiffs noch wegfaellt
+/// The audio waits this many blocks so the start of a whistle can still be removed
 const DELAY: usize = 3;
 
-/// Ab dieser Wahrscheinlichkeit gilt ein Block als Stimme
+/// From this probability on a block counts as voice
 const VOICE: f32 = 0.6;
-/// Nachlauf nach dem letzten Wort, 300 ms
+/// Run-on after the last word, 300 ms
 const HOLD: usize = 30;
 const PAUSE: f32 = 0.03;
 
-/// Nimmt Ton mit beliebiger Abtastrate und liefert gereinigten Ton mit 48 kHz.
+/// Takes audio at any sample rate and returns cleaned audio at 48 kHz.
 pub struct Cleaner {
     model: Box<DenoiseState<'static>>,
     resample: Resampler,
     input: Vec<f32>,
-    /// letzte 50 ms fuer die Pfeif-Erkennung
+    /// last 50 ms for whistle detection
     recent: VecDeque<f32>,
     delayed: VecDeque<[f32; FRAME]>,
     whistling: usize,
-    /// Bloecke, die nach der letzten Stimme noch offen bleiben
+    /// Blocks that stay open after the last voice
     open: usize,
     gain: f32,
 }
@@ -55,21 +55,21 @@ impl Cleaner {
             while self.recent.len() > 5 * FRAME {
                 self.recent.pop_front();
             }
-            // das Modell erwartet Werte wie bei 16-Bit-Ton
+            // the model expects values like 16-bit audio
             let scaled: Vec<f32> = raw.iter().map(|s| s.clamp(-1.0, 1.0) * 32767.0).collect();
             let mut clean = [0.0; FRAME];
             let voice = self.model.process_frame(&mut clean, &scaled);
             self.open = if voice > VOICE { DELAY + HOLD } else { self.open.saturating_sub(1) };
             self.delayed.push_back(clean.map(|s| (s / 32767.0).clamp(-1.0, 1.0)));
 
-            // Pfiffe klingen fuer das Modell aehnlich wie Stimme, deshalb eigene Erkennung
+            // to the model, whistles sound similar to voice, hence a separate detection
             let (a, b) = self.recent.as_slices();
             let window = [a, b].concat();
             let tail = &window[window.len().saturating_sub(3 * FRAME)..];
             self.whistling = if is_whistle(tail, RATE) { DELAY + 4 } else { self.whistling.saturating_sub(1) };
             if self.delayed.len() > DELAY {
                 let mut frame = self.delayed.pop_front().unwrap_or([0.0; FRAME]);
-                // in Sprechpausen fast still, aber nicht tot: das klingt natuerlicher
+                // almost silent in pauses, but not dead: that sounds more natural
                 let target = if self.whistling > 0 {
                     0.0
                 } else if self.open > 0 {
@@ -79,7 +79,7 @@ impl Cleaner {
                 };
                 let (from, step) = (self.gain, (target - self.gain) / FRAME as f32);
                 for (i, s) in frame.iter_mut().enumerate() {
-                    *s *= from + step * i as f32; // weich, damit nichts knackt
+                    *s *= from + step * i as f32; // smooth, so nothing clicks
                 }
                 self.gain = target;
                 out(&frame);
@@ -88,7 +88,7 @@ impl Cleaner {
     }
 }
 
-/// Lineare Umrechnung der Abtastrate; fuer Sprache reicht das.
+/// Linear sample rate conversion; good enough for speech.
 pub struct Resampler {
     step: f64,
     position: f64,
@@ -102,7 +102,7 @@ impl Resampler {
 
     pub fn push(&mut self, samples: &[f32], out: &mut Vec<f32>) {
         for &s in samples {
-            // position: Abstand des naechsten Ausgabewerts vom vorigen Eingabewert
+            // position: distance of the next output value from the previous input value
             while self.position <= 1.0 {
                 out.push(self.last + (s - self.last) * self.position as f32);
                 self.position += self.step;
@@ -117,13 +117,13 @@ impl Resampler {
 pub enum Status {
     #[default]
     Off,
-    /// Es gibt noch kein virtuelles Mikrofon (nur Windows)
+    /// There is no virtual microphone yet (Windows only)
     NeedsCable,
     Running,
     Failed(String),
 }
 
-/// Name, unter dem andere Programme das gefilterte Mikrofon sehen
+/// Name under which other programs see the filtered microphone
 pub const OUTPUT_NAME: &str = if cfg!(target_os = "linux") { "OpenGameBar Microphone" } else { "CABLE Output" };
 
 fn is_virtual(name: &str) -> bool {
@@ -131,8 +131,8 @@ fn is_virtual(name: &str) -> bool {
     ["cable", "voicemeeter", "opengamebar"].iter().any(|v| name.contains(v))
 }
 
-/// Das gewuenschte Mikrofon, sonst das Standardgeraet, aber nie das virtuelle: sonst hoert der
-/// Filter sich selbst. Manche Installationen machen das Kabel ungefragt zum Standard.
+/// The wanted microphone, else the default device, but never the virtual one: otherwise the
+/// filter hears itself. Some installations make the cable the default unasked.
 fn pick(names: &[String], default: Option<usize>, wanted: &str) -> Option<usize> {
     let real = |i: &usize| !is_virtual(&names[*i]);
     names.iter().position(|n| n == wanted).filter(real).or(default.filter(real)).or((0..names.len()).find(real))
@@ -142,10 +142,10 @@ fn name(device: &cpal::Device) -> String {
     device.description().map(|d| d.name().to_string()).unwrap_or_default()
 }
 
-/// Echte Mikrofone zur Auswahl
+/// Real microphones to choose from
 pub fn microphones() -> Vec<String> {
     #[cfg(target_os = "linux")]
-    return Vec::new(); // unter Linux gilt das Standardmikrofon des Systems
+    return Vec::new(); // on Linux the system's default microphone is used
     #[cfg(not(target_os = "linux"))]
     cpal::default_host().input_devices().map(|d| d.map(|d| name(&d)).filter(|n| !n.is_empty() && !is_virtual(n)).collect()).unwrap_or_default()
 }
@@ -163,7 +163,7 @@ pub fn microphone(wanted: &str) -> Result<cpal::Device, String> {
     pick(&names, default, wanted).map(|i| devices.swap_remove(i)).ok_or_else(none)
 }
 
-/// Laeuft, solange er gehalten wird.
+/// Runs as long as it is held.
 pub struct Filter {
     lost: Arc<AtomicBool>,
     _parts: io::Parts,
@@ -175,13 +175,13 @@ impl Filter {
         Ok(Filter { _parts: io::start(input, lost.clone())?, lost })
     }
 
-    /// Ein Geraet ist weggefallen, der Filter muss neu gestartet werden.
+    /// A device is gone, the filter has to be restarted.
     pub fn lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
     }
 }
 
-/// Verbindet zwei Geraete, deren Uhren nie ganz gleich laufen.
+/// Connects two devices whose clocks never run exactly alike.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 struct Buffer {
     queue: VecDeque<f32>,
@@ -197,20 +197,20 @@ impl Buffer {
 
     fn push(&mut self, samples: &[f32]) {
         self.queue.extend(samples);
-        // ueber 100 ms Rueckstand: auf 30 ms kuerzen
+        // more than 100 ms behind: cut down to 30 ms
         if self.queue.len() > self.rate / 10 {
             self.queue.drain(..self.queue.len() - self.rate * 3 / 100);
         }
     }
 
     fn next(&mut self) -> f32 {
-        // nach einer Luecke erst wieder 20 ms sammeln
+        // after a gap, collect 20 ms again first
         self.ready = if self.ready { !self.queue.is_empty() } else { self.queue.len() >= self.rate / 50 };
         if self.ready { self.queue.pop_front().unwrap_or(0.0) } else { 0.0 }
     }
 }
 
-/// Windows: ueber ein virtuelles Audiokabel, zum Beispiel VB-CABLE
+/// Windows: through a virtual audio cable, for example VB-CABLE
 #[cfg(not(target_os = "linux"))]
 mod io {
     use super::*;
@@ -270,7 +270,7 @@ mod io {
     }
 }
 
-/// Linux: PulseAudio und PipeWire koennen selbst ein virtuelles Mikrofon anlegen
+/// Linux: PulseAudio and PipeWire can create a virtual microphone themselves
 #[cfg(target_os = "linux")]
 mod io {
     use super::*;
@@ -297,7 +297,7 @@ mod io {
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
-    /// Auch Reste eines Absturzes entfernen
+    /// Also remove leftovers of a crash
     fn unload() {
         for line in pactl(&["list", "short", "modules"]).unwrap_or_default().lines().filter(|l| l.contains(SOURCE)) {
             pactl(&["unload-module", line.split_whitespace().next().unwrap_or_default()]);
@@ -326,7 +326,7 @@ mod io {
             "source_properties=\"device.description='OpenGameBar Microphone'\"",
         ])
         .ok_or_else(|| failed(tr("The virtual microphone could not be created", "Das virtuelle Mikrofon ließ sich nicht anlegen").into()))?;
-        // nicht blockieren: hoert niemand zu, faellt der Ton einfach weg (0o4000 = O_NONBLOCK)
+        // do not block: if nobody is listening, the audio is just dropped (0o4000 = O_NONBLOCK)
         let mut pipe = std::fs::OpenOptions::new().write(true).custom_flags(0o4000).open(&pipe).map_err(|e| failed(e.to_string()))?;
         let mut recorder = Command::new("parec")
             .args(["--raw", "--format=float32le", "--rate=48000", "--channels=1", "--latency-msec=20", "--client-name=OpenGameBar"])
@@ -335,7 +335,7 @@ mod io {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| failed(format!("parec: {e}")))?;
-        let mut sound = recorder.stdout.take().expect("stdout ist umgeleitet");
+        let mut sound = recorder.stdout.take().expect("stdout is piped");
         std::thread::spawn(move || {
             let mut cleaner = Cleaner::new(RATE);
             let mut bytes = [0_u8; FRAME * 4];
@@ -405,18 +405,18 @@ mod tests {
     }
 
     #[test]
-    fn geraeusche_verschwinden() {
+    fn noises_disappear() {
         for (name, sound) in sounds() {
             let out = clean(&sound, RATE);
-            // die erste halbe Sekunde lernt das Modell das Geraeusch
+            // during the first half second the model learns the noise
             let gain = db(&out[24_000..]) - db(&sound[24_000..]);
             assert!(gain < -25.0, "{name}: {gain:.1} dB");
         }
     }
 
-    /// Mit einer echten Sprachdatei (WAV, 48 kHz, 16 Bit, mono) in OPENGAMEBAR_SPEECH
+    /// With a real speech file (WAV, 48 kHz, 16 bit, mono) in OPENGAMEBAR_SPEECH
     #[test]
-    fn stimme_bleibt_erhalten() {
+    fn voice_is_preserved() {
         let Ok(path) = std::env::var("OPENGAMEBAR_SPEECH") else { return };
         let data = std::fs::read(path).unwrap();
         let speech: Vec<f32> = data[44..].as_chunks().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.0).collect();
@@ -425,24 +425,24 @@ mod tests {
     }
 
     #[test]
-    fn nimmt_nie_das_eigene_kabel_als_mikrofon() {
+    fn never_picks_its_own_cable_as_microphone() {
         let names = ["CABLE Output (VB-Audio Virtual Cable)", "Headset", "Webcam"].map(String::from);
-        assert_eq!(pick(&names, Some(0), ""), Some(1)); // das Kabel hat sich zum Standard gemacht
+        assert_eq!(pick(&names, Some(0), ""), Some(1)); // the cable has made itself the default
         assert_eq!(pick(&names, Some(2), ""), Some(2));
         assert_eq!(pick(&names, Some(2), "Headset"), Some(1));
-        assert_eq!(pick(&names, Some(2), "abgezogen"), Some(2));
+        assert_eq!(pick(&names, Some(2), "unplugged"), Some(2));
         assert_eq!(pick(&names, Some(2), "CABLE Output (VB-Audio Virtual Cable)"), Some(2));
         assert_eq!(pick(&names[..1], Some(0), ""), None);
     }
 
     #[test]
-    fn puffer_gleicht_verschiedene_uhren_aus() {
+    fn buffer_compensates_for_different_clocks() {
         let mut b = Buffer::new(48_000);
-        assert_eq!(b.next(), 0.0); // erst sammeln
+        assert_eq!(b.next(), 0.0); // collect first
         b.push(&[0.5; 960]);
         assert_eq!(b.next(), 0.5);
         b.push(&[0.5; 48_000]);
-        assert!(b.queue.len() <= 4800, "Verzoegerung waechst nicht");
+        assert!(b.queue.len() <= 4800, "the delay does not grow");
         while !b.queue.is_empty() {
             b.next();
         }
@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn abtastrate_wird_umgerechnet() {
+    fn sample_rate_is_converted() {
         for rate in [16_000, 44_100, 48_000, 96_000] {
             let input: Vec<f32> = (0..rate).map(|i| (TAU * 440.0 * i as f32 / rate as f32).sin()).collect();
             let mut out = Vec::new();

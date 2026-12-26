@@ -1,4 +1,4 @@
-//! Alles Betriebssystem-Spezifische hinter einer gemeinsamen Schnittstelle.
+//! Everything OS-specific behind a common interface.
 #[cfg(windows)]
 mod recorder;
 #[cfg(windows)]
@@ -16,13 +16,13 @@ mod other;
 #[cfg(not(any(windows, target_os = "linux")))]
 pub use self::other::*;
 
-/// Ein Lautstaerke-Tastendruck, den Windows nicht bekommt.
+/// A volume key press that Windows does not get.
 pub struct Native {
     pub key: u32,
     pub mods: u8,
 }
 
-/// Auslastung in Prozent
+/// Usage in percent
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct Usage {
     pub cpu: f32,
@@ -32,8 +32,8 @@ pub struct Usage {
 
 pub const ICON_SIZE: usize = 32;
 
-/// Das Zeichen: ein Balken, der zugleich ein Gamepad ist. Links, oben, rechts, unten, Radius
-/// auf einem Feld von 32 x 32; orange, dunkel, orange im Wechsel. Dasselbe steht in `docs/logo.svg`.
+/// The mark: a bar that is also a gamepad. Left, top, right, bottom, radius
+/// on a 32 x 32 grid; orange, dark, orange in turn. The same is in `docs/logo.svg`.
 pub const MARK: [(f32, f32, f32, f32, f32, [u8; 3]); 6] = [
     (0.0, 0.0, 32.0, 32.0, 7.0, ORANGE),
     (3.5, 9.0, 28.5, 23.0, 7.0, INK),
@@ -45,7 +45,7 @@ pub const MARK: [(f32, f32, f32, f32, f32, [u8; 3]); 6] = [
 const ORANGE: [u8; 3] = [242, 122, 53];
 const INK: [u8; 3] = [31, 31, 33];
 
-/// Das Programmsymbol als RGBA, mit geglaetteten Kanten
+/// The program icon as RGBA, with smoothed edges
 pub fn icon() -> Vec<u8> {
     let color = |x: f32, y: f32| {
         MARK.iter().rev().find(|(left, top, right, bottom, r, _)| {

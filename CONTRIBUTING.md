@@ -29,7 +29,7 @@ The linter decides, not taste: `cargo fmt` for layout, `cargo clippy` for everyt
 - **Nothing about one game outside its adapter.** See below.
 - **Leave everything as you found it.** Whoever changes a volume or mutes a microphone stores the old state first, so that a crash can be undone at the next start.
 - **Few dependencies.** Say in the pull request why a new one is worth it. Its licence must fit MIT.
-- **Short comments that say why.** New comments and test names are in English. Older ones are in German; translate them when you touch them.
+- **Code is in English:** names, comments, test names and messages. Keep comments short and say why.
 - **Every text in English and German**, with `tr("…", "…")`.
 
 ## Design guide

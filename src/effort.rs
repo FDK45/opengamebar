@@ -1,20 +1,20 @@
-//! Schaetzt am Klang der Stimme, wie laut jemand spricht: 0 normal, 1 laut, 2 sehr laut.
+//! Estimates from the sound of the voice how loud someone is talking: 0 normal, 1 loud, 2 very loud.
 //!
-//! Der Pegel geht bewusst nicht ein, er haengt vor allem vom Abstand zum Mikrofon ab. Verglichen
-//! wird mit der normalen Stimme derselben Person. Trainiert mit `training/`.
+//! The level is deliberately ignored, it mostly depends on the distance to the microphone. The comparison
+//! is with the same person's normal voice. Trained with `training/`.
 use crate::voice::Block;
 use realfft::RealFftPlanner;
 use std::cell::RefCell;
 
-/// Grenzen der Frequenzbaender in Hz
+/// Limits of the frequency bands in Hz
 const EDGES: [f32; 11] = [90.0, 200.0, 350.0, 550.0, 800.0, 1100.0, 1500.0, 2000.0, 2700.0, 3600.0, 5000.0];
-/// Stimmhoehe und der Anteil jedes Bandes
+/// Pitch and the share of each band
 pub const COUNT: usize = EDGES.len();
 pub type Sound = [f32; COUNT];
-/// So viele Bloecke zu 50 ms fliessen in ein Urteil ein
+/// This many blocks of 50 ms go into one verdict
 pub const WINDOW: usize = 16;
 
-/// Verteilung der Energie auf die Baender in dB gegen die Summe, dazu die Stimmhoehe in Halbtoenen.
+/// Energy distribution over the bands in dB relative to the total, plus the pitch in semitones.
 pub fn sound(samples: &[f32], rate: u32, pitch: f32) -> Sound {
     thread_local!(static PLANNER: RefCell<RealFftPlanner<f32>> = RefCell::new(RealFftPlanner::new()));
     let size = samples.len();
@@ -47,7 +47,7 @@ pub fn mean<'a>(list: impl Iterator<Item = &'a Sound>) -> Option<Sound> {
     (n > 0).then(|| sum.map(|s| s / n as f32))
 }
 
-/// Eingang des Modells: Abstand zur normalen Stimme und die normale Stimme selbst.
+/// Model input: difference to the normal voice and the normal voice itself.
 pub fn features(normal: &Sound, now: &Sound, clipped: f32) -> Vec<f32> {
     now.iter().zip(normal).map(|(a, b)| a - b).chain(normal.iter().copied()).chain([clipped]).collect()
 }
@@ -62,9 +62,9 @@ struct Model {
     out_bias: f32,
 }
 
-/// Urteil ueber ein Fenster von Stimmbloecken, etwa 0 bis 2
+/// Verdict on a window of voice blocks, about 0 to 2
 pub fn estimate(normal: &Sound, window: &[Block]) -> Option<f32> {
-    static MODEL: std::sync::LazyLock<Model> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("effort_model.json")).expect("Modell ist geprueft"));
+    static MODEL: std::sync::LazyLock<Model> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("effort_model.json")).expect("the model is verified"));
     let now = mean(window.iter().filter_map(|b| b.sound.as_ref()))?;
     let clipped = window.iter().filter(|b| b.clipped).count() as f32 / window.len() as f32;
     let x: Vec<f32> = features(normal, &now, clipped).iter().zip(&MODEL.mean).zip(&MODEL.scale).map(|((x, m), s)| (x - m) / s).collect();

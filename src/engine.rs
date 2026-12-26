@@ -1,4 +1,4 @@
-//! Die Steuerung im Hintergrund: nimmt Ereignisse an und fuehrt sie aus.
+//! The background controller: receives events and carries them out.
 use crate::config::{self, Action, Binding, Config, MUSIC, VOLUME_DOWN, VOLUME_UP, When, app_label, file};
 use crate::filter::{self, Filter};
 use crate::i18n::{self, tr};
@@ -28,7 +28,7 @@ pub enum Event {
     CancelCalibration,
 }
 
-/// Wofuer gerade eine Taste gesucht wird, und das Ergebnis.
+/// What a key is currently being captured for, and the result.
 #[derive(Default, Clone, PartialEq)]
 pub enum Capture {
     #[default]
@@ -56,66 +56,66 @@ pub struct Live {
     pub update: crate::update::Status,
     pub apps: Vec<AppVolume>,
     pub track: Option<Track>,
-    /// letzter Titel- oder Pausenwechsel
+    /// last change of title or pause state
     pub track_event: Option<(Track, Instant)>,
     pub score: f32,
     pub speaking: bool,
     pub loud: bool,
-    /// Staerke der Warnung und ihr Beginn
+    /// strength of the warning and when it started
     pub alarm: f32,
     pub alarm_since: Option<Instant>,
     pub teamspeak: Link,
-    /// Benutzt Discord das Mikrofon, und ist es dabei stumm?
+    /// Is Discord using the microphone, and is it muted while doing so?
     pub discord: Option<bool>,
-    /// Programme, die gerade ein Mikrofon offen haben
+    /// Programs that currently have a microphone open
     pub mic_apps: Vec<String>,
-    /// Ein Voice-Chat hoert gerade wirklich zu, nicht nur geoeffnet
+    /// A voice chat is really listening right now, not merely open
     pub chatting: bool,
-    /// Redet man, hoert einen gerade auch jemand
+    /// If the user talks, someone actually hears them right now
     pub heard: bool,
-    /// Im Gespraech, aber ausser einem selbst ist niemand da
+    /// In a call, but nobody else is there
     pub alone: bool,
-    /// dasselbe nur fuer Voice-Chats, ohne das Spiel
+    /// the same for voice chats only, without the game
     pub chat_hears: bool,
-    /// Darunter ist einer, den "Durch Reden oeffnen" auch wirklich schliesst
+    /// One of them is a chat that "open by talking" really does close
     pub gated: bool,
-    /// Sprechen oeffnet das Mikrofon: offen oder zu; None = aus oder aus anderem Grund stumm
+    /// Talking opens the microphone: open or closed; None = off or muted for another reason
     pub gate: Option<bool>,
     pub mute_event: Option<(hearing::Change, Instant)>,
     pub muted_apps: Vec<String>,
     pub mute_reason: String,
-    /// Tasten, die gerade als Sprachtaste im Spiel gelten
+    /// Keys that currently count as push-to-talk in the game
     pub voice_keys: Vec<u32>,
-    /// Das eigene Mikrofon ist fuer Zu-laut-Warnung oder Regeln offen
+    /// The own microphone is open for the too-loud warning or for rules
     pub listening: bool,
-    /// Warum die Musik gerade leiser ist
+    /// Why the music is quieter right now
     pub music_reason: Option<When>,
-    /// Der eingestellte Player spielt; wird nur fuer den Drunk Mode gefragt
+    /// The configured player is playing; only queried for Drunk Mode
     pub music_playing: bool,
-    /// Drunk Mode ist an, und es laeuft Musik
+    /// Drunk Mode is on and music is playing
     pub drunk: bool,
     pub volume_event: Option<(AppVolume, Instant)>,
-    /// was der Mix von allein auf welche Lautstaerke stellt, und warum
+    /// what the mix sets to which volume on its own, and why
     pub mix_event: Option<((Vec<AppVolume>, &'static str), Instant)>,
     pub toast: Option<(String, Instant)>,
-    /// Zustand des Spiels, wie ihn das Spiel meldet
+    /// State of the game as the game reports it
     pub alive: Option<bool>,
     pub situation: Situation,
     pub kits_error: Option<String>,
-    /// Musikkits sollen stumm sein, aber CS2 laedt unsere Datei beim Start nicht
+    /// Music kits should be muted, but CS2 does not load our file on start
     pub kits_unloaded: bool,
     pub filter: filter::Status,
     pub cs2_ready: bool,
-    /// CS2 ist auf diesem PC installiert
+    /// CS2 is installed on this PC
     pub cs2_found: bool,
     pub port_busy: bool,
     pub mic_error: Option<String>,
-    /// letzte Stufe der Warnung
+    /// last grade of the warning
     pub grade: Option<Grade>,
     pub calibration: Option<Instant>,
-    /// Fortschritt beim Einmessen, 0 bis 1
+    /// Calibration progress, 0 to 1
     pub learned: f32,
-    /// Beim Aufnehmen zaehlen auch Umschalt, Strg und Alt allein (Sprachtaste im Spiel)
+    /// While capturing, Shift, Ctrl and Alt alone count too (push-to-talk key in game)
     pub capture_modifiers: bool,
     pub capture: Capture,
     pub perf: platform::Usage,
@@ -132,7 +132,7 @@ pub struct Shared {
 
 pub type State = Arc<Mutex<Shared>>;
 
-/// Ein Fehler in einem Thread soll die anderen nicht mitreissen.
+/// A failure in one thread must not take the others down.
 pub fn lock(state: &State) -> MutexGuard<'_, Shared> {
     state.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -143,22 +143,22 @@ impl Shared {
     }
 }
 
-/// Was nach einem Absturz rueckgaengig gemacht werden muss.
+/// What has to be undone after a crash.
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(default)]
 struct Undo {
     muted: BTreeSet<String>,
     volumes: BTreeMap<String, Ducked>,
-    /// Ein Programm kann auf mehreren Geraeten spielen, je Geraet verschieden laut. Je Programm und
-    /// Sitzung das Verhaeltnis zur Lautstaerke in `volumes`, wenn es nicht 1 ist.
+    /// A program can play on several devices at different volumes. Per program and session,
+    /// the ratio to the volume in `volumes`, if it is not 1.
     apart: BTreeMap<String, BTreeMap<String, f32>>,
 }
 
-/// Windows faehrt herunter: Die Engine soll sofort alles zurueckstellen. `ENDED` = erledigt.
+/// Windows is shutting down: the engine should put everything back at once. `ENDED` = done.
 pub static ENDING: AtomicBool = AtomicBool::new(false);
 pub static ENDED: AtomicBool = AtomicBool::new(false);
 
-/// Stellt zurueck, was nach einem Absturz oder harten Ende verstellt blieb. Nur, wenn die App nicht laeuft.
+/// Puts back what stayed changed after a crash or a hard kill. Only while the app is not running.
 pub fn repair() -> bool {
     let mut undo = Undo::load();
     let before = undo.clone();
@@ -175,12 +175,12 @@ pub fn repair() -> bool {
 }
 
 impl Undo {
-    /// So laut soll die Sitzung sein, wenn das Programm insgesamt auf `volume` steht
+    /// How loud the session should be when the program as a whole is at `volume`
     fn of(&self, app: &str, session: &str, volume: f32) -> f32 {
         (volume * self.apart.get(app).and_then(|a| a.get(session)).copied().unwrap_or(1.0)).clamp(0.0, 1.0)
     }
 
-    /// Merkt sich ein Programm. Es zaehlt die Sitzung, die gerade spielt, nicht irgendeine alte.
+    /// Remembers a program. The session that is playing counts, not just any old one.
     fn remember(&mut self, app: &str, sessions: &[(&str, bool, f32)]) {
         if self.volumes.contains_key(app) {
             return;
@@ -201,7 +201,7 @@ impl Undo {
             if found {
                 self.apart.remove(&app);
             } else {
-                self.volumes.insert(app, ducked); // Programm ist zu, spaeter nachholen
+                self.volumes.insert(app, ducked); // program is closed, catch up later
             }
         }
     }
@@ -224,7 +224,7 @@ struct Engine {
     undo: Undo,
     media: platform::Media,
     music: MusicRule,
-    /// Programmname des eingestellten Musik-Players
+    /// process name of the configured music player
     player: String,
     detector: Detector,
     music_on: Linger,
@@ -234,27 +234,27 @@ struct Engine {
     alarm: Alarm,
     alarm_at: Instant,
     beeped: Option<Instant>,
-    /// letzter Schritt und letzter Versuch beim Mischen
+    /// last step and last attempt while mixing
     mixed: Instant,
     voices: Vec<platform::Session>,
     voices_at: Instant,
     someone: Hold,
-    /// Pegel fuer den Ausgleich
+    /// levels for the balance
     voice_level: Loudness,
     game_level: Loudness,
-    /// worauf jede veraenderte Lautstaerke gerade zugeht
+    /// where each changed volume is currently heading
     goals: BTreeMap<String, f32>,
-    /// zuletzt gesetzte Lautstaerke je Programm und Sitzung; steht dort etwas anderes, war es der Nutzer
+    /// volume last set per program and session; if something else is there, the user did it
     written: BTreeMap<String, BTreeMap<String, f32>>,
-    /// Tempo des laufenden Uebergangs
+    /// speed of the running fade
     speeds: BTreeMap<String, f32>,
     talked: Option<Instant>,
     announce: rules::Announce,
     game_session: Vec<platform::Session>,
     stream: Option<cpal::Stream>,
-    /// Mikrofon, fuer das `stream` geoeffnet wurde
+    /// microphone that `stream` was opened for
     heard: String,
-    /// Mikrofon, das zuletzt geoeffnet werden sollte
+    /// microphone that was last supposed to be opened
     tried: Option<String>,
     retry: (Instant, Duration),
     messages: (Sender<Message>, Receiver<Message>),
@@ -262,13 +262,13 @@ struct Engine {
     lesson: Lesson,
     recorder: Option<platform::Recorder>,
     saving: Option<std::thread::JoinHandle<()>>,
-    /// laufender Filter mit dem Mikrofon, fuer das er gestartet wurde
+    /// running filter with the microphone it was started for
     filter: Option<(Filter, String)>,
     filter_at: Option<Instant>,
 }
 
-/// Welche Regeln gelten: die des Drunk Mode, sonst die des Spiels, solange es laeuft
-/// Soll die Musik gerade voll aufdrehen, weil man nur zuschaut?
+/// Which rules apply: those of Drunk Mode, otherwise those of the game while it is running
+/// Should the music go to full volume because the user is only watching?
 fn full_music(config: &Config, now: &Situation, drunk: bool) -> bool {
     if !config.music_watching || !(config.auto_mix || drunk) {
         return false;
@@ -282,7 +282,7 @@ fn rule_set(now: &Situation, drunk: bool) -> Option<&str> {
     if drunk { Some(config::DRUNK) } else { now.game.as_deref().filter(|_| now.in_game || now.playing) }
 }
 
-/// Voice-Chats, die auch ohne offenes Mikrofon als solche gelten
+/// Voice chats that count as such even without an open microphone
 const KNOWN: [&str; 6] = ["discord", "teamspeak", "mumble", "ventrilo", "guilded", "zoom"];
 
 impl Engine {
@@ -294,7 +294,7 @@ impl Engine {
         }
     }
 
-    /// Wendet `change` auf alle Audiositzungen eines Programms an und meldet das Ergebnis.
+    /// Applies `change` to all audio sessions of a program and reports the result.
     fn volume(&mut self, app: &str, change: impl Fn(f32, bool) -> (f32, bool)) {
         let app = self.target(app);
         let mut result = None;
@@ -310,7 +310,7 @@ impl Engine {
             }
             s.set_mute(muted);
         }
-        // nur stumm geschaltet: Der Stand mitten in einem Uebergang ist keine Einstellung
+        // only muted: the level in the middle of a fade is not a setting
         if let Some((volume, _)) = result.filter(|_| louder_or_quieter) {
             self.user_set(&app, volume.clamp(0.0, 1.0));
         }
@@ -330,13 +330,13 @@ impl Engine {
     fn run(&mut self, b: &Binding) {
         let step = b.step as f32 / 100.0;
         match b.action {
-            // Lauter hebt eine Stummschaltung auf, wie bei Windows
+            // louder lifts a mute, as in Windows
             Action::VolumeUp => self.volume(&b.app, |v, _| (v + step, false)),
             Action::VolumeDown => self.volume(&b.app, |v, m| (v - step, m)),
             Action::Mute => self.volume(&b.app, |v, m| (v, !m)),
             Action::PlayPause => {
                 self.media.toggle(&self.player);
-                self.music.paused_by_us = false; // ab jetzt gilt die Entscheidung des Nutzers
+                self.music.paused_by_us = false; // from now on the user's decision applies
                 if self.media.track(&self.player, false).is_none() {
                     lock(&self.state).toast(format!("{}: {}", app_label(&self.player), tr("not running", "läuft nicht")));
                 }
@@ -390,7 +390,7 @@ impl Engine {
 
     fn record(&mut self) {
         let (since, text) = if let Some(recorder) = self.recorder.take() {
-            // Das Abschliessen der Datei kann dauern, Tasten und Stummschaltung laufen weiter
+            // Finalising the file can take a while; keys and muting keep working
             let state = self.state.clone();
             self.saving = Some(std::thread::spawn(move || {
                 let text = match recorder.stop() {
@@ -414,7 +414,7 @@ impl Engine {
         s.toast(text);
     }
 
-    /// Bringt die Mikrofone der Voice-Chats in den gewuenschten Zustand.
+    /// Brings the voice chat microphones into the desired state.
     fn mute(&mut self, config: &Config, now: bool) {
         let now = now && config.mutes_any();
         if !now && self.undo.muted.is_empty() {
@@ -426,7 +426,7 @@ impl Engine {
         let mut discord = None;
         for (i, mute) in mute_changes(&plain, &self.undo.muted, &wanted) {
             if mute {
-                // zuerst merken, damit auch ein Absturz direkt danach reparabel ist
+                // remember first, so that even a crash right afterwards can be repaired
                 self.undo.muted.insert(sessions[i].id.clone());
                 self.undo.save();
                 sessions[i].set_mute(true);
@@ -445,10 +445,10 @@ impl Engine {
         s.live.discord = s.live.discord.map(|old| discord.unwrap_or(old));
     }
 
-    /// Merkt sich, dass der Nutzer selbst geregelt hat, waehrend eine Regel wirkt.
+    /// Remembers that the user changed the volume while a rule applies.
     fn user_set(&mut self, app: &str, volume: f32) {
         let app = config::voice_app(app);
-        self.undo.apart.remove(&app); // ab jetzt gilt ueberall dieselbe
+        self.undo.apart.remove(&app); // from now on the same one applies everywhere
         self.written.remove(&app);
         let Some(ducked) = self.undo.volumes.get_mut(&app) else { return };
         let mut shared = lock(&self.state);
@@ -462,7 +462,7 @@ impl Engine {
         let goal = self.goals.get(&app).copied().unwrap_or(ducked.factor);
         let balanced = config.balance && !live.drunk && now.in_game && (now.someone_talks || now.i_talk);
         if full && app == config.music_player && ducked.normal > 0.01 {
-            // gilt fuer das Zuschauen, in der Runde bleibt es wie zuvor
+            // applies to watching; in the round it stays as before
             config.music_watching_volume = rules::aim(ducked.volume(), (ducked.normal * goal).min(1.0), volume);
             ducked.factor = volume / ducked.normal;
             self.goals.insert(app, config.music_watching_volume / ducked.normal);
@@ -470,7 +470,7 @@ impl Engine {
             rules::retune(config.rules_for_mut(game), now, names, percent);
             self.goals.insert(app, percent as f32 / 100.0 * goal / rule.unwrap_or(goal).max(0.001));
         } else if balanced && goal > 0.0 {
-            // der Ausgleich kommt gleich wieder dazu, er gehoert nicht zur normalen Lautstaerke
+            // the balance is added again in a moment, it is not part of the normal volume
             ducked.unbalance(volume, goal);
         } else {
             self.goals.insert(app, 1.0);
@@ -479,7 +479,7 @@ impl Engine {
         self.undo.save();
     }
 
-    /// Spricht im Voice-Chat jemand? Gemessen am Ausschlag des Programms, deshalb mit jedem Client.
+    /// Is someone talking in voice chat? Measured by the program's peak level, so it works with any client.
     fn someone_talks(&mut self, config: &Config) -> bool {
         if !config.needs(When::SomeoneTalks) {
             self.voices.clear();
@@ -497,15 +497,15 @@ impl Engine {
             self.voices = all.into_iter().filter(|s| is_voice(&config::voice_app(&s.app))).collect();
         }
         let link = lock(&self.state).live.teamspeak.clone();
-        // wer den Voice-Chat stumm hat, hoert niemanden; dann muss die Musik auch nicht leiser werden
+        // whoever has voice chat muted hears nobody; then the music need not get quieter either
         let audible = |s: &&platform::Session| {
             let app = config::voice_app(&s.app);
-            // von einer Regel leiser gestellt ist nicht stumm
+            // turned down by a rule is not muted
             hearing::audible(&app, if self.undo.volumes.contains_key(&app) { 1.0 } else { s.volume }, s.muted, &link)
         };
         let speaks = matches!(&link, Link::Online(s) if !s.talking.is_empty());
         let teamspeak = speaks && self.voices.iter().filter(|s| config::voice_app(&s.app) == "teamspeak").all(|s| audible(&s)) && hearing::audible("teamspeak", 1.0, false, &link);
-        // unter Linux gibt es keinen Ausschlag, dann bleibt es dabei, dass jemand da ist
+        // there is no peak level on Linux, so it stays at someone being there
         if cfg!(windows) {
             for s in &self.voices {
                 self.company.notice(now, config::voice_app(&s.app), !audible(&s) || s.peak() > 0.01);
@@ -519,7 +519,7 @@ impl Engine {
         talking
     }
 
-    /// Wendet die Mix-Regeln an: pausieren ueber die Mediensteuerung, alles andere ueber die Lautstaerke.
+    /// Applies the mix rules: pause via the media controls, everything else via the volume.
     fn mix(&mut self, config: &Config, now: &Situation, drunk: bool) {
         if self.player != config.music_player {
             if std::mem::take(&mut self.music).paused_by_us {
@@ -547,7 +547,7 @@ impl Engine {
         if let (true, true, Some(game)) = (config.balance && !drunk, now.in_game, &now.game) {
             let peak = self.game_session.iter().map(|s| s.peak()).fold(0.0, f32::max);
             if !now.someone_talks && !now.i_talk {
-                self.game_level.update(peak, 0.03); // nur in Ruhe messen, sonst misst man den Ausgleich mit
+                self.game_level.update(peak, 0.03); // measure only while quiet, otherwise the balance is measured too
             } else {
                 let volume = self.undo.volumes.get(game).map(|d| d.normal).or(self.game_session.first().map(|s| s.volume)).unwrap_or(1.0);
                 let (louder, others) = balance(self.game_level.db(), self.voice_level.db(), now.someone_talks, volume);
@@ -565,12 +565,12 @@ impl Engine {
         if full.is_some() {
             wanted.entry(self.player.clone()).or_insert(1.0);
         }
-        // wer die Musik selbst ganz zugedreht hat, will auch beim Zuschauen keine hoeren
+        // whoever turned the music all the way down does not want to hear it while watching either
         let target = |app: &String, d: &Ducked| match full {
             Some(volume) if *app == self.player && d.normal > 0.01 => volume / d.normal,
             _ => wanted.get(app).copied().unwrap_or(1.0),
         };
-        // wer spricht, soll sofort zu verstehen sein, und wenn es eng wird, zaehlt jedes Geraeusch
+        // whoever talks should be understood at once, and when it gets tight every sound counts
         let calm = !now.someone_talks && !now.i_talk && !now.tight;
         let elapsed = self.mixed.elapsed();
         let moving = self.undo.volumes.iter().any(|(app, d)| d.factor != target(app, d));
@@ -586,7 +586,7 @@ impl Engine {
         if now.someone_talks || now.i_talk {
             self.talked = Some(Instant::now());
         }
-        // nach dem Reden ist ein Teil der Zeit schon mit Warten vergangen
+        // after talking, part of the time has already passed waiting
         let waited = if self.talked.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { config.pause().as_secs_f32() } else { 0.0 };
         for (app, d) in &self.undo.volumes {
             if self.goals.get(app) != Some(&goals[app]) || !self.speeds.contains_key(app) {
@@ -610,7 +610,7 @@ impl Engine {
             ids.retain(|id, _| sessions.iter().any(|s| s.id == *id)); // a restarted program starts afresh
             self.undo.volumes.contains_key(app)
         });
-        // im Lautstaerkemixer von Windows oder im Player selbst geregelt: gilt wie in dieser App
+        // changed in the Windows volume mixer or in the player itself: counts as if done in this app
         let outside = self.written.iter().find_map(|(app, ids)| {
             let moved = |s: &&platform::Session| same(&s.app, app) && ids.get(&s.id).is_some_and(|w| (s.volume - w).abs() > 0.015);
             sessions.iter().find(moved).map(|s| (app.clone(), s.volume))
@@ -624,7 +624,7 @@ impl Engine {
             self.undo.remember(app, &all);
         }
         let before = self.undo.clone();
-        self.undo.save(); // zuerst merken, dann aendern
+        self.undo.save(); // remember first, then change
         let mut volumes = std::mem::take(&mut self.undo.volumes);
         volumes.retain(|app, ducked| {
             let target = target(app, ducked);
@@ -636,7 +636,7 @@ impl Engine {
             }
             let mut found = false;
             for s in sessions.iter().filter(|s| same(&s.app, app)) {
-                // auch neue Sitzungen desselben Programms angleichen
+                // also align new sessions of the same program
                 let volume = self.undo.of(app, &s.id, ducked.volume());
                 let set = (s.volume - volume).abs() < 0.004 || s.set_volume(volume);
                 if set {
@@ -644,7 +644,7 @@ impl Engine {
                 }
                 found |= set;
             }
-            // beim Zuschauen bleibt der Eintrag, sonst gaelte jede Aenderung als normale Lautstaerke
+            // the entry stays while watching, otherwise every change would count as the normal volume
             let watching = full.is_some() && *app == self.player;
             !(found && target == 1.0 && ducked.factor == 1.0 && !watching)
         });
@@ -661,11 +661,11 @@ impl Engine {
             let live = &lock(&self.state).live;
             (live.calibration, live.chatting)
         };
-        // fuer die Sprech-Regeln nur mithoeren, solange ohnehin ein Voice-Chat das Mikrofon benutzt
+        // for the talk rules, listen only while a voice chat is using the microphone anyway
         let needed = config.warn_loud || (config.needs(When::ITalk) || config.voice_gate) && chatting || calibration.is_some();
         let wanted = needed.then(|| config.microphone.clone());
         if self.tried != wanted {
-            // anderes oder keines gewuenscht: Der alte Fehler und seine Wartezeit gelten nicht mehr
+            // a different one or none wanted: the old error and its backoff no longer apply
             self.tried = wanted;
             self.retry = (now, Duration::from_secs(1));
             lock(&self.state).live.mic_error = None;
@@ -690,7 +690,7 @@ impl Engine {
 
         while let Ok(message) = self.messages.1.try_recv() {
             let Some(block) = message else {
-                self.stream = None; // abgezogen oder Standardgeraet gewechselt: neu oeffnen
+                self.stream = None; // unplugged or default device changed: reopen
                 self.retry.0 = now + Duration::from_millis(500);
                 continue;
             };
@@ -702,7 +702,7 @@ impl Engine {
                 self.detector.update(now, &block, config.voice_profile.as_ref(), config.loud_limit);
             }
         }
-        // ohne neue Daten darf keine alte Warnung stehen bleiben
+        // without new data no old warning may stay
         let silent = now.duration_since(self.last_block) > Duration::from_secs(1);
         if silent {
             self.detector = Detector::default();
@@ -750,7 +750,7 @@ impl Engine {
         }
     }
 
-    /// Startet und beendet den Rauschfilter; nach einem Geraetewechsel von selbst neu.
+    /// Starts and stops the noise filter; restarts it on its own after a device change.
     fn filter(&mut self, config: &Config) {
         if self.filter.as_ref().is_some_and(|(f, input)| !config.noise_filter || f.lost() || *input != config.microphone) {
             self.filter = None;
@@ -775,7 +775,7 @@ impl Engine {
         lock(&self.state).live.filter = status;
     }
 
-    /// Alles zurueckstellen, was wir veraendert haben.
+    /// Put back everything we changed.
     fn restore(&mut self) {
         self.mute(&Config::default(), false);
         self.undo.volumes_back();
@@ -797,7 +797,7 @@ fn file_time() -> Option<std::time::SystemTime> {
     std::fs::metadata(file("config.json")).and_then(|m| m.modified()).ok()
 }
 
-/// Meinen beide Namen dasselbe Programm?
+/// Do both names mean the same program?
 fn same(process: &str, app: &str) -> bool {
     process == app || config::voice_app(process) == app
 }
@@ -810,7 +810,7 @@ fn wants_repeat(b: &Binding) -> bool {
     b.action.has_step()
 }
 
-/// Fragt nur belegte Tasten ab; bei der Aufnahme eines Kuerzels alle.
+/// Polls only assigned keys; all of them while capturing a shortcut.
 fn watch_keys(state: State, sender: Sender<Event>) {
     let mut held = [false; 256];
     let mut next_repeat = [None::<Instant>; 256];
@@ -826,7 +826,7 @@ fn watch_keys(state: State, sender: Sender<Event>) {
         let now = Instant::now();
         for key in 3..255u32 {
             let modifier = matches!(key, 0x10..=0x12 | 0x5B | 0x5C) || matches!(key, 0xA0..=0xA5) && !alone;
-            // das Rad kommt ueber den Hook
+            // the wheel comes through the hook
             if modifier || matches!(key, VOLUME_DOWN | VOLUME_UP) || !(capturing || keys.contains(&key)) {
                 continue;
             }
@@ -846,13 +846,13 @@ fn watch_keys(state: State, sender: Sender<Event>) {
     }
 }
 
-/// Die Einstellungen, nach denen Mikrofone geschlossen werden. Wer nur "Durch Reden oeffnen"
-/// einschaltet und nichts auswaehlt, meint alle Voice-Chats.
+/// The settings that decide which microphones get closed. Turning on only "open by talking"
+/// without selecting anything means all voice chats.
 fn closes(config: &Config) -> Config {
     if config.voice_gate && !config.mutes_any() { Config { mute_all: true, mute_except: Vec::new(), ..config.clone() } } else { config.clone() }
 }
 
-/// Fragt TeamSpeak ab, sobald ein Schluessel da ist: Auch die Regeln muessen wissen, wer stumm ist.
+/// Queries TeamSpeak as soon as there is a key: the rules also need to know who is muted.
 fn watch_teamspeak(state: State) {
     let mut client: Option<(String, teamspeak::Client)> = None;
     loop {
@@ -951,14 +951,14 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         filter: None,
         filter_at: None,
     };
-    // auch nach einem Fehler muessen Mikrofone und Lautstaerke zurueckgestellt werden
+    // microphones and volume must be put back after an error too
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         engine.restore();
         engine.work(&events);
     }));
     engine.restore();
     let mut s = lock(&state);
-    // sonst blieben die Musikkits in CS2 auch ohne diese App stumm
+    // otherwise the music kits in CS2 would stay muted even without this app
     let _ = cs2_music::give_back(&mut s.config.cs2_kits_saved);
     let _ = s.config.save();
     s.live.stopped = result.is_err();
@@ -974,7 +974,7 @@ impl Engine {
         let mut file_stamp = file_time();
         let mut changed_at: Option<Instant> = None;
         let mut scene = Scene::default();
-        // vorderstes Programm, letzte Pruefung, seit wann die Grafikkarte arbeitet
+        // front program, last check, since when the graphics card has been busy
         let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
         let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
         let mut kits_at = Instant::now();
@@ -1054,7 +1054,7 @@ impl Engine {
             if front != seen.0 {
                 seen = (front.clone(), Instant::now(), None);
             }
-            // nach einer Sekunde im Vordergrund pruefen, danach gelegentlich auf Vollbild mit Last
+            // check after one second in the foreground, later occasionally for full screen with load
             let unknown = !config.games.contains(&front) && !config.not_games.contains(&front);
             if config.detect_games && unknown && seen.1.elapsed() > Duration::from_secs(1) {
                 seen.1 = Instant::now();
@@ -1089,7 +1089,7 @@ impl Engine {
             {
                 let mut s = lock(&state);
                 s.live.alive = scene.alive();
-                // ohne Musik gibt es nichts, wofuer das Spiel zuruecktreten sollte
+                // without music there is nothing the game should step back for
                 drunk = self.music_on.update(Instant::now(), self.music.paused_by_us || s.live.music_playing) && config.drunk;
                 s.live.drunk = drunk;
                 s.live.music_reason = if config.auto_mix || drunk { rules::reason(config.rules_for(rule_set(&situation, drunk)), &situation, MUSIC) } else { None };
@@ -1100,9 +1100,9 @@ impl Engine {
             }
             self.mix(&config, &situation, drunk);
 
-            // Voice-Chats
+            // voice chats
             let talking = key_held;
-            // Hoert die App selbst nichts, bleibt das Mikrofon offen: lieber zu viel als unbemerkt stumm
+            // If the app itself hears nothing, the microphone stays open: rather too much than muted unnoticed
             let listening = self.stream.is_some() && self.last_block.elapsed() < Duration::from_secs(1);
             let gate = (config.voice_gate && listening && !talking && !claude && lock(&state).live.gated).then(|| self.gate.open(Instant::now()));
             lock(&state).live.gate = gate;
@@ -1118,7 +1118,7 @@ impl Engine {
                         tr("Claude is using your microphone", "Claude benutzt dein Mikrofon").into()
                     };
                 }
-                // auch waehrend der Sprechtaste oder Claude: sonst ginge das geschlossene Mikrofon gerade dann auf
+                // also during push-to-talk or Claude: otherwise the closed microphone would open right then
                 self.mute(&closes(&config), muting);
                 claude = config.mute_on_claude && platform::sessions(true).iter().any(|s| s.app == "claude" && s.active);
                 was_muting = muting;
@@ -1142,7 +1142,7 @@ impl Engine {
                 let discord = mics.iter().filter(|(app, active, _)| app == "discord" && *active).map(|m| m.2).reduce(|a, b| a && b);
                 let chatting = mics.iter().any(|(app, active, _)| *active && config::can_mute(app) && app != "parec");
                 let (heard, chat_hears, gated, alone) = {
-                    // was die App selbst stumm schaltet, geht beim Reden wieder auf; nur eigene Stummschaltungen zaehlen
+                    // what the app mutes itself opens again when talking; only the user's own mutes count
                     let own: Vec<(String, bool, bool)> = open.iter().map(|s| (config::voice_app(&s.app), s.active, s.muted && !self.undo.muted.contains(&s.id))).collect();
                     let link = lock(&state).live.teamspeak.clone();
                     let calls = own.iter().filter(|(app, active, _)| *active && config::can_mute(app)).map(|m| m.0.clone()).collect();
@@ -1165,7 +1165,7 @@ impl Engine {
                 mic_apps.sort();
                 mic_apps.dedup();
                 let track = self.media.track(&config.music_player, false);
-                // ein Video im Browser ist nicht die Musik, die vorn sein soll
+                // a video in the browser is not the music that should be in front
                 let music_playing = (config.drunk || self.music.paused_by_us) && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
                 self.music.notice(music_playing);
                 let kits_off = config.cs2_kits_off || config.drunk;
@@ -1199,7 +1199,7 @@ impl Engine {
                 s.live.perf = usage;
             }
 
-            // Aenderungen von ogb uebernehmen
+            // apply changes from ogb
             if tick {
                 let stamp = file_time();
                 if stamp != file_stamp {
@@ -1216,7 +1216,7 @@ impl Engine {
                 }
             }
 
-            // erst speichern, wenn eine Sekunde lang nichts mehr geaendert wurde
+            // save only after nothing has changed for a second
             if config != saved {
                 changed_at = Some(Instant::now());
                 saved = config;
@@ -1242,7 +1242,7 @@ mod undo_tests {
     #[test]
     fn a_player_on_two_devices_keeps_both_volumes() {
         let mut undo = Undo::default();
-        // eine alte Sitzung auf den Boxen, gehoert wird das Headset
+        // an old session on the speakers, what is heard is the headset
         undo.remember("spotify", &[("speakers", false, 1.0), ("headset", true, 0.3)]);
         assert_eq!(undo.volumes["spotify"].normal, 0.3, "what plays counts");
         assert!((undo.of("spotify", "headset", 0.3 * 0.4) - 0.12).abs() < 1e-4, "never louder than before");

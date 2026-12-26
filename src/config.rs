@@ -1,4 +1,4 @@
-//! Einstellungen und Tastenkuerzel. Reine Daten, ohne Windows.
+//! Settings and keyboard shortcuts. Pure data, no Windows.
 use crate::effort::Sound;
 use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
@@ -83,9 +83,9 @@ pub struct Binding {
     pub mods: u8,
     pub key: u32,
     pub action: Action,
-    /// Programmname ohne .exe, leer = Programm im Vordergrund
+    /// Program name without .exe, empty = the program in front
     pub app: String,
-    /// Prozentpunkte
+    /// Percentage points
     pub step: u8,
     pub only_in_game: bool,
 }
@@ -96,8 +96,8 @@ impl Binding {
     }
 }
 
-/// Passendes Kuerzel: exakte Zusatztasten gewinnen. Im Spiel stoeren zusaetzlich
-/// gehaltenes Strg/Umschalt (Ducken, Gehen) nicht.
+/// The matching shortcut: exact modifiers win. In a game, additionally held
+/// Ctrl/Shift (crouching, walking) do not get in the way.
 pub fn find(bindings: &[Binding], key: u32, mods: u8, in_game: bool) -> Option<&Binding> {
     bindings
         .iter()
@@ -106,49 +106,49 @@ pub fn find(bindings: &[Binding], key: u32, mods: u8, in_game: bool) -> Option<&
         .max_by_key(|b| b.mods.count_ones())
 }
 
-/// Welche Kombinationen der Lautstaerketasten die App abfaengt: genau die, fuer die `find` etwas
-/// findet. Sonst waere das Rad tot oder regelte Windows mit. Bit = Zusatztasten, lauter ab Bit 16.
+/// Which volume key combinations the app intercepts: exactly those for which `find` finds
+/// something. Otherwise the wheel would be dead or Windows would act too. Bit = modifiers, louder from bit 16.
 pub fn wheel_mask(bindings: &[Binding], in_game: bool) -> u32 {
     let bit = |key, up: u32| (0..16u8).filter(|mods| find(bindings, key, *mods, in_game).is_some()).fold(0, |all, mods| all | 1 << (mods as u32 + up));
     bit(VOLUME_DOWN, 0) | bit(VOLUME_UP, 16)
 }
 
-/// Index eines anderen Kuerzels mit derselben Kombination.
+/// Index of another shortcut with the same combination.
 pub fn conflict(bindings: &[Binding], candidate: &Binding, own: Option<usize>) -> Option<usize> {
     bindings.iter().enumerate().find(|(i, b)| Some(*i) != own && b.key == candidate.key && b.mods == candidate.mods).map(|(i, _)| i)
 }
 
-/// Steht in einer Regel fuer das Spiel, das gerade laeuft
+/// In a rule, stands for the game that is currently running
 pub const GAME: &str = "game";
-/// Steht in Regeln und Kuerzeln fuer den eingestellten Musik-Player
+/// In rules and shortcuts, stands for the configured music player
 pub const MUSIC: &str = "music";
-/// Unter diesem Namen stehen die Regeln des Drunk Mode neben denen der Spiele
+/// The rules of the Drunk Mode are stored under this name next to those of the games
 pub const DRUNK: &str = "drunk-mode";
-/// Vorschlaege fuer die Auswahl. Es geht jeder Player, den die Mediensteuerung des Systems kennt.
+/// Suggestions for the selection. Any player known to the system's media controls works.
 pub const PLAYERS: [&str; 7] = ["spotify", "applemusic", "deezer", "tidal", "foobar2000", "musicbee", "vlc"];
 
-/// Ausloeser einer Mix-Regel
+/// What triggers a mix rule
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum When {
-    /// Man spielt gerade aktiv, zum Beispiel lebt man in der Runde
+    /// You are actively playing, for example alive in the round
     Playing,
-    /// Im Voice-Chat spricht jemand
+    /// Someone is talking in voice chat
     SomeoneTalks,
-    /// Man spricht selbst
+    /// You are talking yourself
     ITalk,
-    /// Jemand spricht, man selbst oder andere
+    /// Someone is talking, you or others
     AnyoneTalks,
-    /// Es wird eng: Man lebt, und die Bombe liegt oder es ist kaum noch Leben uebrig. Wie viele noch
-    /// leben, verraet CS2 nur Zuschauern.
+    /// It gets tight: you are alive, and the bomb is planted or you have hardly any health left. How many are
+    /// still alive, CS2 only tells spectators.
     Tight,
-    /// Im Spiel, aber gerade nicht in der Runde: tot, im Warmup, im Menue
+    /// In the game, but currently not in the round: dead, in warmup, in the menu
     Out,
 }
 
 impl When {
     pub const ALL: [When; 6] = [When::Playing, When::Tight, When::Out, When::AnyoneTalks, When::SomeoneTalks, When::ITalk];
 
-    /// Haengt nur vom Reden ab, laesst sich also auf Spiel oder Runde einschraenken
+    /// Depends only on talking, so it can be limited to the game or the round
     pub fn is_talk(self) -> bool {
         matches!(self, When::AnyoneTalks | When::SomeoneTalks | When::ITalk)
     }
@@ -165,7 +165,7 @@ impl When {
     }
 }
 
-/// Einschraenkung einer Mix-Regel
+/// Restriction of a mix rule
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum Only {
     Anytime,
@@ -189,9 +189,9 @@ impl Only {
 pub struct Rule {
     pub enabled: bool,
     pub when: When,
-    /// Programm oder `GAME`
+    /// Program or `GAME`
     pub app: String,
-    /// Lautstaerke in Prozent der normalen; 0 = anhalten (nur die Musik)
+    /// Volume in percent of the normal one; 0 = pause (music only)
     pub percent: u8,
     pub only: Only,
 }
@@ -202,7 +202,7 @@ impl Rule {
     }
 }
 
-/// Fertige Regelsaetze. Das Spiel selbst bleibt immer laut: Schritte und Schuesse sind wichtiger.
+/// Ready-made rule sets. The game itself always stays loud: footsteps and shots matter more.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Preset {
     Standard,
@@ -229,7 +229,7 @@ impl Preset {
         }
     }
 
-    /// Die Werte in Kurzform. Sie kommen aus den Regeln selbst und stimmen deshalb immer.
+    /// The values in short form. They come from the rules themselves and therefore are always right.
     pub fn short(self) -> String {
         let value = |when, app: &str| self.rules().iter().find(|r| r.when == when && r.app == app).map(|r| r.percent);
         let text = |p: Option<u8>| match p {
@@ -271,7 +271,7 @@ impl Preset {
         let music = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
         let game = |when, percent, only| Rule { enabled: true, ..Rule::new(when, GAME, percent, only) };
         match self {
-            // beim Sprechen noch leiser, sonst merkt man es in der Runde nicht
+            // even quieter while talking, otherwise you do not notice it during the round
             Preset::Standard => vec![music(When::Playing, 40), music(When::AnyoneTalks, 20)],
             Preset::Focus => vec![music(When::Playing, 0), music(When::AnyoneTalks, 20)],
             Preset::Relaxed => vec![music(When::Playing, 65)],
@@ -296,7 +296,7 @@ impl Preset {
     }
 }
 
-/// Wann ein Baustein des Overlays zu sehen ist
+/// When a part of the overlay is visible
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum Show {
     Off,
@@ -304,7 +304,7 @@ pub enum Show {
     Always,
 }
 
-/// Bausteine des Overlays
+/// Parts of the overlay
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum Part {
     Loud,
@@ -352,13 +352,13 @@ impl Part {
         }
     }
 
-    /// Ergibt "bei Ereignissen" einen Unterschied zu "immer"?
+    /// Does "on events" make any difference compared to "always"?
     pub fn has_events(self) -> bool {
         self != Part::Performance
     }
 
-    /// Bausteine, die es nur bei einem Ereignis gibt
-    /// Ohne Spiel im Vordergrund stoert es nur
+    /// Parts that only exist on an event
+    /// Without a game in front it is just in the way
     pub fn only_in_game(self) -> bool {
         matches!(self, Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
     }
@@ -376,94 +376,94 @@ pub struct Item {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Config {
-    /// Aufbau der Datei, fuer spaetere Umstellungen
+    /// Layout of the file, for later migrations
     pub version: u32,
     pub bindings: Vec<Binding>,
-    /// Sprachtaste in CS2; ein gehaltener Zustand, deshalb kein normales Kuerzel
+    /// Push-to-talk key in CS2; a held state, therefore not a normal shortcut
     pub voice: u32,
-    /// Sprachtaste aus den Einstellungen des Spiels lesen, soweit bekannt; sonst gilt `voice`
+    /// Read the push-to-talk key from the game's settings, if known; otherwise `voice` applies
     pub voice_from_game: bool,
-    /// Hauptschalter fuer alle Mix-Regeln
+    /// Master switch for all mix rules
     pub auto_mix: bool,
-    /// Neue Versionen von selbst laden
+    /// Load new versions automatically
     pub auto_update: bool,
-    /// Eintrag im Startmenue
+    /// Entry in the start menu
     pub menu_entry: bool,
-    /// Spiel gleich gut hoerbar halten, waehrend jemand spricht
+    /// Keep the game as audible as before while someone talks
     pub balance: bool,
-    /// Wer aus der Runde ist und zuschaut, bekommt die Musik in dieser Lautstaerke statt seiner normalen
+    /// Out of the round and watching: the music gets this volume instead of its normal one
     pub music_watching: bool,
     pub music_watching_volume: f32,
-    /// Sekunden vom letzten Wort bis wieder alles normal laut ist
+    /// Seconds from the last word until everything is back at its normal volume
     pub restore_seconds: f32,
-    /// Regeln fuer alle Spiele
+    /// Rules for all games
     pub rules: Vec<Rule>,
-    /// Spiele, fuer die stattdessen eigene Regeln gelten
+    /// Games with their own rules instead
     pub game_rules: BTreeMap<String, Vec<Rule>>,
-    /// Fuer den Abend mit Musik und Bier: eigene Regeln, die alle anderen ersetzen, solange Musik laeuft
+    /// For an evening with music and beer: own rules that replace all others while music is playing
     pub drunk: bool,
     pub drunk_rules: Vec<Rule>,
-    /// Musikkits in CS2 stumm, solange der Musik-Player laeuft
+    /// Mute music kits in CS2 while the music player is running
     pub cs2_kits_off: bool,
-    /// Regeln fuer die Runde auch dort, wo es um nichts geht
+    /// Round rules also where nothing is at stake
     pub casual_rounds: bool,
-    /// Lautstaerken der Musikkits, wie der Nutzer sie hatte
+    /// Music kit volumes as the user had them
     pub cs2_kits_saved: BTreeMap<String, String>,
-    /// Programme, die als Spiel gelten (Prozessnamen)
+    /// Programs that count as a game (process names)
     pub games: Vec<String>,
-    /// Spiele selbst erkennen
+    /// Detect games automatically
     pub detect_games: bool,
-    /// Vom Nutzer als "kein Spiel" festgelegt
+    /// Marked by the user as "not a game"
     pub not_games: Vec<String>,
-    /// Programme, deren Mikrofon beim Sprechen im Spiel stumm wird (Namen wie aus `voice_app`)
+    /// Programs whose microphone gets muted while talking in game (names as from `voice_app`)
     pub mute_apps: Vec<String>,
-    /// Statt einzelner Programme jeder Voice-Chat, auch einer, der spaeter dazukommt
+    /// Every voice chat instead of single programs, including ones added later
     pub mute_all: bool,
-    /// Ausnahmen von `mute_all`
+    /// Exceptions to `mute_all`
     pub mute_except: Vec<String>,
     pub mute_on_claude: bool,
-    /// Das Mikrofon ist im Voice-Chat nur offen, solange man spricht
+    /// The microphone is only open in voice chat while you are talking
     pub voice_gate: bool,
-    /// Rauschfilter fuers Mikrofon ueber ein virtuelles Mikrofon
+    /// Noise filter for the microphone via a virtual microphone
     pub noise_filter: bool,
-    /// Name des Mikrofons; leer = Standard des Systems
+    /// Name of the microphone; empty = system default
     pub microphone: String,
     pub warn_loud: bool,
     pub warn_beep: bool,
     pub flash: bool,
-    /// auf allen Bildschirmen, sonst nur auf dem mit dem Spiel
+    /// on all screens, otherwise only on the one with the game
     pub flash_everywhere: bool,
     pub flash_strength: f32,
     pub voice_profile: Option<Sound>,
-    /// 0 = normale Stimme, 1 = gemessene laute Stimme
+    /// 0 = normal voice, 1 = measured loud voice
     pub loud_limit: f32,
-    /// Sekunden bis zur vollen Warnung
+    /// Seconds until the full warning
     pub loud_growth: f32,
     pub overlay: bool,
-    /// Reihenfolge von oben nach unten
-    /// Titel, Voice-Chat und Leistung nur ueber Spielen zeigen, nicht auf dem Desktop
+    /// Order from top to bottom
+    /// Show song, voice chat and performance only over games, not on the desktop
     pub overlay_only_in_game: bool,
     pub overlay_items: Vec<Item>,
-    /// 0-5: oben links/mitte/rechts, unten links/mitte/rechts
+    /// 0-5: top left/center/right, bottom left/center/right
     pub overlay_anchor: u8,
     pub overlay_margin: f32,
     pub overlay_scale: f32,
     pub overlay_opacity: f32,
-    /// API-Schluessel fuer TeamSpeak 3 (ClientQuery)
+    /// API key for TeamSpeak 3 (ClientQuery)
     pub teamspeak_key: String,
-    /// Programmname des Players, den `MUSIC` meint
+    /// Program name of the player that `MUSIC` refers to
     pub music_player: String,
     pub language: String,
     pub theme: String,
     pub close_to_tray: bool,
-    /// Der Hinweis auf das Symbol neben der Uhr kam schon
+    /// The hint about the icon next to the clock was already shown
     pub tray_explained: bool,
     pub gsi_token: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        // Das Lautstaerkerad braucht einen Tastatur-Hook. Der soll nicht ungefragt laufen.
+        // The volume wheel needs a keyboard hook. It should not run without being asked for.
         let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
             version: 3,
@@ -530,12 +530,12 @@ impl Default for Config {
 }
 
 impl Config {
-    /// So lange ueberbrueckt der Mix Sprechpausen. Der Rest von `restore_seconds` ist das Aufblenden.
+    /// This is how long the mix bridges pauses in speech. The rest of `restore_seconds` is the fade back up.
     pub fn pause(&self) -> std::time::Duration {
         std::time::Duration::from_secs_f32((self.restore_seconds * 0.5).min(1.0))
     }
 
-    /// Uebernimmt jedes gueltige Feld einzeln; ein kaputtes Feld kostet nicht die ganze Datei.
+    /// Takes over each valid field individually; one broken field does not cost the whole file.
     pub fn from_json(text: &str) -> Option<Self> {
         let Value::Object(given) = serde_json::from_str(text).ok()? else { return None };
         let mut merged = serde_json::to_value(Config::default()).ok()?;
@@ -551,7 +551,7 @@ impl Config {
         config.clamp();
         if config.version < 2 {
             config.join_talk_rules();
-            // eine selbst gewaehlte Sprachtaste bleibt gueltig
+            // a push-to-talk key chosen by the user stays valid
             config.voice_from_game = config.voice == Config::default().voice;
         }
         if config.version < 3 {
@@ -561,7 +561,7 @@ impl Config {
         Some(config)
     }
 
-    /// 0.2.0 machte die Musik beim Sprechen nur so leise wie in der Runde. Unveraenderte Vorgaben ziehen mit.
+    /// 0.2.0 made the music only as quiet while talking as in the round. Unchanged defaults move along.
     fn lower_talk_rules(&mut self) {
         for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
             for (preset, talk) in [(Preset::Standard, 40), (Preset::Focus, 40), (Preset::Friends, 30)] {
@@ -574,8 +574,8 @@ impl Config {
         }
     }
 
-    /// Bis 0.1.0 hatten die Vorgaben eigene Regeln fuer andere und fuer einen selbst. Wer sie nie
-    /// geaendert hat, bekommt die gemeinsame; eigene Regeln bleiben, wie sie sind.
+    /// Up to 0.1.0 the defaults had separate rules for others and for yourself. Whoever never changed
+    /// them gets the joint one; own rules stay as they are.
     fn join_talk_rules(&mut self) {
         for rules in [&mut self.rules, &mut self.drunk_rules].into_iter().chain(self.game_rules.values_mut()) {
             let old = |when, percent| Rule { enabled: true, ..Rule::new(when, MUSIC, percent, Only::Anytime) };
@@ -599,12 +599,12 @@ impl Config {
         for b in &mut self.bindings {
             b.step = b.step.clamp(1, 50);
             b.app = b.app.trim().trim_end_matches(".exe").to_lowercase();
-            // wer den Player beim Namen nennt, meint die Musik; so folgt alles einem Wechsel des Players
+            // naming the player means the music; this way everything follows a change of player
             if b.app == self.music_player {
                 b.app = MUSIC.into();
             }
         }
-        // ein Spiel selbst darf nie stumm werden, sonst hoert einen das Team nicht
+        // a game itself must never be muted, otherwise the team cannot hear you
         let games = std::mem::take(&mut self.games);
         self.games = games.iter().map(|g| voice_app(g)).filter(|g| !g.is_empty()).collect();
         self.mute_apps = std::mem::take(&mut self.mute_apps).iter().map(|a| voice_app(a)).filter(|a| can_mute(a) && !self.games.contains(a)).collect();
@@ -620,7 +620,7 @@ impl Config {
             if r.app == self.music_player {
                 r.app = MUSIC.into();
             }
-            // nur die Musik laesst sich gezielt anhalten; alles andere wird stattdessen sehr leise
+            // only the music can be paused on purpose; everything else becomes very quiet instead
             r.percent = if r.percent == 0 && r.app == MUSIC { 0 } else { r.percent.clamp(5, 100) };
         }
         self.not_games = std::mem::take(&mut self.not_games).iter().map(|g| voice_app(g)).filter(|g| !g.is_empty() && !self.games.contains(g)).collect();
@@ -630,7 +630,7 @@ impl Config {
         self.games.dedup();
         self.loud_growth = self.loud_growth.clamp(2.0, 30.0);
         self.restore_seconds = self.restore_seconds.clamp(0.3, 5.0);
-        // jeder Baustein genau einmal, auch nach einem Update mit neuen
+        // every part exactly once, also after an update with new ones
         let mut items: Vec<Item> = Vec::new();
         for item in self.overlay_items.drain(..).chain(Config::default().overlay_items) {
             if !items.iter().any(|i| i.part == item.part) {
@@ -649,12 +649,12 @@ impl Config {
         self.overlay_margin = self.overlay_margin.clamp(0.0, 300.0);
         self.overlay_scale = self.overlay_scale.clamp(0.7, 1.6);
         self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
-        // ohne Messung wuerde die Warnung nur raten
+        // without calibration the warning would only be guessing
         self.warn_loud &= self.voice_profile.is_some();
     }
 
-    /// Die Regeln, die gerade gelten: eigene des Spiels oder die allgemeinen
-    /// Regeln eines Spiels, des Drunk Mode oder (None) die allgemeinen
+    /// The rules that currently apply: the game's own or the general ones
+    /// Rules of a game, of the Drunk Mode or (None) the general ones
     pub fn rules_for(&self, game: Option<&str>) -> &[Rule] {
         if game == Some(DRUNK) {
             return &self.drunk_rules;
@@ -669,14 +669,14 @@ impl Config {
         game.and_then(|g| self.game_rules.get_mut(g)).unwrap_or(&mut self.rules)
     }
 
-    /// Soll das Mikrofon dieses Programms (Name wie aus `voice_app`) beim Sprechen im Spiel stumm werden?
+    /// Should the microphone of this program (name as from `voice_app`) be muted while talking in game?
     pub fn mutes(&self, app: &str) -> bool {
         let named = |list: &[String]| list.iter().any(|a| a == app);
         if !self.mute_all {
             return named(&self.mute_apps);
         }
-        // Aufnahmen sollen einen weiter hoeren; ueber Steam laeuft bei manchen Spielen die Stimme ans Team.
-        // Wer sie selbst auswaehlt, bekommt sie trotzdem stumm.
+        // Recordings should still hear you; in some games the voice goes to the team through Steam.
+        // Whoever picks them explicitly gets them muted anyway.
         const NO_CHAT: [&str; 8] = ["obs64", "obs32", "obs", "streamlabs obs", "audacity", "nvidia share", "steam", "parec"];
         !named(&self.mute_except) && (named(&self.mute_apps) || can_mute(app) && !NO_CHAT.contains(&app) && !named(&self.games))
     }
@@ -700,7 +700,7 @@ impl Config {
         if is_game { &mut self.games } else { &mut self.not_games }.push(app);
     }
 
-    /// Braucht irgendeine aktive Regel diesen Ausloeser?
+    /// Does any active rule need this trigger?
     pub fn needs(&self, when: When) -> bool {
         let wants = |r: &Rule| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when.is_talk());
         self.balance && when.is_talk()
@@ -716,7 +716,7 @@ impl Config {
                 let _ = std::fs::copy(&path, file("config.broken.json"));
                 Config::default()
             }),
-            // beim ersten Start nur Spiele anbieten, die es hier auch gibt
+            // on the first start only offer games that actually exist here
             Err(_) => {
                 let mut fresh = Config::default();
                 fresh.games.retain(|name| crate::games::ALL.iter().any(|g| g.process == name && (g.installed)()));
@@ -730,10 +730,10 @@ impl Config {
         config
     }
 
-    /// Erst vollstaendig schreiben, dann ersetzen.
+    /// Write completely first, then replace.
     pub fn save(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(folder())?;
-        // je Prozess eine eigene Zwischendatei, damit App und ogb sich nicht stoeren
+        // one temporary file per process, so that the app and ogb do not get in each other's way
         let temporary = file(&format!("config.{}.tmp", std::process::id()));
         std::fs::write(&temporary, serde_json::to_string_pretty(self)?)?;
         std::fs::rename(temporary, file("config.json"))
@@ -742,12 +742,12 @@ impl Config {
 
 fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
-    // RandomState wird vom Betriebssystem zufaellig geseedet
+    // RandomState is randomly seeded by the operating system
     (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
 }
 
-/// Uebernimmt, was jemand anderes (z. B. ogb) seit `base` in der Datei geaendert hat,
-/// und behaelt ansonsten den eigenen Stand.
+/// Takes over what someone else (e.g. ogb) has changed in the file since `base`,
+/// and otherwise keeps our own state.
 pub fn merge(base: &Config, ours: &Config, theirs: &Config) -> Config {
     let value = |c: &Config| serde_json::to_value(c).unwrap_or_default();
     let (base, mut merged, theirs) = (value(base), value(ours), value(theirs));
@@ -761,7 +761,7 @@ pub fn merge(base: &Config, ours: &Config, theirs: &Config) -> Config {
     serde_json::from_value(merged).unwrap_or_else(|_| ours.clone())
 }
 
-/// Ordner fuer Einstellungen: unter Windows neben dem Programm, sonst nach XDG.
+/// Settings folder: next to the program on Windows, otherwise according to XDG.
 pub fn folder() -> PathBuf {
     if let Some(path) = std::env::var_os("OPENGAMEBAR_DIR") {
         return path.into();
@@ -777,7 +777,7 @@ pub fn file(name: &str) -> PathBuf {
     folder().join(name)
 }
 
-/// Einheitlicher Name eines Voice-Programms: seine Varianten zaehlen als eines.
+/// Uniform name of a voice program: its variants count as one.
 pub fn voice_app(process: &str) -> String {
     let name = process.trim().to_lowercase();
     match name.trim_end_matches(".exe") {
@@ -813,7 +813,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exakte_kombination_gewinnt() {
+    fn exact_combination_wins() {
         let list = vec![Binding::new(0, 0x77, Action::PlayPause, "", 5, false), Binding::new(CTRL, 0x77, Action::Next, "", 5, false)];
         assert_eq!(find(&list, 0x77, CTRL, true).unwrap().action, Action::Next);
         assert_eq!(find(&list, 0x77, 0, false).unwrap().action, Action::PlayPause);
@@ -821,14 +821,14 @@ mod tests {
     }
 
     #[test]
-    fn ducken_stoert_nur_ausserhalb_des_spiels() {
+    fn crouching_only_matters_outside_the_game() {
         let list = vec![Binding::new(0, 0x77, Action::PlayPause, "", 5, false)];
         assert!(find(&list, 0x77, CTRL, true).is_some());
         assert!(find(&list, 0x77, CTRL, false).is_none());
     }
 
     #[test]
-    fn nur_in_game_und_abgeschaltet() {
+    fn only_in_game_and_disabled() {
         let mut list = vec![Binding::new(0, 0x21, Action::VolumeUp, "spotify", 5, true)];
         assert!(find(&list, 0x21, 0, false).is_none());
         assert!(find(&list, 0x21, 0, true).is_some());
@@ -857,13 +857,13 @@ mod tests {
         assert_eq!(load(2, rule("Playing", 40), rule("AnyoneTalks", 45))[1].percent, 45, "own values stay");
         assert_eq!(load(3, rule("Playing", 40), rule("AnyoneTalks", 40))[1].percent, 40);
         assert_eq!(load(1, rule("SomeoneTalks", 30), rule("ITalk", 30)), Preset::Friends.rules());
-        assert_eq!(load(1, rule("Playing", 40), rule("SomeoneTalks", 50))[1].when, When::SomeoneTalks, "eigene Werte bleiben");
-        assert_eq!(load(2, rule("Playing", 40), rule("SomeoneTalks", 40))[1].when, When::SomeoneTalks, "getrennt gewollt bleibt getrennt");
+        assert_eq!(load(1, rule("Playing", 40), rule("SomeoneTalks", 50))[1].when, When::SomeoneTalks, "own values stay");
+        assert_eq!(load(2, rule("Playing", 40), rule("SomeoneTalks", 40))[1].when, When::SomeoneTalks, "separate on purpose stays separate");
     }
 
     #[test]
     fn rules_and_shortcuts_follow_the_music_player() {
-        // eine Datei aus 0.1.0 nennt noch Spotify
+        // a file from 0.1.0 still names Spotify
         let mut c = Config { rules: vec![Rule::new(When::Playing, "spotify", 0, Only::Anytime)], ..Config::default() };
         c.bindings = vec![Binding::new(0, 0x21, Action::VolumeUp, "Spotify.exe", 5, true)];
         c.clamp();
@@ -872,31 +872,31 @@ mod tests {
         c.rules.push(Rule::new(When::Playing, "spotify", 0, Only::Anytime));
         c.clamp();
         assert_eq!((c.music_player.as_str(), c.rules[0].app.as_str()), ("vlc", MUSIC));
-        assert_eq!((c.rules[1].app.as_str(), c.rules[1].percent), ("spotify", 5), "nur der gewaehlte Player kann pausieren");
+        assert_eq!((c.rules[1].app.as_str(), c.rules[1].percent), ("spotify", 5), "only the chosen player can be paused");
         c.music_player = MUSIC.into();
         c.clamp();
         assert_eq!(c.music_player, "spotify");
     }
 
     #[test]
-    fn doppelte_belegung() {
+    fn duplicate_shortcut() {
         let list = Config::default().bindings;
         assert_eq!(conflict(&list, &list[1].clone(), None), Some(1));
         assert_eq!(conflict(&list, &list[1].clone(), Some(1)), None);
     }
 
     #[test]
-    fn ein_kaputtes_feld_kostet_nicht_alles() {
-        let config = Config::from_json(r#"{"voice": 66, "loud_limit": "kaputt", "unbekannt": 1, "mute_apps": ["discord"]}"#).unwrap();
+    fn one_broken_field_does_not_cost_everything() {
+        let config = Config::from_json(r#"{"voice": 66, "loud_limit": "broken", "unknown": 1, "mute_apps": ["discord"]}"#).unwrap();
         assert!(config.voice_from_game);
         assert!(!Config::from_json(r#"{"version": 1, "voice": 66}"#).unwrap().voice_from_game, "own key from 0.1.0 stays");
         assert!(Config::from_json(r#"{"version": 1}"#).unwrap().voice_from_game);
         assert_eq!((config.voice, config.loud_limit, config.mute_apps.len()), (66, 1.0, 1));
-        assert!(Config::from_json("{abgeschnitten").is_none());
+        assert!(Config::from_json("{cut off").is_none());
     }
 
     #[test]
-    fn overlay_bausteine_sind_vollstaendig_und_einmalig() {
+    fn overlay_parts_are_complete_and_unique() {
         let text = r#"{"overlay_items": [{"part":"Music","show":"Always"},{"part":"Music","show":"Off"},{"part":"Performance","show":"Events"},{"part":"Loud","show":"Always"}]}"#;
         let items = Config::from_json(text).unwrap().overlay_items;
         assert_eq!(items.len(), Part::ALL.len());
@@ -906,13 +906,13 @@ mod tests {
     }
 
     #[test]
-    fn jedes_voice_programm_aber_nie_das_spiel() {
+    fn every_voice_program_but_never_the_game() {
         let config = Config::from_json(r#"{"mute_apps": ["ts3client_win64", "TeamSpeak", "Mumble.exe", "cs2", "valorant", ""], "games": ["VALORANT.exe"]}"#).unwrap();
         assert_eq!(config.mute_apps, ["mumble", "teamspeak"]);
     }
 
     #[test]
-    fn presets_lassen_das_spiel_laut_und_ausnahmen_gelten_je_spiel() {
+    fn presets_leave_the_game_loud_and_exceptions_apply_per_game() {
         for p in Preset::ALL {
             assert!(p.rules().iter().all(|r| r.app == MUSIC && r.enabled), "{p:?}");
             let mut c = Config { rules: p.rules(), ..Config::default() };
@@ -930,12 +930,12 @@ mod tests {
     }
 
     #[test]
-    fn hook_laeuft_nicht_ungefragt() {
+    fn hook_does_not_run_unasked() {
         assert!(Config::default().bindings.iter().all(|b| !b.enabled || !matches!(b.key, VOLUME_DOWN | VOLUME_UP)));
     }
 
     #[test]
-    fn fremde_und_eigene_aenderungen_bleiben_beide() {
+    fn foreign_and_own_changes_both_stay() {
         let base = Config::default();
         let (mut ours, mut theirs) = (base.clone(), base.clone());
         ours.voice = 66;
@@ -947,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn werte_werden_begrenzt() {
+    fn values_are_clamped() {
         let mut config = Config::default();
         config.bindings[0].step = 200;
         config.overlay_anchor = 99;

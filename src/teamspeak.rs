@@ -1,4 +1,4 @@
-//! Status aus TeamSpeak 3 ueber die mitgelieferte ClientQuery-Schnittstelle (nur lesend).
+//! Status from TeamSpeak 3 via the bundled ClientQuery interface (read only).
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
@@ -7,22 +7,22 @@ use std::time::Duration;
 pub struct Status {
     pub mic_muted: bool,
     pub sound_muted: bool,
-    /// man selbst wird gerade uebertragen
+    /// you are currently being transmitted
     pub i_talk: bool,
-    /// Namen der anderen, die gerade sprechen
+    /// names of the others who are talking right now
     pub talking: Vec<String>,
-    /// niemand sonst ist im Channel
+    /// nobody else is in the channel
     pub alone: bool,
 }
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub enum Link {
-    /// kein Schluessel hinterlegt
+    /// no key stored
     #[default]
     NoKey,
     NotRunning,
     WrongKey,
-    /// TeamSpeak laeuft, ist aber mit keinem Server verbunden
+    /// TeamSpeak is running but not connected to any server
     NoServer,
     Online(Status),
 }
@@ -35,7 +35,7 @@ fn unescape(text: &str) -> String {
             ('\\', Some('s')) => result.push(' '),
             ('\\', Some('p')) => result.push('|'),
             ('\\', Some(other @ ('\\' | '/'))) => result.push(other),
-            ('\\', _) => {} // Steuerzeichen
+            ('\\', _) => {} // control characters
             _ => result.push(c),
         }
     }
@@ -46,7 +46,7 @@ fn value<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
     entry.split_whitespace().find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
 }
 
-/// Wertet `whoami` und `clientlist -voice` aus. Dazu die Nummern der Sprechenden.
+/// Evaluates `whoami` and `clientlist -voice`. Also returns the ids of those talking.
 fn status(me: &str, clients: &str) -> Option<(Status, Vec<String>)> {
     let (id, channel) = (value(me, "clid")?, value(me, "cid")?);
     let on = |entry: &str, key: &str| value(entry, key) == Some("1");
@@ -58,7 +58,7 @@ fn status(me: &str, clients: &str) -> Option<(Status, Vec<String>)> {
         .unzip();
     let alone = !clients.split('|').any(|c| value(c, "clid") != Some(id) && value(c, "cid") == Some(channel));
     let mic_muted = on(own, "client_input_muted");
-    // stumm geschaltet hoert einen niemand, auch wenn man redet
+    // while muted nobody hears you, even if you talk
     let i_talk = on(own, "client_flag_talking") && !mic_muted;
     Some((Status { mic_muted, sound_muted: on(own, "client_output_muted"), i_talk, talking, alone }, ids))
 }
@@ -72,7 +72,7 @@ impl Client {
         let stream = TcpStream::connect_timeout(&address, Duration::from_millis(500)).map_err(|_| Link::NotRunning)?;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let mut client = Client { reader: BufReader::new(stream) };
-        // der Schluessel darf keine weiteren Befehle enthalten
+        // the key must not contain any further commands
         let key: String = key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
         match client.command(&format!("auth apikey={key}")) {
             Ok(Ok(_)) => Ok(client),
@@ -81,7 +81,7 @@ impl Client {
         }
     }
 
-    /// Aeusseres Ergebnis: Verbindung, inneres: Antwort oder Fehlernummer
+    /// Outer result: connection, inner: answer or error number
     fn command(&mut self, text: &str) -> std::io::Result<Result<String, u32>> {
         self.reader.get_mut().write_all(format!("{text}\n").as_bytes())?;
         let mut data = String::new();
@@ -103,7 +103,7 @@ impl Client {
     }
 
     pub fn read(&mut self) -> std::io::Result<Link> {
-        // der Tab, den der Nutzer gerade offen hat
+        // the tab the user currently has open
         if let Ok(tab) = self.command("currentschandlerid")?
             && let Some(id) = value(&tab, "schandlerid")
         {
@@ -112,7 +112,7 @@ impl Client {
         let Ok(me) = self.command("whoami")? else { return Ok(Link::NoServer) };
         let Ok(clients) = self.command("clientlist -voice")? else { return Ok(Link::NoServer) };
         let Some((mut status, ids)) = status(&me, &clients) else { return Ok(Link::NoServer) };
-        // wen man selbst stumm geschaltet hat, den hoert man nicht
+        // whoever you muted yourself, you do not hear
         for (i, id) in ids.iter().enumerate().rev() {
             let answer = self.command(&format!("clientvariable clid={id} client_is_muted"))?;
             if answer.is_ok_and(|a| value(&a, "client_is_muted") == Some("1")) {
@@ -131,20 +131,20 @@ pub fn address() -> SocketAddr {
 mod tests {
     use super::*;
 
-    const CLIENTS: &str = r"clid=4 cid=1 client_nickname=Ich client_flag_talking=1 client_input_muted=1 client_output_muted=0|clid=5 cid=1 client_nickname=Anna\sB\p client_flag_talking=1 client_input_muted=0|clid=6 cid=2 client_nickname=Fremd client_flag_talking=1|clid=7 cid=1 client_nickname=Still client_flag_talking=0";
+    const CLIENTS: &str = r"clid=4 cid=1 client_nickname=Me client_flag_talking=1 client_input_muted=1 client_output_muted=0|clid=5 cid=1 client_nickname=Anna\sB\p client_flag_talking=1 client_input_muted=0|clid=6 cid=2 client_nickname=Stranger client_flag_talking=1|clid=7 cid=1 client_nickname=Quiet client_flag_talking=0";
 
     #[test]
-    fn wertet_die_antwort_aus() {
+    fn evaluates_the_answer() {
         let (s, ids) = status("clid=4 cid=1", CLIENTS).unwrap();
         assert_eq!(ids, ["5"]);
         assert_eq!(s, Status { mic_muted: true, sound_muted: false, i_talk: false, talking: vec!["Anna B|".into()], alone: false });
-        // allein im Channel, auch wenn auf dem Server noch andere sind
+        // alone in the channel, even if there are others on the server
         assert!(status("clid=6 cid=2", CLIENTS).unwrap().0.alone);
         assert_eq!(status("clid=9 cid=1", CLIENTS), None);
         assert_eq!(status("", ""), None);
     }
 
-    /// Kleiner Nachbau des TeamSpeak-Servers
+    /// Small replica of the TeamSpeak server
     fn fake(key: &'static str, online: bool, anna_muted: bool) -> SocketAddr {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -170,12 +170,12 @@ mod tests {
     }
 
     #[test]
-    fn spricht_das_protokoll() {
+    fn speaks_the_protocol() {
         assert!(matches!(Client::connect(fake("AB-1", true, false), "AB-1\n").unwrap().read().unwrap(), Link::Online(s) if s.mic_muted && s.talking.len() == 1));
-        // von mir stumm geschaltet: Fuer mich spricht dann niemand
+        // muted by me: then nobody is talking as far as I am concerned
         assert!(matches!(Client::connect(fake("AB-1", true, true), "AB-1").unwrap().read().unwrap(), Link::Online(s) if s.talking.is_empty()));
         assert_eq!(Client::connect(fake("AB-1", false, false), "AB-1").unwrap().read().unwrap(), Link::NoServer);
-        assert!(matches!(Client::connect(fake("AB-1", true, false), "falsch"), Err(Link::WrongKey)));
+        assert!(matches!(Client::connect(fake("AB-1", true, false), "wrong"), Err(Link::WrongKey)));
         assert!(matches!(Client::connect(([127, 0, 0, 1], 1).into(), "x"), Err(Link::NotRunning)));
     }
 }

@@ -1,5 +1,5 @@
-//! Trainingsdaten fuer `training/train.py`: Merkmale aus Aufnahmen, wie sie die App hoeren wuerde.
-//! Aufruf: effort_features <Ordner mit AVID-Saetzen (16 kHz)> <Ordner mit Geraeuschen (48 kHz)> <Ziel.csv>
+//! Training data for `training/train.py`: features from recordings, as the app would hear them.
+//! Usage: effort_features <folder with AVID sentences (16 kHz)> <folder with noises (48 kHz)> <target.csv>
 use opengamebar::effort::{self, WINDOW};
 use opengamebar::voice::{Block, Ear};
 use std::io::Write;
@@ -22,7 +22,7 @@ fn wav(path: &std::path::Path) -> Vec<f32> {
     data[start..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()
 }
 
-/// Ein Mikrofon: Abstand, Nahbesprechung, Klangfarbe, Rauschen, Uebersteuern
+/// A microphone: distance, close talking, tone colour, noise, clipping
 struct Mic {
     gain: f32,
     bass: f32,
@@ -39,7 +39,7 @@ fn hear(mic: &Mic, speech: &[f32], noise: &[f32], rng: &mut Rng) -> Vec<Block> {
         .enumerate()
         .map(|(i, s)| {
             let s = s / peak * mic.gain;
-            low += 0.075 * (s - low); // 200 Hz bei 16 kHz
+            low += 0.075 * (s - low); // 200 Hz at 16 kHz
             let tilted = s + mic.tilt * (s - last);
             last = s;
             let n = noise.get((offset + i * 3) % noise.len().max(1)).copied().unwrap_or(0.0);
@@ -78,7 +78,7 @@ fn main() {
                     let normal: Vec<&Vec<f32>> = list.iter().filter(|(e, _)| *e == 0.0).map(|(_, s)| s).collect();
                     let mut lines = String::new();
                     for round in 0..6 {
-                        // gleiches Mikrofon beim Einmessen und danach, aber anderer Abstand
+                        // same microphone for calibration and afterwards, but a different distance
                         let tilt = rng.range(-0.3, 1.0);
                         let quiet = |rng: &mut Rng| Mic { gain: rng.range(0.05, 0.6), bass: rng.range(0.0, 1.0), tilt, noise: 0.0 };
                         let mut learned = Vec::new();

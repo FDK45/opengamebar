@@ -1,5 +1,5 @@
-//! Das Erscheinungsbild: Farben, Schrift, Symbole und wiederkehrende Bausteine.
-//! Regeln: neutrale Grautoene, eine Akzentfarbe fuer Aktives, keine Verlaeufe, kleine Radien.
+//! The look: colours, fonts, icons and reusable building blocks.
+//! Rules: neutral greys, one accent colour for active things, no gradients, small radii.
 use crate::i18n::tr;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin, Painter, Rect, Response, RichText, Role, Sense, Shape, Stroke,
@@ -64,7 +64,7 @@ pub fn bold(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(FontId::new(size, bold_family()))
 }
 
-/// Die Systemschrift; fehlt sie, bleibt die eingebaute.
+/// The system font; if it is missing, the built-in one stays.
 fn fonts() -> FontDefinitions {
     const REGULAR: &[&str] = &[
         "C:/Windows/Fonts/segoeui.ttf",
@@ -132,14 +132,14 @@ pub fn apply_style(ctx: &egui::Context) {
             }
             v.widgets.hovered.weak_bg_fill = p.line;
             v.widgets.active.weak_bg_fill = p.line;
-            // sichtbarer Tastaturfokus
+            // visible keyboard focus
             v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.weak);
             v.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
         });
     }
 }
 
-// ---------------------------------------------------------------- Symbole
+// ---------------------------------------------------------------- Icons
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icon {
@@ -163,9 +163,9 @@ pub enum Icon {
     Edit,
     Remove,
     Music,
-    /// durchgestrichenes Mikrofon
+    /// crossed-out microphone
     Muted,
-    /// Bierkrug: Drunk Mode
+    /// beer mug: Drunk Mode
     Drunk,
     Load,
     Notice,
@@ -180,7 +180,7 @@ enum Part {
 }
 
 impl Icon {
-    /// Auf einem Raster von 24 x 24
+    /// On a 24 x 24 grid
     fn parts(self) -> &'static [Part] {
         use Part::*;
         const SPEAKER: Part = Fill(&[(3.0, 9.5), (6.5, 9.5), (11.0, 5.5), (11.0, 18.5), (6.5, 14.5), (3.0, 14.5)]);
@@ -200,7 +200,7 @@ impl Icon {
                 Line(&[(5.5, 10.5), (6.0, 13.5), (8.5, 16.2), (12.0, 17.0), (15.5, 16.2), (18.0, 13.5), (18.5, 10.5)]),
                 Line(&[(12.0, 17.0), (12.0, 20.5)]),
             ],
-            // Lautstaerke, die kurz nachgibt
+            // volume that briefly gives way
             Icon::Rules => &[
                 Line(&[(3.5, 4.5), (3.5, 19.5)]),
                 Line(&[(7.75, 7.5), (7.75, 16.5)]),
@@ -271,9 +271,9 @@ impl Icon {
     }
 }
 
-// ---------------------------------------------------------------- Bausteine
+// ---------------------------------------------------------------- Building blocks
 
-/// Zustand als Punkt mit Text: leuchtet, solange er gilt
+/// State as a dot with text: lit while it applies
 pub fn lamp(ui: &mut Ui, on: bool, text: &str) {
     let p = colors(ui);
     ui.horizontal(|ui| {
@@ -283,7 +283,7 @@ pub fn lamp(ui: &mut Ui, on: bool, text: &str) {
     });
 }
 
-/// Das Zeichen der App
+/// The app's logo
 pub fn logo(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let scale = size / 32.0;
@@ -293,7 +293,7 @@ pub fn logo(ui: &mut Ui, size: f32) {
     }
 }
 
-/// Eine Flaeche mit Ueberschrift; mehrere Zeilen darin trennt `line`.
+/// A panel with a heading; `line` separates multiple rows inside it.
 pub fn group(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
     if !title.is_empty() {
         ui.add_space(6.0);
@@ -316,16 +316,16 @@ pub fn hint(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).small().color(colors(ui).weak)).wrap());
 }
 
-/// Beschriftung links, Bedienelement rechts.
+/// Label on the left, control on the right.
 pub fn row(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     row_center(ui, label, detail, control);
 }
 
-/// Wie `row`; liefert die Hoehe, auf der das Bedienelement sitzt.
+/// Like `row`; returns the height at which the control sits.
 pub fn row_center(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&mut Ui)) -> f32 {
     ui.horizontal(|ui| {
         ui.set_min_height(38.0);
-        // so viel Platz fuer den Text, wie das Bedienelement uebrig laesst; seine Breite steht erst danach fest
+        // as much room for the text as the control leaves; its width is only known afterwards
         let id = ui.scope_id().with(("control", label));
         let known = ui.data(|d| d.get_temp::<f32>(id));
         let width = (ui.available_width() - known.map_or(290.0, |w| w + 24.0)).max(140.0);
@@ -333,7 +333,7 @@ pub fn row_center(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 1.0;
             if detail.is_empty() {
-                ui.add_space(9.5); // einzeilig: auf Hoehe des Bedienelements
+                ui.add_space(9.5); // single line: level with the control
             }
             ui.add(egui::Label::new(label).wrap());
             if !detail.is_empty() {
@@ -351,7 +351,7 @@ pub fn row_center(ui: &mut Ui, label: &str, detail: &str, control: impl FnOnce(&
     .inner
 }
 
-/// Regler am rechten Rand einer Zeile, der Wert steht wie ueberall rechts davon.
+/// Slider at the right edge of a row, with the value to its right as everywhere.
 pub fn slider(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(vec2(190.0 + 8.0 + VALUE, 30.0), Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -361,7 +361,7 @@ pub fn slider(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// Breite des Zahlenfelds neben einem Regler, passt fuer "100 %"
+/// Width of the number field next to a slider, fits "100 %"
 pub const VALUE: f32 = 63.0;
 
 fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
@@ -386,7 +386,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Mehrere sich ausschliessende Moeglichkeiten nebeneinander.
+/// Several mutually exclusive options side by side.
 pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) {
     let p = colors(ui);
     Frame::new().fill(p.back).corner_radius(RADIUS).inner_margin(Margin::same(2)).show(ui, |ui| {
@@ -394,7 +394,7 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &s
         ui.spacing_mut().button_padding = vec2(10.0, 3.0);
         ui.spacing_mut().interact_size.y = 26.0;
         ui.horizontal(|ui| {
-            // am rechten Rand legt egui von rechts nach links aus
+            // at the right edge egui lays out from right to left
             let mut order: Vec<_> = options.iter().collect();
             if ui.layout().prefer_right_to_left() {
                 order.reverse();
@@ -418,7 +418,7 @@ pub fn primary(ui: &mut Ui, text: &str) -> Response {
     ui.add(egui::Button::new(bold(text, 14.0).color(p.back)).fill(p.text))
 }
 
-/// Knopf nur mit Symbol; der Name erscheint beim Darueberfahren und fuer Vorleseprogramme.
+/// Icon-only button; the name appears on hover and for screen readers.
 pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
@@ -432,7 +432,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, size: f32) -> Response {
     response.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Grosse Schaltflaeche auf der Startseite: Symbol, Name, Zustand.
+/// Large button on the home page: icon, name, state.
 pub fn tile(ui: &mut Ui, width: f32, icon: Icon, name: &str, state: &str, on: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 84.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, format!("{name}: {state}")));
@@ -455,7 +455,7 @@ pub fn tile(ui: &mut Ui, width: f32, icon: Icon, name: &str, state: &str, on: bo
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Tasten wie auf einer Tastatur.
+/// Keys as on a keyboard.
 pub fn keycaps(ui: &mut Ui, parts: &[String]) {
     let p = colors(ui);
     ui.horizontal(|ui| {
@@ -468,7 +468,7 @@ pub fn keycaps(ui: &mut Ui, parts: &[String]) {
     });
 }
 
-/// Verlauf der letzten 30 Sekunden mit aktuellem Wert.
+/// History of the last 30 seconds with the current value.
 pub fn graph(ui: &mut Ui, width: f32, name: &str, values: &[f32]) {
     let p = colors(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(width, 62.0), Sense::hover());
@@ -484,17 +484,17 @@ pub fn graph(ui: &mut Ui, width: f32, name: &str, values: &[f32]) {
     painter.add(Shape::line(points.collect(), Stroke::new(1.5, p.accent)));
 }
 
-/// Ein Augenblick im Verlauf der eigenen Stimme, so wie er war. Die Grenze kann sich danach aendern.
+/// One moment in the history of the user's voice, as it was. The limit may change afterwards.
 #[derive(Clone, Copy)]
 pub struct Heard {
     pub score: f32,
     pub limit: f32,
-    /// Die Warnung war zu sehen
+    /// The warning was visible
     pub warned: bool,
 }
 
-/// Verlauf der eigenen Stimme mit der Grenze, die sich ziehen laesst. `history`: je Wert ein
-/// Balken, der neueste rechts; 0 = normale Stimme oder Stille, 2 = sehr laut.
+/// History of the user's voice with a draggable limit. `history`: one bar per
+/// value, newest on the right; 0 = normal voice or silence, 2 = very loud.
 pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<Heard>, length: usize, limit: &mut f32, range: std::ops::RangeInclusive<f32>) {
     let p = colors(ui);
     let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::click_and_drag());
@@ -519,7 +519,7 @@ pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<Heard>, len
         if heard.score > 0.02 {
             painter.rect_filled(bar, 1.0, if heard.warned || heard.score > heard.limit { p.danger } else { p.accent });
         }
-        // wo die Grenze damals lag, sonst saehe eine alte Warnung aus, als kaeme sie darunter
+        // where the limit was back then, else an old warning would seem to have happened below it
         if (heard.limit - *limit).abs() > 0.02 {
             painter.hline(right - step..=right, y(heard.limit), Stroke::new(1.0, p.weak));
         }
@@ -527,7 +527,7 @@ pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<Heard>, len
     let at = y(*limit);
     painter.hline(rect.x_range(), at, Stroke::new(2.0, p.text));
     painter.circle_filled(egui::pos2(rect.right() - 12.0, at), 6.0, p.text);
-    // ueber der Linie, ganz oben darunter
+    // above the line, below it at the very top
     let (side, gap) = if at - rect.top() > 22.0 { (egui::Align2::LEFT_BOTTOM, -4.0) } else { (egui::Align2::LEFT_TOP, 4.0) };
     painter.text(egui::pos2(rect.left() + 8.0, at + gap), side, tr("Warns from here", "Ab hier Warnung"), egui::FontId::proportional(12.0), p.text);
 }

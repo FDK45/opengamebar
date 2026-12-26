@@ -1,21 +1,21 @@
-//! Macht aus dem, was die App beobachtet, eine Aussage: Wer spricht, laeuft die Runde, liegt das Spiel vorn?
-//! Ohne Betriebssystem, damit sich ganze Ablaeufe testen lassen.
+//! Turns what the app observes into a statement: who is talking, is the round on, is the game in front?
+//! Without an operating system, so that whole sequences can be tested.
 use crate::games::{self, Report, Told};
 use crate::rules::{Hold, Situation};
 use std::time::{Duration, Instant};
 
-/// Beobachtung eines Augenblicks
+/// Observation of one moment
 #[derive(Clone, Copy, Default)]
 pub struct Seen<'a> {
-    /// Spiel im Vordergrund
+    /// Game in front
     pub front: Option<&'a str>,
-    /// Die Sprechtaste des Spiels ist unten
+    /// The game's push-to-talk key is down
     pub key: bool,
-    /// Man selbst spricht laut TeamSpeak oder Mikrofon
+    /// You are talking, according to TeamSpeak or the microphone
     pub my_voice: bool,
-    /// Jemand im Voice-Chat spricht
+    /// Someone in voice chat is talking
     pub others: bool,
-    /// So lange zaehlt eine Sprechpause noch als Reden
+    /// A pause in speech this long still counts as talking
     pub pause: Duration,
 }
 
@@ -24,12 +24,12 @@ pub struct Scene {
     report: Option<(Report, Instant)>,
     game: Option<String>,
     me: Hold,
-    /// Pause, die fuer die eigene Stimme gerade gilt
+    /// Pause that currently applies to your own voice
     pause: Duration,
 }
 
 impl Scene {
-    /// Meldung eines Spiels. Ohne Aussage gilt der letzte Stand weiter.
+    /// Report of a game. If it says nothing, the last state remains.
     pub fn report(&mut self, new: Report, now: Instant) {
         let before = self.report.take().filter(|(r, _)| r.game == new.game).map(|(r, _)| r.told).unwrap_or_default();
         let told = match new.told.playing {
@@ -39,32 +39,32 @@ impl Scene {
         self.report = Some((Report { told, ..new }, now));
     }
 
-    /// Das laufende oder zuletzt gesehene Spiel
+    /// The running or last seen game
     pub fn game(&self) -> Option<&str> {
         self.game.as_deref()
     }
 
-    /// Wie das Spiel es meldet
+    /// As the game reports it
     pub fn alive(&self) -> Option<bool> {
         self.report.as_ref().filter(|(r, _)| self.game.as_deref().is_none_or(|g| g == r.game)).and_then(|(r, _)| r.told.playing)
     }
 
-    /// Liefert die Lage und ob gerade ueber die Sprechtaste im Spiel gesprochen wird.
+    /// Returns the situation and whether you are talking via the push-to-talk key in game.
     pub fn look(&mut self, seen: Seen, now: Instant) -> (Situation, bool) {
-        // Bleiben die regelmaessigen Meldungen aus, ist das Spiel zu
+        // If the regular reports stop, the game is closed
         if self.report.as_ref().is_some_and(|(r, t)| now.duration_since(*t) > games::silence(&r.game)) {
             self.report = None;
         }
-        // CS2 kann im Hintergrund weiter melden, waehrend man laengst etwas anderes spielt
+        // CS2 may keep reporting in the background while you are long playing something else
         let last = self.report.as_ref().map(|(r, _)| r).filter(|r| seen.front.is_none_or(|front| front == r.game));
-        // auch nach Alt+Tab ist das zuletzt gesehene Spiel gemeint
+        // the last seen game is meant even after Alt+Tab
         self.game = last.map(|r| r.game.clone()).or(seen.front.map(Into::into)).or(self.game.take());
-        // auf dem Desktop und beim Schreiben im Chat ist die Sprechtaste nur ein Buchstabe
+        // on the desktop and while typing in chat the push-to-talk key is just a letter
         let typing = last.is_some_and(|r| r.told.typing);
         let key = seen.key && seen.front.is_some() && !typing;
         let talking = key || seen.my_voice;
         if talking {
-            // die Erkennung der Stimme klingt selbst schon rund eine halbe Sekunde nach
+            // voice detection itself already trails for about half a second
             self.pause = if key { seen.pause } else { seen.pause.saturating_sub(Duration::from_millis(500)) };
         }
         let situation = Situation {
@@ -75,14 +75,14 @@ impl Scene {
             game: self.game.clone(),
             in_game: seen.front.is_some(),
             someone_talks: seen.others,
-            // sofort da, und ueber Sprechpausen hinweg gehalten
+            // there at once, and held across pauses in speech
             i_talk: self.me.update(now, talking, self.pause) || talking,
         };
         (situation, key)
     }
 }
 
-/// So lange darf ein Spiel schweigen, das sich alle 10 Sekunden meldet
+/// How long a game that reports every 10 seconds may stay silent
 pub const HEARTBEAT: Duration = Duration::from_secs(13);
 
 #[cfg(test)]
@@ -91,7 +91,7 @@ mod tests {
     use crate::config::{MUSIC, Preset};
     use crate::rules::mix;
 
-    /// Ein Abend mit CS2, mit den Meldungen, wie das Spiel sie schickt
+    /// An evening of CS2, with the reports as the game sends them
     struct Evening {
         scene: Scene,
         now: Instant,
@@ -117,7 +117,7 @@ mod tests {
             self
         }
 
-        /// (Musik in Prozent, Voice-Chat wird stummgeschaltet)
+        /// (music in percent, voice chat gets muted)
         fn music(&mut self) -> (u8, bool) {
             let (situation, key) = self.scene.look(self.seen, self.now);
             (mix(&self.preset.rules(), &situation).get(MUSIC).copied().unwrap_or(100), key)
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!((look("competitive", "live", 100, false, false), look("casual", "live", 0, false, false)), ((40, false), (100, true)));
     }
 
-    /// (Musik, Spiel) in Prozent
+    /// (music, game) in percent
     fn drunk(preset: Preset, situation: &Situation) -> (u8, u8) {
         let mix = mix(&preset.rules(), situation);
         (mix.get(MUSIC).copied().unwrap_or(100), mix.get("cs2").copied().unwrap_or(100))
@@ -217,13 +217,13 @@ mod tests {
             for (round, health) in [(bomb, 100), (live, 20)] {
                 assert_eq!(drunk(preset, &look("live", round, "me", health, false)), (15, alive.1), "tight");
             }
-            // die Bombe geht einen Toten nichts mehr an, und nach der Runde ist es vorbei
+            // the bomb no longer matters to a dead player, and after the round it is over
             assert_eq!(drunk(preset, &look("live", bomb, "mate", 100, false)), dead);
             assert_eq!(drunk(preset, &look("live", r#"{"phase":"over","bomb":"planted"}"#, "me", 100, false)), alive);
             assert_eq!(drunk(preset, &look("warmup", live, "me", 100, false)), dead);
             assert_eq!(drunk(preset, &Situation { game: Some("cs2".into()), ..Situation::default() }), (100, 100), "on the desktop");
         }
-        // nicht verbunden: niemand weiss, ob man lebt, also bleibt das Spiel laut
+        // not connected: nobody knows whether you are alive, so the game stays loud
         let silent = Scene::default().look(Seen { front: Some("cs2"), ..Seen::default() }, now).0;
         assert_eq!(drunk(Preset::MusicFirst, &silent), (100, 100), "no report from the game");
         assert_eq!(drunk(Preset::FiftyFifty, &look("live", live, "me", 100, false)), (65, 65));
@@ -277,7 +277,7 @@ mod tests {
         e.seen.my_voice = false;
         assert_eq!(e.after(700).music().0, 20, "taking a breath");
         assert_eq!(e.after(600).music().0, 100, "finished");
-        // die Taste loszulassen oeffnet den Voice-Chat trotzdem sofort
+        // releasing the key still opens the voice chat at once
         e.seen.key = true;
         e.music();
         assert!(e.after(200).music().1);
@@ -306,7 +306,7 @@ mod tests {
         e.seen.front = None;
         assert_eq!(e.after(11_000).music().0, 40, "a report every 10 seconds is enough");
         assert_eq!(e.after(3_000).music().0, 100);
-        // andere Spiele duerfen sich seltener melden
+        // other games may report less often
         e.scene.report(Report { game: "dota2".into(), told: Told { playing: Some(true), ..Told::default() } }, e.now);
         assert_eq!(e.after(20_000).music().0, 40);
         assert_eq!(e.after(6_000).music().0, 100);
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn every_preset_in_every_moment() {
-        // (lebt, jemand spricht) -> Musik; 0 = Pause
+        // (alive, someone talks) -> music; 0 = pause
         for (preset, dead, alive, dead_talk, alive_talk) in
             [(Preset::Standard, 100, 40, 20, 20), (Preset::Focus, 100, 0, 20, 0), (Preset::Relaxed, 100, 65, 100, 65), (Preset::Friends, 100, 100, 20, 20)]
         {

@@ -1,9 +1,9 @@
-//! Sprache: Englisch ist Standard, Deutsch bei deutschem System oder auf Wunsch.
+//! Language: English is the default, German on a German system or on request.
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static GERMAN: AtomicBool = AtomicBool::new(false);
 
-/// `choice` ist "auto", "en" oder "de".
+/// `choice` is "auto", "en" or "de".
 pub fn set(choice: &str) {
     let german = match choice {
         "de" => true,

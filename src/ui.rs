@@ -1,4 +1,4 @@
-//! Das Hauptfenster.
+//! The main window.
 use crate::config::{Action, Binding, Config, DRUNK, GAME, MUSIC, Only, PLAYERS, Preset, Rule, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
 use crate::engine::{self, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
@@ -56,7 +56,7 @@ impl Page {
     }
 }
 
-/// Ein Kuerzel in Bearbeitung; `index` None = neu
+/// A shortcut being edited; `index` None = new
 struct Editor {
     index: Option<usize>,
     binding: Binding,
@@ -69,43 +69,43 @@ struct App {
     engine: Option<std::thread::JoinHandle<()>>,
     page: Page,
     editor: Option<Editor>,
-    /// Spiel, dessen Regeln gerade bearbeitet werden; None = alle
+    /// Game whose rules are being edited; None = all
     rules_of: Option<String>,
-    /// Namen der Mikrofone, beim Oeffnen der Seite gelesen
+    /// Microphone names, read when the page is opened
     microphones: Option<Vec<String>>,
     recording_voice_key: bool,
-    /// Voice-Chats, die beim Ausschalten auf der Startseite gewaehlt waren
+    /// Voice chats that were selected when muting was turned off on the home page
     muted_before: Option<(bool, Vec<String>)>,
-    /// Reiter und Regeln, die eine Vorlage zuletzt ersetzt hat
+    /// Tab and rules that a preset replaced last
     own_mix: Option<(Option<String>, Vec<Rule>)>,
     preview: Option<Instant>,
     autostart: bool,
     visible: bool,
-    /// Bilder, bis das Fenster nach einem stillen Start wirklich versteckt ist
+    /// Frames until the window is really hidden after a quiet start
     quiet: u8,
     quitting: bool,
-    /// GPU, CPU, RAM der letzten 30 Sekunden
+    /// GPU, CPU, RAM of the last 30 seconds
     history: [VecDeque<f32>; 3],
     measured: Instant,
-    /// Wie laut die eigene Stimme zuletzt klang, solange die Seite offen ist
+    /// How loud the user's voice sounded recently, while the page is open
     voice: VecDeque<Heard>,
     voice_at: Instant,
-    /// None = noch nicht versucht
+    /// None = not tried yet
     glass: Option<bool>,
     #[cfg(feature = "shots")]
     shots: usize,
 }
 
-/// 12 Sekunden, zehn Werte je Sekunde
+/// 12 seconds, ten values per second
 const VOICE_LENGTH: usize = 120;
 const NAVIGATION: f32 = 188.0;
-/// Zeilen, die laenger werden, liest man schlechter
+/// Longer lines are harder to read
 const CONTENT: f32 = 760.0;
 
 pub fn run() -> eframe::Result {
     let config = Config::load();
     i18n::set(&config.language);
-    // der Ordner kann umgezogen sein; Tests und Entwicklung lassen das Startmenue in Ruhe
+    // the folder may have moved; tests and development leave the start menu alone
     if !cfg!(debug_assertions) && std::env::var_os("OPENGAMEBAR_DIR").is_none() {
         platform::set_menu_entry(config.menu_entry);
         platform::refresh_installed_version(crate::update::CURRENT);
@@ -117,11 +117,11 @@ pub fn run() -> eframe::Result {
     let engine = std::thread::spawn(move || engine::run(shared, own, events));
     let icon = egui::IconData { rgba: platform::icon(), width: platform::ICON_SIZE as u32, height: platform::ICON_SIZE as u32 };
     let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Glow, // nur damit ist das Overlay zuverlaessig durchsichtig
+        renderer: eframe::Renderer::Glow, // only with this is the overlay reliably transparent
         viewport: ViewportBuilder::default()
             .with_inner_size([940.0, 700.0])
             .with_min_inner_size([760.0, 480.0])
-            // breiter gaebe es nur leere Flaeche; hoeher zeigt mehr
+            // wider would only add empty space; taller shows more
             .with_max_inner_size([NAVIGATION + CONTENT + 66.0, 4000.0])
             .with_maximize_button(false)
             .with_icon(icon)
@@ -175,8 +175,8 @@ fn percent(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>) -
     .changed()
 }
 
-/// Ein Schalter fuer alle Voice-Chats, darunter einzelne: bekannte, ausgewaehlte und alle, die
-/// gerade ein Mikrofon offen haben
+/// One switch for all voice chats, individual ones below: known ones, selected ones and all
+/// that currently have a microphone open
 fn voice_apps(ui: &mut Ui, config: &mut Config, open: &[String]) {
     let all = tr("All voice chats", "Alle Voice-Chats");
     row(ui, all, tr("Also new ones. Never the game itself", "Auch neue. Nie das Spiel selbst"), |ui| {
@@ -197,7 +197,7 @@ fn voice_apps(ui: &mut Ui, config: &mut Config, open: &[String]) {
     }
 }
 
-/// Was das Stummschalten gerade tut, oder warum es nichts tut
+/// What muting is doing right now, or why it does nothing
 fn mute_status(config: &Config, live: &Live) -> (bool, String) {
     let apps = if config.mute_all { tr("all voice chats", "alle Voice-Chats").into() } else { config.mute_apps.iter().map(|a| app_label(a)).collect::<Vec<_>>().join(", ") };
     let keys = live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
@@ -216,7 +216,7 @@ fn mute_status(config: &Config, live: &Live) -> (bool, String) {
     (false, text)
 }
 
-/// Warum die Musik gerade leiser ist
+/// Why the music is quieter right now
 fn music_status(live: &Live, player: &str) -> Option<String> {
     let talking = match &live.teamspeak {
         Link::Online(t) if !t.talking.is_empty() => format!("{} {}", t.talking.join(", "), tr("talking", "am Reden")),
@@ -307,7 +307,7 @@ impl App {
                         Some(_) => (tr("Playing", "Wiedergabe"), ""),
                         None => (tr("Nothing is playing", "Es läuft nichts"), tr("Start your music player", "Starte deinen Musik-Player")),
                     };
-                    ui.add_space(if detail.is_empty() { 20.0 } else { 9.0 }); // mittig neben dem 64 hohen Bild
+                    ui.add_space(if detail.is_empty() { 20.0 } else { 9.0 }); // centred next to the 64 px high picture
                     ui.add(egui::Label::new(bold(title, 18.0)).truncate());
                     if !detail.is_empty() {
                         ui.add(egui::Label::new(RichText::new(detail).color(p.weak)).truncate());
@@ -327,7 +327,7 @@ impl App {
     fn home(&mut self, ui: &mut Ui, s: &mut Shared) {
         group(ui, "", |ui| {
             self.media(ui, &mut s.live, &s.config.music_player);
-            // die zwei Gruende, warum sonst still nichts passiert
+            // the two reasons why nothing would otherwise happen, silently
             let mut missing = |ui: &mut Ui, text: &str, button: &str, tab: Option<&str>| {
                 row(ui, text, "", |ui| {
                     if ui.button(button).clicked() {
@@ -356,12 +356,12 @@ impl App {
             }
         });
         let state = |on: bool, text: &'static str| if on { text } else { tr("Off", "Aus") };
-        // im schmalen Fenster zwei statt vier Kacheln je Reihe
+        // two instead of four tiles per row in a narrow window
         let columns = if ui.available_width() < 620.0 { 2.0 } else { 4.0 };
         let width = ((ui.available_width() - 8.0 * (columns - 1.0)) / columns).floor();
         let mut go = None;
         ui.horizontal_wrapped(|ui| {
-            // was noch eingerichtet werden muss, fuehrt zur passenden Seite statt still nichts zu tun
+            // whatever still needs setting up leads to its page instead of silently doing nothing
             let active = s.config.rules_for(s.live.situation.game.as_deref().filter(|_| s.live.situation.in_game)).iter().filter(|r| r.enabled).count();
             let on = s.config.auto_mix && active > 0;
             let text = match active {
@@ -399,7 +399,7 @@ impl App {
                 if on && s.live.voice_keys.is_empty() && !s.config.mute_on_claude {
                     go = Some(Page::Voice);
                 } else if on {
-                    // die Auswahl kommt beim naechsten Einschalten zurueck
+                    // the selection comes back the next time it is turned on
                     self.muted_before = Some((std::mem::take(&mut s.config.mute_all), std::mem::take(&mut s.config.mute_apps)));
                 } else {
                     (s.config.mute_all, s.config.mute_apps) = self.muted_before.take().unwrap_or((true, Vec::new()));
@@ -568,7 +568,7 @@ impl App {
         let mut save = false;
         let mut both = false;
         let recording = matches!(s.live.capture, Capture::Waiting(_));
-        // Esc bricht zuerst nur das Aufnehmen ab; das hat die Engine vielleicht schon getan
+        // Esc first only cancels recording; the engine may already have done that
         let was_recording = std::mem::replace(&mut editor.recording, recording);
         let b = &mut editor.binding;
         let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::same(22)).shadow(egui::Shadow::NONE);
@@ -620,7 +620,7 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let button = ui.button(tr("Record keys", "Tasten aufnehmen"));
                         if button.clicked() {
-                            button.surrender_focus(); // sonst loest die Leertaste den Knopf erneut aus
+                            button.surrender_focus(); // otherwise the space bar triggers the button again
                             s.live.capture_modifiers = false;
                             s.live.capture = Capture::Waiting(Instant::now());
                         }
@@ -867,7 +867,7 @@ impl App {
         });
     }
 
-    /// Welches Mikrofon, und ob die App gerade zuhoert
+    /// Which microphone, and whether the app is listening
     fn microphone(&mut self, ui: &mut Ui, s: &mut Shared) {
         let detail = match &s.live.mic_error {
             Some(error) => error.as_str(),
@@ -881,7 +881,7 @@ impl App {
             row(ui, tr("Microphone", "Mikrofon"), detail, |ui| {
                 let standard = tr("System default", "Standard des Systems");
                 if names.is_empty() {
-                    // unter Linux waehlt man das Mikrofon im System
+                    // on Linux the microphone is chosen in the system
                     if cfg!(windows) {
                         ui.label(RichText::new(tr("No microphone found", "Kein Mikrofon gefunden")).color(colors(ui).warning));
                     } else {
@@ -936,7 +936,7 @@ impl App {
         });
     }
 
-    /// Eine Regel als Satz mit auswaehlbaren Teilen. false = loeschen
+    /// A rule as a sentence with selectable parts. false = delete
     fn rule(ui: &mut Ui, r: &mut Rule, apps: &[String]) -> bool {
         let mut keep = true;
         fn pick<T: PartialEq + Clone>(ui: &mut Ui, id: &str, value: &mut T, all: &[(T, String)]) {
@@ -960,7 +960,7 @@ impl App {
                         let before = r.when;
                         pick(ui, "when", &mut r.when, &When::ALL.map(|w| (w, w.name().to_string())));
                         if r.when != before && !r.when.is_talk() {
-                            r.only = Only::Anytime; // die Bedingung ist ab jetzt nicht mehr zu sehen
+                            r.only = Only::Anytime; // the condition is no longer visible from now on
                         }
                         if r.when.is_talk() {
                             pick(ui, "only", &mut r.only, &Only::ALL.map(|o| (o, o.name().to_string())));
@@ -1056,7 +1056,7 @@ impl App {
         );
         let mut seen = std::collections::BTreeSet::new();
         apps.retain(|a| *a != s.config.music_player && seen.insert(a.clone()));
-        // Reiter: allgemeine Regeln oder die Ausnahme eines Spiels
+        // Tabs: general rules or the exception for one game
         if self.rules_of.as_ref().is_some_and(|g| g != DRUNK && !s.config.games.contains(g)) {
             self.rules_of = None;
         }
@@ -1229,7 +1229,7 @@ impl App {
         });
     }
 
-    /// Was nur Counter-Strike 2 betrifft; steht im Reiter dieses Spiels.
+    /// What only concerns Counter-Strike 2; lives in that game's tab.
     fn cs2(&self, ui: &mut Ui, s: &mut Shared) {
         group(ui, "", |ui| {
             let detail = if s.live.port_busy {
@@ -1323,7 +1323,7 @@ impl App {
         }
     }
 
-    /// Kleiner Bildschirm zum Anklicken der Position
+    /// Small screen for clicking the position
     fn position(&self, ui: &mut Ui, c: &mut Config) {
         let p = colors(ui);
         let (screen, _) = ui.allocate_exact_size(vec2(240.0, 135.0), Sense::hover());
@@ -1389,7 +1389,7 @@ impl App {
                             }
                             choice(ui, &mut item.show, &options);
                         });
-                        // die Pfeile zuletzt: erst jetzt steht die Mitte der Zeile fest
+                        // the arrows last: only now is the centre of the row known
                         for (k, icon, name, possible) in [(0, Icon::Up, tr("Move up", "Nach oben"), i > 0), (1, Icon::Down, tr("Move down", "Nach unten"), i < last)] {
                             let rect = Rect::from_center_size(egui::pos2(left + 12.0 + 24.0 * k as f32, y), vec2(24.0, 24.0));
                             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -1590,7 +1590,7 @@ impl eframe::App for App {
         } else if open {
             self.show_window(ctx, true);
         } else if toggle {
-            // im Vordergrund: ausblenden, sonst nach vorne holen
+            // in front: hide, otherwise bring to the front
             let front = self.visible && ctx.input(|i| i.viewport().focused == Some(true));
             self.show_window(ctx, !front);
         }
@@ -1604,8 +1604,8 @@ impl eframe::App for App {
                 );
             }
         }
-        // eframe zeigt sein Fenster nach dem ersten Bild immer. Beim stillen Start ist es bis dahin
-        // verhuellt und wird gleich wieder versteckt.
+        // eframe always shows its window after the first frame. On a quiet start it is cloaked until then
+        // and hidden again right away.
         if self.quiet > 0 {
             self.quiet -= 1;
             if self.quiet > 0 {
@@ -1616,7 +1616,7 @@ impl eframe::App for App {
         }
         if self.page == Page::Voice && self.visible && self.voice_at.elapsed() > Duration::from_millis(100) {
             if self.voice_at.elapsed() > Duration::from_secs(2) {
-                self.voice.clear(); // die Seite war zu, das sind nicht mehr die letzten Sekunden
+                self.voice.clear(); // the page was closed, these are no longer the last seconds
             }
             self.voice_at = Instant::now();
             let s = lock(&self.state);
@@ -1650,7 +1650,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         if !self.visible {
-            return; // nur das Overlay ist zu sehen, seine Fenster fuehrt `logic`
+            return; // only the overlay is visible, `logic` takes care of its windows
         }
         let p = colors(ui);
         let state = self.state.clone();
@@ -1658,7 +1658,7 @@ impl eframe::App for App {
         let s = &mut *shared;
         #[cfg(feature = "shots")]
         self.demo(s);
-        // Mica scheint nur ganz leicht durch, der Inhalt bleibt immer auf festem Grund
+        // Mica shines through only slightly, the content always stays on solid ground
         let side = if self.glass == Some(true) { p.back.gamma_multiply(0.72) } else { p.surface };
         egui::Panel::left("navigation").exact_size(NAVIGATION).resizable(false).show_separator_line(false).frame(Frame::new().fill(side).inner_margin(Margin::same(12))).show(
             ui,
@@ -1689,7 +1689,7 @@ impl eframe::App for App {
             },
         );
         egui::CentralPanel::default().frame(Frame::new().fill(p.back).inner_margin(Margin::symmetric(28, 22))).show(ui, |ui| {
-            // vor dem Rollbalken messen, sonst springt die Breite zwischen den Seiten
+            // measure before the scrollbar, otherwise the width jumps between pages
             let width = (ui.available_width() - 16.0).min(CONTENT);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(width);
@@ -1746,10 +1746,10 @@ impl eframe::App for App {
     }
 }
 
-/// Entwicklung: jede Seite hell und dunkel als Bild ablegen, dann beenden.
+/// Development: save every page as a picture in light and dark, then quit.
 #[cfg(feature = "shots")]
 impl App {
-    /// Beispielwerte, damit die Bilder ohne laufende Programme etwas zeigen
+    /// Sample values, so the pictures show something without running programs
     fn demo(&mut self, s: &mut Shared) {
         s.live.track = Some(engine::Track { title: "Night Drive".into(), artist: "The Example Band".into(), playing: true });
         s.live.apps = [("spotify", 0.32, false), ("cs2", 0.8, false), ("discord", 0.65, false), ("firefox", 0.5, true)]
@@ -1765,7 +1765,7 @@ impl App {
 
     fn take_shots(&mut self, ctx: &egui::Context) {
         if std::env::var_os("OPENGAMEBAR_SHOT_OVERLAY").is_some() {
-            self.preview.get_or_insert_with(Instant::now); // nur das Overlay, das Bild macht der Test
+            self.preview.get_or_insert_with(Instant::now); // only the overlay, the test takes the picture
             return;
         }
         const WAIT: usize = 12;

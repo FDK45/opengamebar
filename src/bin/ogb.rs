@@ -1,4 +1,4 @@
-//! Kommandozeile fuer Skripte und KI-Agenten, siehe AGENTS.md.
+//! Command line for scripts and AI agents, see AGENTS.md.
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     std::process::exit(match opengamebar::cli::run(&arguments) {

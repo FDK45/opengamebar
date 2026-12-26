@@ -1,6 +1,6 @@
-//! Linux: Ton ueber pactl (PulseAudio/PipeWire), Medien ueber MPRIS (busctl), Tasten und
-//! Bildschirm ueber X11, Aufnahme ueber ffmpeg. Unter Wayland sieht ein Programm keine
-//! fremden Tasten; dort bleiben Tastenkuerzel und Aufnahme auf X11-Spiele beschraenkt.
+//! Linux: audio via pactl (PulseAudio/PipeWire), media via MPRIS (busctl), keys and
+//! screen via X11, recording via ffmpeg. Under Wayland a program cannot see other
+//! programs' keys; there, shortcuts and recording stay limited to X11 games.
 use super::{Native, Usage};
 use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
@@ -20,7 +20,7 @@ use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
 pub const SUPPORTED: bool = true;
-/// Ohne Symbol neben der Uhr waere ein geschlossenes Fenster nicht wiederzufinden
+/// Without an icon next to the clock a closed window could not be found again
 pub const TRAY: bool = false;
 
 fn output(program: &str, arguments: &[&str]) -> Option<String> {
@@ -52,7 +52,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// pactl kennt keinen Ausschlag; unter Linux meldet deshalb nur TeamSpeak, wer spricht
+    /// pactl has no peak level; so on Linux only TeamSpeak reports who is talking
     pub fn peak(&self) -> f32 {
         0.0
     }
@@ -82,7 +82,7 @@ fn parse_sessions(text: &str, mic: bool) -> Vec<Session> {
             let property = |name: &str| s["properties"][name].as_str().filter(|v| !v.is_empty());
             let app = property("application.process.binary").or(property("application.name"))?;
             let app = app.rsplit(['/', '\\']).next()?.trim_end_matches(".exe").to_lowercase();
-            // Kanaele koennen verschieden laut sein, der lauteste zaehlt
+            // channels can differ in volume, the loudest one counts
             let volume = s["volume"].as_object()?.values().filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').trim().parse::<f32>().ok()).fold(0.0, f32::max);
             Some(Session {
                 id: format!("{app}:{}", property("media.name").unwrap_or_default()),
@@ -97,7 +97,7 @@ fn parse_sessions(text: &str, mic: bool) -> Vec<Session> {
         .collect()
 }
 
-// ---------------------------------------------------------------- Medien
+// ---------------------------------------------------------------- Media
 
 #[derive(Default)]
 pub struct Media {}
@@ -142,7 +142,7 @@ impl Media {
     }
 }
 
-/// Eine JSON-Zeile je Eigenschaft: zuerst der Zustand, dann die Titeldaten
+/// One JSON line per property: first the state, then the track data
 fn parse_track(text: &str) -> Option<Track> {
     let mut lines = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap_or_default());
     let status = lines.next()?;
@@ -152,13 +152,13 @@ fn parse_track(text: &str) -> Option<Track> {
     Some(Track { title: field("xesam:title").as_str().unwrap_or_default().into(), artist: artists.join(", "), playing: status["data"].as_str()? == "Playing" })
 }
 
-// ---------------------------------------------------------------- Leistung
+// ---------------------------------------------------------------- Performance
 
 pub struct Perf {
     times: (u64, u64),
 }
 
-/// (Leerlauf, gesamt) aus der ersten Zeile von /proc/stat
+/// (idle, total) from the first line of /proc/stat
 fn cpu_times(text: &str) -> (u64, u64) {
     let numbers: Vec<u64> = text.lines().next().unwrap_or_default().split_whitespace().skip(1).take(8).filter_map(|n| n.parse().ok()).collect();
     (numbers.iter().skip(3).take(2).sum(), numbers.iter().sum())
@@ -182,7 +182,7 @@ impl Perf {
         let now = cpu_times(&std::fs::read_to_string("/proc/stat").unwrap_or_default());
         let (idle, total) = (now.0.saturating_sub(self.times.0), now.1.saturating_sub(self.times.1));
         self.times = now;
-        // AMD und Intel; NVIDIA stellt den Wert hier nicht bereit
+        // AMD and Intel; NVIDIA does not provide the value here
         let gpu = (0..4).find_map(|i| std::fs::read_to_string(format!("/sys/class/drm/card{i}/device/gpu_busy_percent")).ok()?.trim().parse().ok());
         Usage { cpu: if total > 0 { 100.0 * (1.0 - idle as f32 / total as f32) } else { 0.0 }, ram: memory(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default()), gpu }
     }
@@ -195,11 +195,11 @@ struct X {
     root: Window,
     active: Atom,
     pid: Atom,
-    /// Tastencode -> Windows-Tastennummer, mit der alles andere arbeitet
+    /// keycode -> Windows virtual key code, which everything else works with
     keys: Vec<(u8, u32)>,
 }
 
-/// X11-Zeichen in Windows-Tastennummern
+/// X11 keysyms to Windows virtual key codes
 fn virtual_key(sym: u32) -> Option<u32> {
     Some(match sym {
         0x30..=0x39 | 0x41..=0x5A | 0x20 => sym,
@@ -255,7 +255,7 @@ impl X {
         let (first, last) = (connection.setup().min_keycode, connection.setup().max_keycode);
         let map = connection.get_keyboard_mapping(first, last - first + 1).ok()?.reply().ok()?;
         let width = map.keysyms_per_keycode.max(1) as usize;
-        // mit Ziffernblock stehen die Ziffern erst an zweiter Stelle
+        // with a numpad, the digits only come second
         let keys = map
             .keysyms
             .chunks(width)
@@ -281,8 +281,8 @@ impl X {
     }
 
     fn down(&self, state: &[u8], vk: u32) -> bool {
-        // wie Windows: 0x10 bis 0x12 meinen Umschalt, Strg und Alt auf beiden Seiten; rechts bleibt
-        // Alt aussen vor, das ist auf vielen Tastaturen AltGr
+        // like Windows: 0x10 to 0x12 mean Shift, Ctrl and Alt on both sides; right Alt is
+        // left out, on many keyboards it is AltGr
         let sides = match vk {
             0x10 => [0xA0, 0xA1],
             0x11 => [0xA2, 0xA3],
@@ -298,7 +298,7 @@ fn x() -> Option<&'static X> {
     DISPLAY.get_or_init(X::open).as_ref()
 }
 
-/// Tastenzustand, hoechstens 5 ms alt: eine Abfrage reicht fuer alle Tasten.
+/// Key state, at most 5 ms old: one query is enough for all keys.
 fn keymap(x: &X) -> [u8; 32] {
     static LAST: std::sync::Mutex<Option<(Instant, [u8; 32])>> = std::sync::Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -315,7 +315,7 @@ fn keymap(x: &X) -> [u8; 32] {
 pub fn key_down(vk: u32) -> bool {
     let Some(x) = x() else { return false };
     if vk == 0x04 {
-        // X11 meldet nur die ersten drei Maustasten als Zustand
+        // X11 reports only the first three mouse buttons as state
         return x.connection.query_pointer(x.root).ok().and_then(|c| c.reply().ok()).is_some_and(|r| r.mask.contains(KeyButMask::BUTTON2));
     }
     x.down(&keymap(x), vk)
@@ -338,19 +338,19 @@ pub fn front_app() -> String {
     let read = || {
         let x = x()?;
         let pid = x.number(x.front()?, x.pid)?;
-        // exe ist bei Spielen unter Proton der Starter, comm der Name des Spiels
+        // for Proton games exe is the launcher, comm the name of the game
         std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()
     };
     read().map(|n| n.trim().trim_end_matches(".exe").to_lowercase()).unwrap_or_default()
 }
 
-/// Beim Spiel selbst wird nichts gelesen ausser Name und Startpfad in /proc.
+/// Nothing is read from the game itself except name and start path in /proc.
 pub fn front() -> crate::games::Front {
     let app = front_app();
     let path = || {
         let x = x()?;
         let pid = x.number(x.front()?, x.pid)?;
-        // unter Proton steht der Pfad des Spiels nur in der Befehlszeile
+        // under Proton the game's path is only in the command line
         let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
         let program = std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.display().to_string()).unwrap_or_default();
         Some(format!("{program} {}", String::from_utf8_lossy(line.split(|b| *b == 0).next()?)))
@@ -378,13 +378,13 @@ pub fn game_screen() -> Option<[f32; 4]> {
     Some([m.x as f32, m.y as f32, m.width as f32, m.height as f32])
 }
 
-/// Alle Bildschirme, gleiche Angaben wie `game_screen`
+/// All screens, same values as `game_screen`
 pub fn screens() -> Vec<[f32; 4]> {
     let monitors = || Some(x()?.connection.randr_get_monitors(x()?.root, true).ok()?.reply().ok()?.monitors);
     monitors().unwrap_or_default().iter().map(|m| [m.x as f32, m.y as f32, m.width as f32, m.height as f32]).collect()
 }
 
-/// Ein Bit je Kombination: untere 16 fuer leiser, obere 16 fuer lauter.
+/// One bit per combination: lower 16 for quieter, upper 16 for louder.
 static WHEEL: AtomicU32 = AtomicU32::new(0);
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -401,7 +401,7 @@ fn mask(mods: u8) -> ModMask {
         .fold(ModMask::from(0u16), |m, (_, x)| m | *x)
 }
 
-/// Reserviert die belegten Lautstaerketasten, damit die Desktopumgebung nicht mitregelt.
+/// Grabs the assigned volume keys so the desktop environment does not act on them too.
 pub fn start_native(callback: impl Fn(Native) + Send + Sync + 'static) {
     std::thread::spawn(move || {
         let Some(x) = X::open() else { return };
@@ -412,7 +412,7 @@ pub fn start_native(callback: impl Fn(Native) + Send + Sync + 'static) {
                 for bit in 0..32 {
                     let (key, mods) = (if bit < 16 { VOLUME_DOWN } else { VOLUME_UP }, mask(bit as u8 & 15));
                     for code in x.codes(key) {
-                        // Feststelltaste und Ziffernblock-Sperre duerfen nicht stoeren
+                        // Caps Lock and Num Lock must not get in the way
                         for lock in [ModMask::from(0u16), ModMask::LOCK, ModMask::M2, ModMask::LOCK | ModMask::M2] {
                             if wanted & (1 << bit) != 0 {
                                 let _ = x.connection.grab_key(true, x.root, mods | lock, code, GrabMode::ASYNC, GrabMode::ASYNC).map(|c| c.ignore_error());
@@ -429,7 +429,7 @@ pub fn start_native(callback: impl Fn(Native) + Send + Sync + 'static) {
                 if let Event::KeyPress(press) = event
                     && let Some((_, key)) = x.keys.iter().find(|(code, _)| *code == press.detail)
                 {
-                    // Zustand im Moment des Drucks; bis hier koennen die Tasten schon wieder los sein
+                    // state at the moment of the press; by now the keys may already be released
                     callback(Native { key: *key, mods: pressed_with(press.state) });
                 }
             }
@@ -438,7 +438,7 @@ pub fn start_native(callback: impl Fn(Native) + Send + Sync + 'static) {
     });
 }
 
-// ---------------------------------------------------------------- Aufnahme
+// ---------------------------------------------------------------- Recording
 
 fn target_folder(video: bool) -> Result<PathBuf, String> {
     let (kind, fallback) = if video { ("VIDEOS", "Videos") } else { ("PICTURES", "Pictures") };
@@ -463,7 +463,7 @@ fn ffmpeg(rate: &str) -> Result<Command, String> {
     let [x, y, w, h] = game_screen().ok_or(tr("needs an X11 session", "braucht eine X11-Sitzung"))?;
     let display = std::env::var("DISPLAY").unwrap_or_default();
     let mut command = Command::new("ffmpeg");
-    // gerade Kantenlaengen fuer H.264
+    // even side lengths for H.264
     let size = format!("{}x{}", w as u32 & !1, h as u32 & !1);
     command.args(["-loglevel", "error", "-y", "-f", "x11grab", "-framerate", rate, "-video_size", &size, "-i", &format!("{display}+{x},{y}")]);
     command.stdout(Stdio::null()).stderr(Stdio::piped());
@@ -500,7 +500,7 @@ impl Recorder {
     pub fn start() -> Result<Self, String> {
         let path = target_folder(true)?.join(file_name("mp4"));
         let mut error = String::new();
-        // ohne erreichbaren Tonserver wenigstens das Bild aufnehmen
+        // without a reachable sound server, record at least the picture
         for sound in [true, false] {
             let mut command = ffmpeg("60")?;
             if sound {
@@ -518,7 +518,7 @@ impl Recorder {
     }
 
     pub fn stop(mut self) -> Result<PathBuf, String> {
-        // "q" laesst ffmpeg die Datei sauber abschliessen
+        // "q" lets ffmpeg finish the file cleanly
         if let Some(mut input) = self.child.stdin.take() {
             let _ = input.write_all(b"q");
         }
@@ -539,12 +539,12 @@ unsafe extern "C" {
     fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
 }
 
-/// Im Signal ist fast nichts erlaubt, ein Schalter schon.
+/// Almost nothing is allowed inside a signal handler, a flag is.
 extern "C" fn end(_: i32) {
     crate::engine::ENDING.store(true, Ordering::Relaxed);
 }
 
-/// Beim zweiten Start wird das vorhandene Fenster geholt.
+/// A second start brings up the existing window.
 pub fn first_instance() -> bool {
     let path = socket();
     if let Ok(mut other) = UnixStream::connect(&path) {
@@ -554,8 +554,8 @@ pub fn first_instance() -> bool {
     if let Some(folder) = path.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
-    let _ = std::fs::remove_file(&path); // Rest eines Absturzes
-    // Abmelden, Strg+C und `kill`: erst Lautstaerken und Mikrofone zurueckstellen
+    let _ = std::fs::remove_file(&path); // left over from a crash
+    // logout, Ctrl+C and `kill`: put volumes and microphones back first
     for number in [1, 2, 15] {
         unsafe { signal(number, end) };
     }
@@ -638,7 +638,7 @@ pub fn steam_path() -> Option<String> {
         .map(|p| p.display().to_string())
 }
 
-/// Kurzer Sinuston ueber die Standardausgabe
+/// Short sine tone on the default output
 pub fn beep(frequency: u32, millis: u32) {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     std::thread::spawn(move || {
@@ -690,31 +690,31 @@ mod tests {
     }
 
     #[test]
-    fn liest_pactl() {
+    fn reads_pactl() {
         let text = r#"[{"index":42,"corked":false,"mute":true,"volume":{"front-left":{"value":1,"value_percent":"45%"},"front-right":{"value":1,"value_percent":"50%"}},"properties":{"application.name":"Spotify","application.process.binary":"/opt/spotify/spotify","media.name":"Spotify"}},{"index":7}]"#;
         let list = parse_sessions(text, false);
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].app.as_str(), list[0].index.as_str(), list[0].muted, list[0].active, list[0].volume), ("spotify", "42", true, true, 0.5));
-        assert!(parse_sessions("kaputt", false).is_empty());
+        assert!(parse_sessions("broken", false).is_empty());
     }
 
     #[test]
-    fn liest_mpris() {
-        let text = "{\"type\":\"s\",\"data\":\"Playing\"}\n{\"type\":\"a{sv}\",\"data\":{\"xesam:title\":{\"type\":\"s\",\"data\":\"Lied\"},\"xesam:artist\":{\"type\":\"as\",\"data\":[\"A\",\"B\"]}}}\n";
+    fn reads_mpris() {
+        let text = "{\"type\":\"s\",\"data\":\"Playing\"}\n{\"type\":\"a{sv}\",\"data\":{\"xesam:title\":{\"type\":\"s\",\"data\":\"Song\"},\"xesam:artist\":{\"type\":\"as\",\"data\":[\"A\",\"B\"]}}}\n";
         let track = parse_track(text).unwrap();
-        assert_eq!((track.title.as_str(), track.artist.as_str(), track.playing), ("Lied", "A, B", true));
+        assert_eq!((track.title.as_str(), track.artist.as_str(), track.playing), ("Song", "A, B", true));
         assert!(!parse_track("{\"type\":\"s\",\"data\":\"Paused\"}").unwrap().playing);
         assert!(parse_track("").is_none());
     }
 
     #[test]
-    fn liest_proc() {
+    fn reads_proc() {
         assert_eq!(cpu_times("cpu  10 0 10 70 10 0 0 0 0 0\ncpu0 1"), (80, 100));
         assert_eq!(memory("MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable: 250 kB\n"), 75.0);
     }
 
     #[test]
-    fn tastennummern_wie_unter_windows() {
+    fn key_codes_match_windows() {
         assert_eq!(virtual_key(0x76), Some(0x56)); // v
         assert_eq!(virtual_key(0xFFCA), Some(0x7C)); // F13
         assert_eq!(virtual_key(0x1008FF13), Some(VOLUME_UP));

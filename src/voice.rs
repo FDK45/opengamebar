@@ -1,7 +1,7 @@
-//! Hoert auf das Mikrofon und erkennt, ob jemand spricht und ob er zu laut ist.
+//! Listens to the microphone and detects whether someone is talking and whether they are too loud.
 //!
-//! Erst entfernt der Rauschfilter alles, was keine Stimme ist, dann beurteilt `effort` den Klang.
-//! Der Pegel spielt fuer das Urteil keine Rolle. Es wird nichts gespeichert oder verschickt.
+//! First the noise filter removes everything that is not voice, then `effort` rates the sound.
+//! The level plays no part in the verdict. Nothing is stored or sent.
 use crate::effort::{self, Sound};
 use crate::filter::{Cleaner, RATE};
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -10,40 +10,40 @@ use std::collections::VecDeque;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-/// None = das Mikrofon ist weggefallen
+/// None = the microphone is gone
 pub type Message = Option<Block>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
     pub db: f32,
-    /// Stimmhoehe in Halbtoenen ueber 55 Hz; Geraeusche haben keine
+    /// Pitch in semitones above 55 Hz; noises have none
     pub pitch: Option<f32>,
-    /// Klang der Stimme ohne Pegel, fuer `effort`
+    /// Sound of the voice without level, for `effort`
     pub sound: Option<Sound>,
-    /// reiner hoher Ton, also Pfeifen
+    /// pure high tone, i.e. whistling
     pub whistle: bool,
-    /// Das Mikrofon war uebersteuert: Verzerrung klingt scharf, ohne dass jemand ruft
+    /// The microphone clipped: distortion sounds harsh without anyone shouting
     pub clipped: bool,
 }
 
 pub fn analyze(samples: &[f32], rate: u32) -> Block {
     let db = decibel(samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32);
     let whistle = db > -50.0 && is_whistle(samples, rate);
-    // nach dem Rauschfilter ist Stille fast still, leise Mikrofone zaehlen deshalb auch
+    // after the noise filter silence is almost silent, so quiet microphones count too
     let pitch = (db > -65.0 && !whistle).then(|| pitch(samples, rate)).flatten().map(|hz| 12.0 * (hz / 55.0).log2());
     let sound = pitch.map(|p| effort::sound(samples, rate, p));
     Block { db, pitch, sound, whistle, clipped: is_clipped(samples) }
 }
 
-/// Beim Uebersteuern bleiben mehrere Werte hintereinander am Anschlag stehen.
+/// When clipping, several consecutive values stay stuck at full scale.
 fn is_clipped(samples: &[f32]) -> bool {
     let peak = samples.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
     let flat = samples.windows(3).filter(|w| w.iter().all(|s| s.abs() > peak * 0.995)).count();
     peak > 0.5 && flat * 100 > samples.len()
 }
 
-/// Was die Erkennung hoert: Rauschfilter zuerst, damit Staubsauger, Pfeifen und Tippen gar nicht
-/// erst wie eine Stimme aussehen koennen. Danach Bloecke von 50 ms.
+/// What detection hears: noise filter first, so vacuum cleaners, whistling and typing cannot
+/// even look like a voice. Then blocks of 50 ms.
 pub struct Ear {
     cleaner: Cleaner,
     raw: Vec<f32>,
@@ -61,7 +61,7 @@ impl Ear {
         self.raw.extend_from_slice(samples);
         self.cleaner.push(samples, |frame| self.clean.extend_from_slice(frame));
         while self.clean.len() >= SIZE {
-            // das Uebersteuern steckt im Original; ein Block Nachlauf gleicht die Verzoegerung aus
+            // the clipping is in the original; one block of run-on compensates for the delay
             let now = is_clipped(&self.raw);
             self.raw.clear();
             let block: Vec<f32> = self.clean.drain(..SIZE).collect();
@@ -71,7 +71,7 @@ impl Ear {
     }
 }
 
-/// Fasst auf etwa 12 kHz zusammen und entfernt zweimal alles unterhalb von `cut` Hz.
+/// Downsamples to about 12 kHz and twice removes everything below `cut` Hz.
 fn prepare(samples: &[f32], rate: u32, cut: f32) -> (Vec<f32>, f32) {
     let skip = (rate / 12_000).max(1) as usize;
     let mut data: Vec<f32> = samples.chunks(skip).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
@@ -87,8 +87,8 @@ fn prepare(samples: &[f32], rate: u32, cut: f32) -> (Vec<f32>, f32) {
     (data, rate)
 }
 
-/// Pfeifen ist fast ein reiner Sinus: Jeder Messwert folgt dann aus den beiden davor.
-/// Eine Stimme hat Obertoene, Rauschen ist gar nicht vorhersagbar.
+/// Whistling is almost a pure sine: each sample then follows from the two before it.
+/// A voice has overtones, noise cannot be predicted at all.
 pub fn is_whistle(samples: &[f32], rate: u32) -> bool {
     let (data, rate) = prepare(samples, rate, 500.0);
     let (mut cross, mut middle, mut power) = (0.0, 0.0, 0.0);
@@ -102,7 +102,7 @@ pub fn is_whistle(samples: &[f32], rate: u32) -> bool {
     }
     let c = (cross / middle).clamp(-1.99, 1.99);
     let angle = (c / 2.0).acos();
-    // Breite des Tons: beim Sinus fast null, bei Stimme und Rauschen gross
+    // width of the tone: almost zero for a sine, large for voice and noise
     let width = ((power - c * cross) / middle).max(0.0).sqrt() / (2.0 * angle.sin());
     let hz = angle * rate / std::f32::consts::TAU;
     width < 0.13 && (650.0..4500.0).contains(&hz)
@@ -112,12 +112,12 @@ fn decibel(power: f32) -> f32 {
     10.0 * power.max(1e-10).log10()
 }
 
-/// Stimmhoehe zwischen 70 und 500 Hz, oder None bei Geraeuschen.
+/// Pitch between 70 and 500 Hz, or None for noises.
 ///
-/// Pusten ins Mikrofon ist tiefes Rauschen: Es ist sich selbst ueber kurze Zeit auch aehnlich,
-/// aber ohne den Einbruch zwischen zwei Schwingungen. Den verlangen wir deshalb.
+/// Blowing into the microphone is low noise: it also resembles itself over short spans,
+/// but without the dip between two oscillations. So we require that dip.
 fn pitch(samples: &[f32], rate: u32) -> Option<f32> {
-    // Wind und Griffgeraeusche liegen vor allem unter 100 Hz
+    // wind and handling noise are mostly below 100 Hz
     let (data, rate) = prepare(samples, rate, 90.0);
     let (low, high) = ((rate / 500.0) as usize, (rate / 70.0) as usize);
     if data.len() <= high + 1 {
@@ -138,17 +138,17 @@ fn pitch(samples: &[f32], rate: u32) -> Option<f32> {
     if best < 0.65 {
         return None;
     }
-    // erste gute Spitze nehmen, sonst landet man eine Oktave zu tief
+    // take the first good peak, otherwise we end up an octave too low
     let mut index = start + scores[start..].iter().position(|s| *s >= best * 0.9)?;
     while index + 1 < scores.len() && scores[index + 1] > scores[index] {
         index += 1;
     }
-    // am Rand ist es keine echte Spitze
+    // at the edge it is not a real peak
     (index > start && index + 1 < scores.len()).then(|| rate / (first + index) as f32)
 }
 
-/// Lernt die normale Stimme. Gezaehlt wird, was als Stimme ankommt, nicht die Zeit auf der Uhr:
-/// Wer Pausen macht oder ein leises Mikrofon hat, braucht nur etwas laenger.
+/// Learns the normal voice. What counts is what arrives as voice, not the time on the clock:
+/// people who pause or have a quiet microphone just need a bit longer.
 #[derive(Default)]
 pub struct Lesson {
     sounds: Vec<Sound>,
@@ -156,16 +156,16 @@ pub struct Lesson {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Learned {
-    /// Anteil der noetigen Stimme
+    /// Share of the voice needed
     Listening(f32),
     Done(Sound),
     TooLittle,
 }
 
 impl Lesson {
-    /// drei Sekunden Stimme in Bloecken von 50 ms
+    /// three seconds of voice in blocks of 50 ms
     const WANTED: usize = 60;
-    /// reicht zur Not, wenn die Zeit um ist
+    /// enough in a pinch when time is up
     const ENOUGH: usize = 40;
     pub const PATIENCE: Duration = Duration::from_secs(40);
 
@@ -186,13 +186,13 @@ impl Lesson {
     }
 }
 
-/// Oeffnet das Mikrofon beim Sprechen. Es zaehlt schon der erste Block, in dem nach dem Rauschfilter
-/// eine Stimme zu hoeren ist, sonst fehlte der Wortanfang.
+/// Opens the microphone when talking. The very first block with a voice after the noise filter
+/// already counts, otherwise the start of the word would be missing.
 #[derive(Default)]
 pub struct Gate(Option<Instant>);
 
 impl Gate {
-    /// Sprechpausen zwischen zwei Saetzen schliessen nicht
+    /// pauses between two sentences do not close it
     const HOLD: Duration = Duration::from_millis(1200);
 
     pub fn push(&mut self, now: Instant, block: &Block) {
@@ -206,7 +206,7 @@ impl Gate {
     }
 }
 
-/// Wie weit jemand ueber seiner Grenze liegt
+/// How far someone is above their limit
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Grade {
     Little,
@@ -214,10 +214,10 @@ pub enum Grade {
     Extreme,
 }
 
-/// Wo die Grenze liegen darf: knapp ueber der normalen Stimme bis kurz vor dem lautesten Schreien
+/// Where the limit may be: just above the normal voice up to just short of the loudest shouting
 pub const LIMITS: std::ops::RangeInclusive<f32> = 0.1..=1.8;
 
-/// Der Nutzer sagt, wie er seinen lautesten Moment `peak` eben fand; danach passt die Grenze dazu.
+/// The user says how they found their loudest moment `peak`; the limit is adjusted to match.
 pub fn judged(limit: f32, peak: f32, fine: bool) -> f32 {
     let new = if fine { limit.max(peak + 0.05) } else { limit.min(peak - 0.1) };
     new.clamp(*LIMITS.start(), *LIMITS.end())
@@ -233,25 +233,25 @@ impl Grade {
     }
 }
 
-/// Abstand ueber der Grenze. Die Warnung beginnt nie darunter; laeuft sie schon, muss man etwas
-/// leiser werden als die Grenze, sonst flackert sie. Auch bei der kleinsten Grenze endet sie bei 0.
+/// Distance above the limit. The warning never starts below it; once it is on, you have to get a bit
+/// quieter than the limit, otherwise it flickers. Even with the lowest limit it ends at 0.
 fn over(score: f32, limit: f32, warned: bool) -> Option<f32> {
     let end = if warned { limit - (limit * 0.4).min(0.08) } else { limit };
     (score > end).then_some((score - limit).max(0.0))
 }
 
-/// Urteilt ueber die letzten Sekunden Stimme und entscheidet mit etwas Traegheit.
+/// Judges the last seconds of voice and decides with some inertia.
 #[derive(Default)]
 pub struct Detector {
     recent: VecDeque<(Instant, Block)>,
-    /// 0 = normale Stimme, 1 = laut, 2 = sehr laut
+    /// 0 = normal voice, 1 = loud, 2 = very loud
     pub score: f32,
-    /// Abstand ueber der Grenze, solange es zu laut ist
+    /// Distance above the limit while it is too loud
     pub loud: Option<f32>,
 }
 
 impl Detector {
-    /// Genug Stimme, deren Hoehe ruhig verlaeuft. Bei Geraeuschen springt sie wild umher.
+    /// Enough voice with a steadily moving pitch. With noises it jumps around wildly.
     pub fn speaking(&self) -> bool {
         let Some((last, _)) = self.recent.back() else { return false };
         let pitches: Vec<f32> = self.recent.iter().filter(|(t, _)| last.duration_since(*t) <= Duration::from_millis(900)).filter_map(|(_, b)| b.pitch).collect();
@@ -264,7 +264,7 @@ impl Detector {
         while self.recent.front().is_some_and(|(t, _)| now.duration_since(*t) > Duration::from_millis(1500)) {
             self.recent.pop_front();
         }
-        // einzelne laute Silben (weniger als 6 Bloecke = 0,3 s) loesen nichts aus
+        // single loud syllables (fewer than 6 blocks = 0.3 s) trigger nothing
         self.score = match normal {
             Some(normal) if self.speaking() => {
                 let mut voiced: Vec<Block> = self.recent.iter().map(|(_, b)| *b).filter(|b| b.sound.is_some()).collect();
@@ -277,14 +277,14 @@ impl Detector {
     }
 }
 
-/// Ist der Ton nach dieser Meldung wirklich weg? Aussetzer meldet manches Mikrofon schon beim Oeffnen,
-/// danach laeuft es weiter.
+/// Is the audio really gone after this error? Some microphones report dropouts as soon as they open
+/// and keep running afterwards.
 pub fn ends(error: &cpal::Error) -> bool {
     use cpal::ErrorKind::*;
     !matches!(error.kind(), Xrun | RealtimeDenied | DeviceChanged)
 }
 
-/// Liest ein Mikrofon als Mono-Ton. `on_data(None)` = es ist weggefallen.
+/// Reads a microphone as mono audio. `on_data(None)` = it is gone.
 pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) + Send + 'static) -> Result<cpal::Stream, String> {
     fn open<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, on_data: impl FnMut(Option<&[f32]>, u32) + Send + 'static) -> Result<cpal::Stream, cpal::Error>
     where
@@ -299,7 +299,7 @@ pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) +
             config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
                 mono.clear();
-                // der lauteste Kanal zaehlt, das Mikrofon haengt nicht immer an Eingang 1
+                // the loudest channel counts, the microphone is not always on input 1
                 mono.extend(data.chunks(channels).map(|frame| frame.iter().map(|s| f32::from_sample_(*s)).fold(0.0_f32, |a, b| if b.abs() > a.abs() { b } else { a })));
                 on_data.lock().unwrap_or_else(|e| e.into_inner())(Some(&mono), rate);
             },
@@ -324,7 +324,7 @@ pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) +
     Ok(stream)
 }
 
-/// Hoert auf das Mikrofon des Nutzers; der Stream laeuft, solange er gehalten wird.
+/// Listens to the user's microphone; the stream runs as long as it is held.
 pub fn listen(input: &str, sender: Sender<Message>) -> Result<cpal::Stream, String> {
     let device = crate::filter::microphone(input)?;
     let mut ear = None;
@@ -344,10 +344,10 @@ mod tests {
     use super::*;
     use std::f32::consts::TAU;
 
-    /// Stimmaehnlicher Klang: `press` nahe 1 = viele Obertoene
+    /// Voice-like sound: `press` close to 1 = many overtones
     fn voice(hz: f32, amplitude: f32, press: f32) -> impl FnMut(usize) -> f32 {
         move |i| {
-            // leichtes Schwanken wie bei echter Sprache
+            // slight wobble as in real speech
             let t = i as f32 / 48_000.0;
             let phase = TAU * (hz * t + 0.4 * (t * 4.0).sin());
             amplitude * (1..20).map(|k| press.powi(k - 1) * (phase * k as f32).sin()).sum::<f32>()
@@ -366,27 +366,27 @@ mod tests {
     }
 
     #[test]
-    fn misst_stimmhoehe() {
+    fn measures_pitch() {
         let pitch = analyze(&take(voice(150.0, 0.1, 0.5)), 48_000).pitch.unwrap();
         assert!((pitch - 12.0 * (150.0_f32 / 55.0).log2()).abs() < 0.8, "{pitch}");
         assert!(analyze(&[0.0; 2400], 48_000).pitch.is_none());
     }
 
     #[test]
-    fn klang_haengt_nicht_vom_pegel_ab() {
+    fn sound_does_not_depend_on_the_level() {
         let sound = |amplitude| analyze(&take(voice(150.0, amplitude, 0.6)), 48_000).sound.unwrap();
         let (quiet, close) = (sound(0.01), sound(0.4));
         assert!(quiet.iter().zip(&close).all(|(a, b)| (a - b).abs() < 0.2), "{quiet:?} {close:?}");
     }
 
     #[test]
-    fn erkennt_uebersteuern() {
+    fn detects_clipping() {
         assert!(!analyze(&take(voice(150.0, 0.2, 0.6)), 48_000).clipped);
         let mut loud = voice(150.0, 3.0, 0.6);
         assert!(analyze(&take(|i| loud(i).clamp(-1.0, 1.0)), 48_000).clipped);
     }
 
-    /// Einfacher Zufall, damit die Tests immer gleich laufen
+    /// Simple randomness, so the tests always run the same way
     struct Noise(u32);
     impl Noise {
         fn next(&mut self) -> f32 {
@@ -395,7 +395,7 @@ mod tests {
         }
     }
 
-    /// Laesst drei Sekunden Klang durch die ganze Erkennung laufen; true = gilt als Sprechen.
+    /// Runs three seconds of sound through the whole detection; true = counts as talking.
     fn speaks(mut sound: impl FnMut(usize) -> f32) -> bool {
         let (mut detector, mut ear, start) = (Detector::default(), Ear::new(48_000), Instant::now());
         let data: Vec<f32> = (0..144_000).map(|i| sound(i).clamp(-1.0, 1.0)).collect();
@@ -409,9 +409,9 @@ mod tests {
     }
 
     #[test]
-    fn stoergeraeusche_sind_keine_stimme() {
+    fn noises_are_not_a_voice() {
         for seed in 1..=3 {
-            // Pusten: starkes tiefes Rauschen, verschieden dumpf, bis zur Uebersteuerung
+            // blowing: strong low noise, muffled to varying degrees, up to clipping
             for (cut, gain) in [(0.003, 25.0), (0.01, 15.0), (0.05, 8.0), (0.2, 3.0)] {
                 let (mut noise, mut one, mut two) = (Noise(seed), 0.0, 0.0);
                 assert!(
@@ -420,33 +420,33 @@ mod tests {
                         two += cut * (one - two);
                         two * gain + one * gain * 0.2
                     }),
-                    "Pusten {cut} {seed}"
+                    "blowing {cut} {seed}"
                 );
             }
             let mut noise = Noise(seed);
-            assert!(!speaks(|_| noise.next() * 0.3), "Rauschen");
-            // Tastatur: kurze abklingende Klicks mit 3 kHz, zehnmal je Sekunde
+            assert!(!speaks(|_| noise.next() * 0.3), "hiss");
+            // keyboard: short decaying clicks at 3 kHz, ten times a second
             assert!(
                 !speaks(|i| {
                     let t = (i % 4800) as f32 / 48_000.0;
                     (-t * 200.0).exp() * ((t * 3000.0 * TAU).sin() + noise.next()) * 0.8
                 }),
-                "Tastatur"
+                "keyboard"
             );
             for hz in [800.0_f32, 1200.0, 1900.0, 2700.0] {
-                assert!(!speaks(|i| 0.2 * (TAU * hz * i as f32 / 48_000.0 + 3.0 * (i as f32 / 9600.0).sin()).sin() + noise.next() * 0.01), "Pfeifen {hz}");
+                assert!(!speaks(|i| 0.2 * (TAU * hz * i as f32 / 48_000.0 + 3.0 * (i as f32 / 9600.0).sin()).sin() + noise.next() * 0.01), "whistling {hz}");
             }
         }
     }
 
     #[test]
-    fn urteil_braucht_genug_stimme_und_endet_mit_ihr() {
+    fn verdict_needs_enough_voice_and_ends_with_it() {
         let start = Instant::now();
         let block = analyze(&take(voice(150.0, 0.1, 0.5)), 48_000);
         let silent = analyze(&[0.0; 2400], 48_000);
         let mut detector = Detector::default();
         let mut at = |i: u64, block: &Block| {
-            // Grenze unter null: jede Stimme gilt als zu laut
+            // limit below zero: any voice counts as too loud
             detector.update(start + Duration::from_millis(i * 50), block, block.sound.as_ref(), -0.5);
             (detector.speaking(), detector.loud.is_some())
         };
@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_warning_never_begins_below_the_limit() {
-        // vom Nutzer gemeldet: Grenze 1,38, Balken bei 1,05
+        // reported by the user: limit 1.38, bar at 1.05
         assert_eq!(over(1.05, 1.38, false), None);
         assert_eq!(over(1.379, 1.38, false), None);
         assert!(over(1.4, 1.38, false).is_some());
@@ -526,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn stufen() {
+    fn grades() {
         assert_eq!([0.0, 0.4, 1.0].map(Grade::new), [Grade::Little, Grade::Much, Grade::Extreme]);
     }
 }

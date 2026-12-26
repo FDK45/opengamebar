@@ -63,7 +63,11 @@ check "Fenster ist offen" 1 sh -c "xwininfo -name OpenGameBar | grep -c IsViewab
 case $2 in
 regeln)
 ogb game report dota2 playing >/dev/null; check "Runde laeuft: Musik auf 40 %" 32 volume spotify
+ogb bind add Ctrl+F7 VolumeUp --app music --step 10 >/dev/null; sleep 1; press_until ctrl+F7 32 volume spotify
+check "in der Runde lauter gestellt" 42 volume spotify; sleep 2.5; check "und es bleibt so" 42 volume spotify
 ogb game report dota2 idle >/dev/null; check "Runde vorbei: Musik wie vorher" 80 volume spotify
+ogb game report dota2 playing >/dev/null; check "naechste Runde: so laut wie eingestellt" 42 volume spotify
+ogb rule preset Standard >/dev/null; ogb game report dota2 idle >/dev/null; check "wieder normal" 80 volume spotify
 check "fremde Meldung wird abgelehnt" 403 curl -s -o /dev/null -w '%{http_code}' -d '{"token":"x","game":"a","playing":true}' http://127.0.0.1:$OPENGAMEBAR_PORT
 ogb game report dota2 playing >/dev/null; check "wieder leiser" 32 volume spotify
 ogb set auto_mix off >/dev/null; check "Regeln aus: sofort normal, ohne Neustart der App" 80 volume spotify

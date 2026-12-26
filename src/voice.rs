@@ -208,6 +208,13 @@ impl Detector {
     }
 }
 
+/// Ist der Ton nach dieser Meldung wirklich weg? Aussetzer meldet manches Mikrofon schon beim Oeffnen,
+/// danach laeuft es weiter.
+pub fn ends(error: &cpal::Error) -> bool {
+    use cpal::ErrorKind::*;
+    !matches!(error.kind(), Xrun | RealtimeDenied | DeviceChanged)
+}
+
 /// Liest ein Mikrofon als Mono-Ton. `on_data(None)` = es ist weggefallen.
 pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) + Send + 'static) -> Result<cpal::Stream, String> {
     fn open<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, on_data: impl FnMut(Option<&[f32]>, u32) + Send + 'static) -> Result<cpal::Stream, cpal::Error>
@@ -227,7 +234,11 @@ pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) +
                 mono.extend(data.chunks(channels).map(|frame| frame.iter().map(|s| f32::from_sample_(*s)).fold(0.0_f32, |a, b| if b.abs() > a.abs() { b } else { a })));
                 on_data.lock().unwrap_or_else(|e| e.into_inner())(Some(&mono), rate);
             },
-            move |_| lost.lock().unwrap_or_else(|e| e.into_inner())(None, rate),
+            move |error| {
+                if ends(&error) {
+                    lost.lock().unwrap_or_else(|e| e.into_inner())(None, rate);
+                }
+            },
             None,
         )
     }
@@ -276,6 +287,13 @@ mod tests {
 
     fn take(mut sound: impl FnMut(usize) -> f32) -> Vec<f32> {
         (0..2400).map(&mut sound).collect()
+    }
+
+    #[test]
+    fn a_dropout_does_not_end_the_microphone() {
+        use cpal::ErrorKind::*;
+        assert!(![Xrun, RealtimeDenied, DeviceChanged].into_iter().any(|kind| ends(&kind.into())));
+        assert!([DeviceNotAvailable, StreamInvalidated, PermissionDenied].into_iter().all(|kind| ends(&kind.into())));
     }
 
     #[test]

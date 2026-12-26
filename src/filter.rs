@@ -233,7 +233,11 @@ mod io {
                 let mut buffer = buffer.lock().unwrap_or_else(|e| e.into_inner());
                 data.chunks_mut(channels).for_each(|frame| frame.fill(T::from_sample_(buffer.next())));
             },
-            move |_| lost.store(true, Ordering::Relaxed),
+            move |error| {
+                if crate::voice::ends(&error) {
+                    lost.store(true, Ordering::Relaxed);
+                }
+            },
             None,
         )
     }

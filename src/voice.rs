@@ -186,6 +186,26 @@ impl Lesson {
     }
 }
 
+/// Oeffnet das Mikrofon beim Sprechen. Es zaehlt schon der erste Block, in dem nach dem Rauschfilter
+/// eine Stimme zu hoeren ist, sonst fehlte der Wortanfang.
+#[derive(Default)]
+pub struct Gate(Option<Instant>);
+
+impl Gate {
+    /// Sprechpausen zwischen zwei Saetzen schliessen nicht
+    const HOLD: Duration = Duration::from_millis(1200);
+
+    pub fn push(&mut self, now: Instant, block: &Block) {
+        if block.pitch.is_some() && !block.whistle {
+            self.0 = Some(now);
+        }
+    }
+
+    pub fn open(&self, now: Instant) -> bool {
+        self.0.is_some_and(|t| now.duration_since(t) < Self::HOLD)
+    }
+}
+
 /// Wie weit jemand ueber seiner Grenze liegt
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Grade {
@@ -440,6 +460,23 @@ mod tests {
         assert_eq!(lesson.state(Lesson::PATIENCE), Learned::TooLittle);
         lesson.push(&voiced);
         assert!(matches!(lesson.state(Lesson::PATIENCE), Learned::Done(_)));
+    }
+
+    #[test]
+    fn talking_opens_the_microphone_and_silence_closes_it() {
+        let voiced = analyze(&take(voice(150.0, 0.1, 0.5)), 48_000);
+        let silent = analyze(&[0.0; 2400], 48_000);
+        let (mut gate, start) = (Gate::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        gate.push(at(0), &silent);
+        assert!(!gate.open(at(0)));
+        gate.push(at(50), &voiced);
+        assert!(gate.open(at(50)), "open with the first sound");
+        (2..20).for_each(|i| gate.push(at(50 * i), &silent));
+        assert!(gate.open(at(1_000)), "a short pause");
+        assert!(!gate.open(at(1_300)));
+        gate.push(at(1_400), &voiced);
+        assert!(gate.open(at(1_400)), "and again");
     }
 
     #[test]

@@ -43,6 +43,7 @@ OpenGameBar puts all of it in one place. Set it up once, then control it from an
 | **Shortcuts** | Volume, play, skip, mute, screenshot and recording on any key or combination, for keyboards from any brand |
 | **Noise filter** | Removes fans, typing, blowing and whistling from your microphone, for TeamSpeak, Discord and everything else. Uses the free RNNoise model on your own computer. Windows needs a virtual audio cable such as [VB-CABLE](https://vb-audio.com/Cable/) for this |
 | **No double talk** | Hold your in-game voice key, and Discord or TeamSpeak do not hear you |
+| **Open by talking** | Your microphone in Discord, TeamSpeak and others stays closed until you talk, the same way in every voice chat |
 | **Too-loud warning** | The screen edge glows and spreads the longer and louder you shout. It judges how your voice *sounds*, not the level, so moving closer to the microphone should not set it off. It is not perfect: loud laughter counts as loud, and some shouts slip through ([measured results](training/README.md)) |
 | **Overlay** | Who is talking, whether you are muted and why, what is playing, how your PC is doing. You decide what appears, when and where |
 | **Capture** | Screenshots and 60 fps recording with game sound |

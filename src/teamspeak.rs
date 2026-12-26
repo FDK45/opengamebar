@@ -44,17 +44,20 @@ fn value<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
     entry.split_whitespace().find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
 }
 
-/// Wertet `whoami` und `clientlist -voice` aus.
-fn status(me: &str, clients: &str) -> Option<Status> {
+/// Wertet `whoami` und `clientlist -voice` aus. Dazu die Nummern der Sprechenden.
+fn status(me: &str, clients: &str) -> Option<(Status, Vec<String>)> {
     let (id, channel) = (value(me, "clid")?, value(me, "cid")?);
     let on = |entry: &str, key: &str| value(entry, key) == Some("1");
     let own = clients.split('|').find(|c| value(c, "clid") == Some(id))?;
-    let talking = clients
+    let (ids, talking) = clients
         .split('|')
         .filter(|c| value(c, "clid") != Some(id) && value(c, "cid") == Some(channel) && on(c, "client_flag_talking"))
-        .filter_map(|c| value(c, "client_nickname").map(unescape))
-        .collect();
-    Some(Status { mic_muted: on(own, "client_input_muted"), sound_muted: on(own, "client_output_muted"), i_talk: on(own, "client_flag_talking"), talking })
+        .filter_map(|c| Some((value(c, "clid")?.to_string(), unescape(value(c, "client_nickname")?))))
+        .unzip();
+    let mic_muted = on(own, "client_input_muted");
+    // stumm geschaltet hoert einen niemand, auch wenn man redet
+    let i_talk = on(own, "client_flag_talking") && !mic_muted;
+    Some((Status { mic_muted, sound_muted: on(own, "client_output_muted"), i_talk, talking }, ids))
 }
 
 pub struct Client {
@@ -105,7 +108,15 @@ impl Client {
         }
         let Ok(me) = self.command("whoami")? else { return Ok(Link::NoServer) };
         let Ok(clients) = self.command("clientlist -voice")? else { return Ok(Link::NoServer) };
-        Ok(status(&me, &clients).map_or(Link::NoServer, Link::Online))
+        let Some((mut status, ids)) = status(&me, &clients) else { return Ok(Link::NoServer) };
+        // wen man selbst stumm geschaltet hat, den hoert man nicht
+        for (i, id) in ids.iter().enumerate().rev() {
+            let answer = self.command(&format!("clientvariable clid={id} client_is_muted"))?;
+            if answer.is_ok_and(|a| value(&a, "client_is_muted") == Some("1")) {
+                status.talking.remove(i);
+            }
+        }
+        Ok(Link::Online(status))
     }
 }
 
@@ -121,14 +132,15 @@ mod tests {
 
     #[test]
     fn wertet_die_antwort_aus() {
-        let s = status("clid=4 cid=1", CLIENTS).unwrap();
-        assert_eq!(s, Status { mic_muted: true, sound_muted: false, i_talk: true, talking: vec!["Anna B|".into()] });
+        let (s, ids) = status("clid=4 cid=1", CLIENTS).unwrap();
+        assert_eq!(ids, ["5"]);
+        assert_eq!(s, Status { mic_muted: true, sound_muted: false, i_talk: false, talking: vec!["Anna B|".into()] });
         assert_eq!(status("clid=9 cid=1", CLIENTS), None);
         assert_eq!(status("", ""), None);
     }
 
     /// Kleiner Nachbau des TeamSpeak-Servers
-    fn fake(key: &'static str, online: bool) -> SocketAddr {
+    fn fake(key: &'static str, online: bool, anna_muted: bool) -> SocketAddr {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -141,6 +153,7 @@ mod tests {
                     "use 2" => "selected schandlerid=2\n\r".into(),
                     "whoami" if online => "clid=4 cid=1\n\r".into(),
                     "whoami" => "error id=1794 msg=not\\sconnected\n\r".into(),
+                    "clientvariable clid=5 client_is_muted" => format!("clid=5 client_is_muted={}\n\r", anna_muted as u8),
                     "clientlist -voice" => format!("{CLIENTS}\n\r"),
                     _ => "error id=256 msg=command\\snot\\sfound\n\r".into(),
                 };
@@ -153,9 +166,11 @@ mod tests {
 
     #[test]
     fn spricht_das_protokoll() {
-        assert!(matches!(Client::connect(fake("AB-1", true), "AB-1\n").unwrap().read().unwrap(), Link::Online(s) if s.mic_muted));
-        assert_eq!(Client::connect(fake("AB-1", false), "AB-1").unwrap().read().unwrap(), Link::NoServer);
-        assert!(matches!(Client::connect(fake("AB-1", true), "falsch"), Err(Link::WrongKey)));
+        assert!(matches!(Client::connect(fake("AB-1", true, false), "AB-1\n").unwrap().read().unwrap(), Link::Online(s) if s.mic_muted && s.talking.len() == 1));
+        // von mir stumm geschaltet: Fuer mich spricht dann niemand
+        assert!(matches!(Client::connect(fake("AB-1", true, true), "AB-1").unwrap().read().unwrap(), Link::Online(s) if s.talking.is_empty()));
+        assert_eq!(Client::connect(fake("AB-1", false, false), "AB-1").unwrap().read().unwrap(), Link::NoServer);
+        assert!(matches!(Client::connect(fake("AB-1", true, false), "falsch"), Err(Link::WrongKey)));
         assert!(matches!(Client::connect(([127, 0, 0, 1], 1).into(), "x"), Err(Link::NotRunning)));
     }
 }

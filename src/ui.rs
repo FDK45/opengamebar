@@ -193,7 +193,7 @@ fn voice_apps(ui: &mut Ui, config: &mut Config, open: &[String]) {
 fn mute_status(config: &Config, live: &Live) -> (bool, String) {
     let apps = if config.mute_all { tr("all voice chats", "alle Voice-Chats").into() } else { config.mute_apps.iter().map(|a| app_label(a)).collect::<Vec<_>>().join(", ") };
     let keys = live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
-    if !live.muted_apps.is_empty() {
+    if live.gate.is_none() && !live.muted_apps.is_empty() {
         return (true, format!("{} · {}: {}", live.mute_reason, tr("muted", "stumm"), live.muted_apps.join(", ")));
     }
     let text = if apps.is_empty() {
@@ -343,7 +343,9 @@ impl App {
 
             let on = s.config.mutes_any();
             let muted = s.live.muted_apps.join(", ");
-            let text = if muted.is_empty() {
+            let text = if s.live.gate.is_some() {
+                tr("Opens when you talk", "Öffnet beim Reden").to_string()
+            } else if muted.is_empty() {
                 if on && !s.live.voice_keys.is_empty() {
                     let keys = s.live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
                     format!("{} {keys}", tr("While you hold", "Bei Taste"))
@@ -742,6 +744,23 @@ impl App {
             });
         });
         self.noise_filter(ui, s);
+        group(ui, tr("Microphone in voice chat", "Mikrofon im Voice-Chat"), |ui| {
+            let detail = tr("Closed while you are silent, open as soon as you talk", "Zu, solange du still bist. Offen, sobald du sprichst");
+            row(ui, tr("Open by talking", "Durch Reden öffnen"), detail, |ui| {
+                switch(ui, &mut s.config.voice_gate, tr("Open by talking", "Durch Reden öffnen"));
+            });
+            if s.config.voice_gate {
+                line(ui);
+                let text = match s.live.gate {
+                    Some(true) => tr("Open, the others hear you", "Offen, die anderen hören dich"),
+                    Some(false) => tr("Closed until you talk", "Zu, bis du sprichst"),
+                    None if !s.live.muted_apps.is_empty() => tr("Closed while you talk in game or to Claude", "Zu, während du im Spiel oder mit Claude sprichst"),
+                    None if s.live.chatting && !s.live.chat_hears => tr("You muted yourself in the voice chat", "Du bist im Voice-Chat selbst stummgeschaltet"),
+                    None => tr("Waits for a voice chat", "Wartet auf einen Voice-Chat"),
+                };
+                lamp(ui, s.live.gate == Some(true), text);
+            }
+        });
         group(ui, tr("Mute voice chat", "Voice-Chat stummschalten"), |ui| {
             hint(
                 ui,
@@ -967,6 +986,9 @@ impl App {
                 });
             });
         }
+        if !drunk && s.live.drunk {
+            hint(ui, tr("Drunk Mode is on. These rules rest while your music plays.", "Der Drunk Mode ist an. Diese Regeln ruhen, solange deine Musik läuft."));
+        }
         let own = drunk || self.rules_of.as_ref().is_none_or(|g| s.config.game_rules.contains_key(g));
         if let (false, Some(game)) = (own, &self.rules_of) {
             group(ui, "", |ui| {
@@ -1162,6 +1184,8 @@ impl App {
                         platform::open_folder(video);
                     }
                     if let Some(chord) = &chord {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(tr("or", "oder")).color(colors(ui).weak));
                         keycaps(ui, chord);
                     }
                     if let (true, Some(since)) = (video, s.live.recording) {
@@ -1612,7 +1636,7 @@ impl App {
         const WAIT: usize = 12;
         let number = self.shots / WAIT;
         let pages = Page::ALL.len();
-        if number > 2 * pages + 2 {
+        if number > 2 * pages + 3 {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -1631,6 +1655,10 @@ impl App {
             self.page = Page::Rules;
             self.rules_of = Some(DRUNK.into());
             lock(&self.state).config.drunk = true;
+            lock(&self.state).config.voice_gate = true;
+        }
+        if number == 2 * pages + 3 {
+            self.page = Page::Voice;
         }
         if number == 2 * pages {
             self.page = Page::Shortcuts;

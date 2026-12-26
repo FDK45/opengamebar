@@ -310,7 +310,7 @@ impl Part {
     pub fn detail(self) -> &'static str {
         match self {
             Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
-            Part::MicMuted => tr("Which voice chats OpenGameBar muted", "Welche Voice-Chats OpenGameBar stummgeschaltet hat"),
+            Part::MicMuted => tr("Shows every change when you mute or unmute, and why", "Zeigt jeden Wechsel beim Stummschalten und warum"),
             Part::Volume => tr("On events: after a change. Always: your music player", "Bei Ereignissen: nach einer Änderung. Immer: dein Musik-Player"),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
             Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),
@@ -384,6 +384,8 @@ pub struct Config {
     /// Ausnahmen von `mute_all`
     pub mute_except: Vec<String>,
     pub mute_on_claude: bool,
+    /// Das Mikrofon ist im Voice-Chat nur offen, solange man spricht
+    pub voice_gate: bool,
     /// Rauschfilter fuers Mikrofon ueber ein virtuelles Mikrofon
     pub noise_filter: bool,
     /// Name des Mikrofons; leer = Standard des Systems
@@ -457,6 +459,7 @@ impl Default for Config {
             mute_all: false,
             mute_except: Vec::new(),
             mute_on_claude: false,
+            voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
             warn_loud: false,

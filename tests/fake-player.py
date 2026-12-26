@@ -15,7 +15,11 @@ def read(_bus, _sender, _path, _interface, name):
     return GLib.Variant("a{sv}", {"xesam:title": GLib.Variant("s", "Song"), "xesam:artist": GLib.Variant("as", ["Band"])})
 
 
-def call(_bus, _sender, _path, _interface, _method, _arguments, invocation):
+def call(_bus, _sender, _path, _interface, method, _arguments, invocation):
+    playing = open(sys.argv[1]).read().strip() == "Playing"
+    if method in ("Play", "Pause", "PlayPause"):
+        on = method == "Play" or method == "PlayPause" and not playing
+        open(sys.argv[1], "w").write("Playing" if on else "Paused")
     invocation.return_value(None)
 
 

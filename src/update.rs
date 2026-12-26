@@ -1,8 +1,8 @@
-//! Haelt die App aktuell: sucht auf GitHub nach einer neueren Version, prueft das Paket und tauscht
-//! die Dateien aus. Die neue Version laeuft ab dem naechsten Start. Waehrend eines Spiels passiert nichts.
+//! Keeps the app up to date: looks on GitHub for a newer version, checks the package and swaps
+//! the files. The new version runs from the next start. Nothing happens during a game.
 //!
-//! Geladen wird mit `curl`, entpackt mit `tar`; beides gehoert zu Windows und Linux. Solange das
-//! Projekt nicht oeffentlich ist, hilft die Anmeldung von GitHubs Programm `gh`, falls vorhanden.
+//! Downloads with `curl`, unpacks with `tar`; both ship with Windows and Linux. While the
+//! project is not public, the login of GitHub's `gh` tool helps, if present.
 use crate::engine::{State, lock};
 use crate::i18n::tr;
 use serde_json::Value;
@@ -17,7 +17,7 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const PACKAGE: &str = "windows-x64.zip";
 #[cfg(not(windows))]
 const PACKAGE: &str = "linux-x64.tar.gz";
-/// Nur diese Dateien werden je angefasst; Einstellungen liegen woanders
+/// Only these files are ever touched; settings live elsewhere
 const FILES: [&str; 7] = ["opengamebar.exe", "ogb.exe", "opengamebar", "ogb", "README.md", "AGENTS.md", "LICENSE"];
 
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -26,12 +26,12 @@ pub enum Status {
     Idle,
     Checking,
     Newest,
-    /// ausgetauscht, gilt ab dem naechsten Start
+    /// swapped, takes effect from the next start
     Ready(String),
     Failed(String),
 }
 
-/// Vom Fenster gesetzt: jetzt suchen / nach dem Beenden neu starten
+/// Set by the window: check now / restart after quitting
 pub static CHECK_NOW: AtomicBool = AtomicBool::new(false);
 pub static RESTART: AtomicBool = AtomicBool::new(false);
 
@@ -49,12 +49,12 @@ fn version(tag: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(version)
 }
 
-/// So nennt die Release-Pipeline das Paket fuer dieses System; `tests/update_package.rs` haelt beides gleich.
+/// This is how the release pipeline names the package for this system; `tests/update_package.rs` keeps both in sync.
 pub fn package_name(tag: &str) -> String {
     format!("OpenGameBar-{tag}-{PACKAGE}")
 }
 
-/// Neuestes Paket fuer dieses System, das neuer als `current` ist und eine Pruefsumme hat.
+/// Latest package for this system that is newer than `current` and has a checksum.
 fn newest(releases: &Value, current: &str) -> Option<Package> {
     let now = version(current)?;
     let found = releases.as_array()?.iter().filter(|r| r["draft"] != true).filter_map(|r| {
@@ -69,7 +69,7 @@ fn newest(releases: &Value, current: &str) -> Option<Package> {
     found.max_by_key(|(number, _)| *number).map(|(_, package)| package)
 }
 
-/// Programme von Windows selbst, nicht was zufaellig zuerst im PATH steht
+/// Windows' own programs, not whatever happens to come first in PATH
 fn tool(name: &str) -> Command {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("System32").join(format!("{name}.exe"));
     if cfg!(windows) && system.exists() { tool_at(&system) } else { tool_at(Path::new(name)) }
@@ -78,7 +78,7 @@ fn tool(name: &str) -> Command {
 fn tool_at(program: &Path) -> Command {
     let mut command = Command::new(program);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // kein Konsolenfenster
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no console window
     command.stdin(Stdio::null()).stderr(Stdio::null());
     command
 }
@@ -114,7 +114,7 @@ pub fn sha256(file: &Path) -> Option<String> {
     text.split_whitespace().find(|w| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_lowercase)
 }
 
-/// Platz fuer die alte Fassung einer Datei. Laeuft die noch, ist sie gesperrt und der naechste Name dran.
+/// A spot for the old copy of a file. If that one is still running it is locked and the next name is used.
 fn spare(app: &Path, name: &str) -> PathBuf {
     let mut names = OLD.iter().map(|end| app.join(format!("{name}{end}")));
     names.find(|old| !old.exists() || std::fs::remove_file(old).is_ok()).unwrap_or_else(|| app.join(format!("{name}{}", OLD[0])))
@@ -122,8 +122,8 @@ fn spare(app: &Path, name: &str) -> PathBuf {
 
 const OLD: [&str; 4] = [".old", ".old1", ".old2", ".old3"];
 
-/// Tauscht die Dateien aus. Geht etwas schief, ist danach alles wie vorher.
-/// Laufende Programme lassen sich umbenennen, aber nicht ueberschreiben.
+/// Swaps the files. If something goes wrong, everything is as before.
+/// Running programs can be renamed, but not overwritten.
 fn swap(new: &Path, app: &Path) -> std::io::Result<()> {
     let mut done: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
     for name in FILES.iter().filter(|n| new.join(n).is_file()) {
@@ -157,14 +157,14 @@ fn app_folder() -> Result<PathBuf, String> {
     std::env::current_exe().ok().and_then(|p| Some(p.parent()?.to_path_buf())).ok_or("no app folder".into())
 }
 
-/// Raeumt auf, was der letzte Austausch uebrig gelassen hat.
+/// Cleans up what the last swap left behind.
 fn clean(app: &Path) {
     for name in FILES {
         for end in OLD {
             let _ = std::fs::remove_file(app.join(format!("{name}{end}")));
         }
     }
-    // Arbeitsordner eines abgebrochenen Updates; ein frischer kann gerade in Gebrauch sein
+    // work folders of an aborted update; a fresh one may still be in use
     for entry in std::fs::read_dir(app).into_iter().flatten().flatten() {
         let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(3600));
         if old && is_work(&entry.file_name().to_string_lossy()) {
@@ -173,18 +173,18 @@ fn clean(app: &Path) {
     }
 }
 
-/// `update-<Prozess>-<Nummer>.tmp`, so nennt `Work` seine Ordner
+/// `update-<process>-<number>.tmp`, this is how `Work` names its folders
 fn is_work(name: &str) -> bool {
     let number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
     name.strip_prefix("update-").and_then(|n| n.strip_suffix(".tmp")).and_then(|n| n.split_once('-')).is_some_and(|(a, b)| number(a) && number(b))
 }
 
-/// Neuere Version, falls es eine gibt
+/// Newer version, if there is one
 pub fn check() -> Result<Option<String>, String> {
     Ok(newest(&releases()?, CURRENT).map(|p| p.tag))
 }
 
-/// Prueft ein geladenes Paket und tauscht die Dateien in `app` aus.
+/// Checks a downloaded package and swaps the files in `app`.
 pub fn install_file(file: &Path, tag: &str, sum: &str, app: &Path) -> Result<(), String> {
     if sha256(file).as_deref() != Some(sum) {
         return Err(tr("the download is damaged", "das geladene Paket ist beschädigt").into());
@@ -193,7 +193,7 @@ pub fn install_file(file: &Path, tag: &str, sum: &str, app: &Path) -> Result<(),
     output(tool("tar").arg("-xf").arg(file).arg("-C").arg(&work.0)).ok_or(tr("could not unpack", "Entpacken fehlgeschlagen"))?;
     let name = package_name(tag);
     let new = work.0.join(name.trim_end_matches(".zip").trim_end_matches(".tar.gz"));
-    // die neue Fassung muss hier laufen und die richtige sein, sonst bleibt die alte
+    // the new version has to run here and be the right one, otherwise the old one stays
     let answer = output(tool_at(&new.join(format!("ogb{}", std::env::consts::EXE_SUFFIX))).arg("version")).unwrap_or_default();
     let fits = serde_json::from_str::<Value>(&answer).is_ok_and(|v| v["version"].as_str().map(|v| format!("v{v}")).as_deref() == Some(tag));
     if !fits || !new.join(format!("opengamebar{}", std::env::consts::EXE_SUFFIX)).is_file() {
@@ -202,7 +202,7 @@ pub fn install_file(file: &Path, tag: &str, sum: &str, app: &Path) -> Result<(),
     swap(&new, app).map_err(|e| e.to_string())
 }
 
-/// Arbeitsordner neben der App, damit Umbenennen genuegt; verschwindet von selbst.
+/// Work folder next to the app, so that renaming is enough; removes itself.
 struct Work(PathBuf);
 
 impl Work {
@@ -220,13 +220,13 @@ impl Drop for Work {
     }
 }
 
-/// Liegt diese oder eine neuere Fassung schon da und wartet nur auf den Neustart?
+/// Is this or a newer version already there, just waiting for the restart?
 fn waiting(answer: &str, tag: &str) -> bool {
     let there = serde_json::from_str::<Value>(answer).ok().and_then(|v| version(v["version"].as_str()?));
     there.is_some_and(|there| Some(there) >= version(tag))
 }
 
-/// Sucht, laedt, prueft und tauscht aus. Liefert die neue Version.
+/// Looks, downloads, checks and swaps. Returns the new version.
 pub fn install() -> Result<Option<String>, String> {
     let Some(package) = newest(&releases()?, CURRENT) else { return Ok(None) };
     let app = app_folder()?;
@@ -239,7 +239,7 @@ pub fn install() -> Result<Option<String>, String> {
     Ok(Some(package.tag))
 }
 
-/// Laeuft im Hintergrund mit. Selbst gebaute Testversionen aktualisieren sich nie von allein.
+/// Runs in the background. Self-built test versions never update on their own.
 pub fn watch(state: State) {
     if let Ok(app) = app_folder() {
         clean(&app);
@@ -271,7 +271,7 @@ pub fn watch(state: State) {
     }
 }
 
-/// Startet die neue Version, nachdem sich das Fenster geschlossen hat.
+/// Starts the new version after the window has closed.
 pub fn restart_if_wanted() {
     if RESTART.load(Ordering::Relaxed)
         && let Ok(app) = app_folder()
@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn waehlt_die_hoechste_neuere_version_fuer_dieses_system() {
+    fn picks_the_highest_newer_version_for_this_system() {
         let good = format!("sha256:{}", "A".repeat(64));
         let list = json!([
             release("v0.9.0", false, &good),
@@ -321,43 +321,43 @@ mod tests {
     }
 
     #[test]
-    fn tauscht_nur_eigene_dateien_und_raeumt_auf() {
+    fn swaps_only_its_own_files_and_cleans_up() {
         let app = folder("swap");
-        for (file, text) in [("ogb", "alt"), ("config.json", "meins"), ("new/ogb", "neu"), ("new/README.md", "neu"), ("new/config.json", "fremd")] {
+        for (file, text) in [("ogb", "old"), ("config.json", "mine"), ("new/ogb", "new"), ("new/README.md", "new"), ("new/config.json", "foreign")] {
             std::fs::write(app.join(file), text).unwrap();
         }
         swap(&app.join("new"), &app).unwrap();
         let read = |name: &str| std::fs::read_to_string(app.join(name)).unwrap_or_default();
-        assert_eq!([read("ogb"), read("README.md"), read("config.json"), read("ogb.old")], ["neu", "neu", "meins", "alt"]);
+        assert_eq!([read("ogb"), read("README.md"), read("config.json"), read("ogb.old")], ["new", "new", "mine", "old"]);
         clean(&app);
         assert!(!app.join("ogb.old").exists() && app.join("ogb").exists());
         std::fs::remove_dir_all(app).unwrap();
     }
 
     #[test]
-    fn nach_einem_fehler_ist_alles_wie_vorher() {
+    fn after_an_error_everything_is_as_before() {
         let app = folder("fail");
-        std::fs::write(app.join("ogb"), "alt").unwrap();
-        std::fs::write(app.join("new/ogb"), "neu").unwrap();
-        std::fs::write(app.join("new/README.md"), "neu").unwrap();
-        // laesst sich nicht wegraeumen, der Austausch scheitert also mittendrin
+        std::fs::write(app.join("ogb"), "old").unwrap();
+        std::fs::write(app.join("new/ogb"), "new").unwrap();
+        std::fs::write(app.join("new/README.md"), "new").unwrap();
+        // cannot be removed, so the swap fails halfway through
         std::fs::create_dir_all(app.join("README.md")).unwrap();
         for end in OLD {
-            std::fs::create_dir_all(app.join(format!("README.md{end}/voll"))).unwrap();
+            std::fs::create_dir_all(app.join(format!("README.md{end}/full"))).unwrap();
         }
         assert!(swap(&app.join("new"), &app).is_err());
-        assert_eq!(std::fs::read_to_string(app.join("ogb")).unwrap(), "alt");
+        assert_eq!(std::fs::read_to_string(app.join("ogb")).unwrap(), "old");
         std::fs::remove_dir_all(app).unwrap();
     }
 
     #[test]
-    fn noch_einmal_suchen_vor_dem_neustart_ist_kein_fehler() {
+    fn checking_again_before_the_restart_is_not_an_error() {
         assert!(waiting(r#"{"version":"0.2.0"}"#, "v0.2.0") && waiting(r#"{"version":"0.10.0"}"#, "v0.9.0"));
         assert!(!waiting(r#"{"version":"0.1.0"}"#, "v0.2.0") && !waiting("", "v0.2.0"));
-        // die alte Fassung laeuft noch und laesst sich nicht wegraeumen
+        // the old version is still running and cannot be removed
         let app = folder("again");
         std::fs::write(app.join("ogb"), "0.2").unwrap();
-        std::fs::create_dir_all(app.join("ogb.old/gesperrt")).unwrap();
+        std::fs::create_dir_all(app.join("ogb.old/locked")).unwrap();
         std::fs::write(app.join("new/ogb"), "0.3").unwrap();
         swap(&app.join("new"), &app).unwrap();
         assert_eq!(std::fs::read_to_string(app.join("ogb")).unwrap(), "0.3");
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn pruefsumme() {
+    fn checksum() {
         let app = folder("hash");
         std::fs::write(app.join("a b"), "abc").unwrap();
         assert_eq!(sha256(&app.join("a b")).as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));

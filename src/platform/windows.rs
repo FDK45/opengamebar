@@ -1,4 +1,4 @@
-//! Windows: Audio, Medien, Tasten, Tray, Screenshot, Leistung.
+//! Windows: audio, media, keys, tray, screenshot, performance.
 use super::{ICON_SIZE, Native, Usage, icon};
 use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
@@ -28,7 +28,7 @@ pub const SUPPORTED: bool = true;
 pub const TRAY: bool = true;
 
 pub fn system_is_german() -> bool {
-    // die unteren 10 Bit sind die Hauptsprache, 0x07 = Deutsch
+    // the lower 10 bits are the primary language, 0x07 = German
     unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x07 }
 }
 
@@ -38,7 +38,7 @@ pub fn init_thread() {
     }
 }
 
-/// Pfad des Programms in Kleinbuchstaben, leer wenn nicht lesbar
+/// Path of the program in lower case, empty if not readable
 fn process_path(pid: u32) -> String {
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
@@ -60,7 +60,7 @@ pub fn front_app() -> String {
     process_name(pid)
 }
 
-/// Nur Name, Pfad und Fenstergroesse; der Prozess wird nicht gelesen oder veraendert.
+/// Only name, path and window size; the process is neither read nor changed.
 pub fn front() -> crate::games::Front {
     let window = unsafe { GetForegroundWindow() };
     let mut pid = 0;
@@ -72,7 +72,7 @@ pub fn front() -> crate::games::Front {
     crate::games::Front { app: process_name(pid), listed: known_game(&path), path, fullscreen: covers }
 }
 
-/// Windows merkt sich selbst, welche Programme Spiele sind, egal aus welchem Launcher.
+/// Windows itself remembers which programs are games, no matter from which launcher.
 fn known_game(path: &str) -> bool {
     let mut root = HKEY::default();
     if path.is_empty() || unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, w!("System\\GameConfigStore\\Children"), None, KEY_READ, &mut root) }.is_err() {
@@ -106,12 +106,12 @@ fn monitor_rect(monitor: HMONITOR) -> Option<RECT> {
     unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some(info.rcMonitor)
 }
 
-/// Bildschirm des vordersten Fensters in Pixeln: x, y, Breite, Hoehe
+/// Screen of the front window in pixels: x, y, width, height
 pub fn game_screen() -> Option<[f32; 4]> {
     monitor_rect(game_monitor()).map(|r| [r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32])
 }
 
-/// Alle Bildschirme, gleiche Angaben wie `game_screen`
+/// All screens, same values as `game_screen`
 pub fn screens() -> Vec<[f32; 4]> {
     unsafe extern "system" fn collect(_: HMONITOR, _: HDC, rect: *mut RECT, found: LPARAM) -> windows::core::BOOL {
         let (found, r) = unsafe { (&mut *(found.0 as *mut Vec<[f32; 4]>), *rect) };
@@ -127,7 +127,7 @@ pub fn screens() -> Vec<[f32; 4]> {
 
 #[derive(Clone)]
 pub struct Session {
-    /// bleibt ueber Neustarts des Programms gleich
+    /// stays the same across restarts of the program
     pub id: String,
     pub app: String,
     pub active: bool,
@@ -138,7 +138,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Ausschlag gerade eben, 0 bis 1
+    /// peak level just now, 0 to 1
     pub fn peak(&self) -> f32 {
         self.meter.as_ref().and_then(|m| unsafe { m.GetPeakValue() }.ok()).unwrap_or(0.0)
     }
@@ -152,7 +152,7 @@ impl Session {
     }
 }
 
-/// Audiositzungen aller Geraete. Ein fehlerhaftes Geraet verdeckt die anderen nicht.
+/// Audio sessions of all devices. A faulty device does not hide the others.
 pub fn sessions(mic: bool) -> Vec<Session> {
     let mut found = Vec::new();
     unsafe {
@@ -192,7 +192,7 @@ unsafe fn device_sessions(device: &IMMDevice, found: &mut Vec<Session>) -> windo
     Ok(())
 }
 
-// ---------------------------------------------------------------- Medien
+// ---------------------------------------------------------------- Media
 
 #[derive(Default)]
 pub struct Media {
@@ -200,7 +200,7 @@ pub struct Media {
 }
 
 impl Media {
-    /// Der eingestellte Player, sonst (wenn erlaubt) was Windows gerade als Wiedergabe fuehrt.
+    /// The configured player, otherwise (if allowed) whatever Windows treats as the current playback.
     fn session(&mut self, player: &str, only: bool) -> Option<GlobalSystemMediaTransportControlsSession> {
         if self.manager.is_none() {
             self.manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?.join().ok();
@@ -239,7 +239,7 @@ impl Media {
     }
 }
 
-// ---------------------------------------------------------------- Leistung
+// ---------------------------------------------------------------- Performance
 
 pub struct Perf {
     times: (u64, u64),
@@ -273,7 +273,7 @@ impl Perf {
     }
 }
 
-/// (Leerlauf, gesamt); die Kernelzeit enthaelt den Leerlauf bereits
+/// (idle, total); kernel time already includes idle time
 fn cpu_times() -> (u64, u64) {
     let (mut idle, mut kernel, mut user) = Default::default();
     let _ = unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) };
@@ -288,7 +288,7 @@ unsafe fn gpu_usage(query: PDH_HQUERY, counter: PDH_HCOUNTER) -> Option<f32> {
         }
         let (mut bytes, mut count) = (0, 0);
         PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
-        // u64, damit die Eintraege richtig ausgerichtet sind; die Namen liegen dahinter
+        // u64 so the items are properly aligned; the names follow them
         let mut buffer = vec![0u64; bytes as usize / 8 + 1];
         let items = buffer.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
         if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(items)) != 0 {
@@ -299,7 +299,7 @@ unsafe fn gpu_usage(query: PDH_HQUERY, counter: PDH_HCOUNTER) -> Option<f32> {
     }
 }
 
-// ---------------------------------------------------------------- Dateien
+// ---------------------------------------------------------------- Files
 
 pub fn target_folder(video: bool) -> Result<PathBuf, String> {
     let base = unsafe {
@@ -325,7 +325,7 @@ pub fn open_folder(video: bool) {
     }
 }
 
-/// Speichert den Bildschirm mit dem Spiel als PNG.
+/// Saves the screen with the game as PNG.
 pub fn screenshot() -> Result<PathBuf, String> {
     let r = monitor_rect(game_monitor()).ok_or("monitor")?;
     let (width, height) = (r.right - r.left, r.bottom - r.top);
@@ -342,7 +342,7 @@ pub fn screenshot() -> Result<PathBuf, String> {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: width,
-                biHeight: -height, // von oben nach unten
+                biHeight: -height, // top-down
                 biPlanes: 1,
                 biBitCount: 32,
                 ..Default::default()
@@ -381,7 +381,7 @@ unsafe fn save_png(path: &std::path::Path, bgra: &[u8], width: u32, height: u32)
     }
 }
 
-// ---------------------------------------------------------------- Tasten, Hook, Tray
+// ---------------------------------------------------------------- Keys, hook, tray
 
 pub fn key_down(vk: u32) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
@@ -391,7 +391,7 @@ pub fn modifiers() -> u8 {
     [(0x11, CTRL), (0x12, ALT), (0x10, SHIFT), (0x5B, WIN), (0x5C, WIN)].iter().filter(|(vk, _)| key_down(*vk)).fold(0, |m, (_, bit)| m | bit)
 }
 
-/// Ein Bit je Kombination: untere 16 fuer leiser, obere 16 fuer lauter.
+/// One bit per combination: lower 16 for quieter, upper 16 for louder.
 static WHEEL: AtomicU32 = AtomicU32::new(0);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -404,7 +404,7 @@ const SHOW: u32 = WM_APP + 2;
 const HOOK: u32 = WM_APP + 3;
 const CLASS: PCWSTR = w!("OpenGameBarTray");
 
-/// Der Tastatur-Hook laeuft nur, wenn ein Kuerzel das Rad wirklich braucht.
+/// The keyboard hook only runs while a shortcut really needs the wheel.
 pub fn set_wheel(mask: u32, capturing: bool) {
     let bits = if capturing { u32::MAX } else { mask };
     let before = WHEEL.swap(bits, Ordering::Relaxed);
@@ -429,7 +429,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, message: WPARAM, data: LPARAM
                 if let Some(callback) = CALLBACK.get() {
                     callback(Native { key, mods });
                 }
-                return LRESULT(1); // Windows regelt dann nicht mit
+                return LRESULT(1); // Windows then does not change the volume too
             }
         }
     }
@@ -452,10 +452,10 @@ unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: 
                 }
             }
             SHOW => OPEN.store(true, Ordering::Relaxed),
-            // so bittet auch Windows oder ein anderes Programm um ein ordentliches Ende
+            // this is also how Windows or another program asks for a clean exit
             WM_CLOSE => QUIT.store(true, Ordering::Relaxed),
             WM_QUERYENDSESSION => return LRESULT(1),
-            // Abmelden oder Herunterfahren: Danach ist der Prozess weg, also hier warten
+            // logout or shutdown: the process is gone afterwards, so wait here
             WM_ENDSESSION if w.0 != 0 => {
                 QUIT.store(true, Ordering::Relaxed);
                 crate::engine::ENDING.store(true, Ordering::Relaxed);
@@ -464,7 +464,7 @@ unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: 
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
             }
-            // die Taskleiste wurde neu gestartet und hat alle Symbole vergessen
+            // the taskbar was restarted and has forgotten all icons
             m if m == TASKBAR.load(Ordering::Relaxed) => add_tray_icon(window),
             TRAY_MESSAGE => match l.0 as u32 {
                 WM_LBUTTONUP => OPEN.store(true, Ordering::Relaxed),
@@ -474,7 +474,7 @@ unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: 
                         let _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(tr("Quit", "Beenden")));
                         let mut point = POINT::default();
                         let _ = GetCursorPos(&mut point);
-                        let _ = SetForegroundWindow(window); // sonst schliesst das Menue nicht
+                        let _ = SetForegroundWindow(window); // otherwise the menu does not close
                         let choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, window, None);
                         match choice.0 {
                             1 => OPEN.store(true, Ordering::Relaxed),
@@ -492,7 +492,7 @@ unsafe extern "system" fn tray_window(window: HWND, message: u32, w: WPARAM, l: 
     LRESULT(0)
 }
 
-/// (Fenster zeigen, beenden) seit dem letzten Aufruf
+/// (show window, quit) since the last call
 pub fn take_tray() -> (bool, bool) {
     (OPEN.swap(false, Ordering::Relaxed), QUIT.swap(false, Ordering::Relaxed))
 }
@@ -536,11 +536,11 @@ fn add_tray_icon(window: HWND) {
         let mask = [0u8; ICON_SIZE * ICON_SIZE / 8];
         data.hIcon = CreateIcon(None, ICON_SIZE as i32, ICON_SIZE as i32, 1, 32, mask.as_ptr(), bgra.as_ptr()).unwrap_or_default();
         let _ = Shell_NotifyIconW(NIM_ADD, &data);
-        let _ = DestroyIcon(data.hIcon); // die Taskleiste hat ihre eigene Kopie
+        let _ = DestroyIcon(data.hIcon); // the taskbar has its own copy
     }
 }
 
-/// Meldung, wenn es kein eigenes Fenster gibt. Beim Entwickeln und im Test reicht die Konsole.
+/// Message for when there is no own window. In development and tests the console is enough.
 pub fn fatal(text: &str) {
     eprintln!("{text}");
     if !cfg!(debug_assertions) {
@@ -548,7 +548,7 @@ pub fn fatal(text: &str) {
     }
 }
 
-/// Kurzer Hinweis am Symbol neben der Uhr
+/// Short hint on the icon next to the clock
 pub fn tray_hint(title: &str, text: &str) {
     let window = WINDOW.load(Ordering::Relaxed);
     if window == 0 {
@@ -571,10 +571,10 @@ pub fn remove_tray() {
     }
 }
 
-/// Beim zweiten Start wird das vorhandene Fenster geholt.
+/// A second start brings up the existing window.
 static INSTANCE: AtomicIsize = AtomicIsize::new(0);
 
-/// Danach darf die naechste App starten, auch bevor dieser Prozess ganz beendet ist.
+/// After this the next app may start, even before this process has fully exited.
 pub fn release_instance() {
     let mutex = INSTANCE.swap(0, Ordering::Relaxed);
     if mutex != 0 {
@@ -596,12 +596,12 @@ pub fn first_instance() -> bool {
     }
 }
 
-/// Laeuft die App schon?
+/// Is the app already running?
 pub fn is_running() -> bool {
     unsafe { FindWindowW(CLASS, None) }.is_ok()
 }
 
-/// Der dezente Mica-Hintergrund von Windows 11. false = gibt es hier nicht.
+/// The subtle Mica background of Windows 11. false = not available here.
 pub fn glass(title: &str) -> bool {
     use windows::Win32::Graphics::Dwm::*;
     unsafe {
@@ -611,22 +611,22 @@ pub fn glass(title: &str) -> bool {
     }
 }
 
-/// Unsichtbar, auch wenn das Fenster als offen gilt
+/// Invisible, even though the window counts as open
 pub fn cloak(title: &str, on: bool) {
     use windows::Win32::Graphics::Dwm::*;
     unsafe {
         if let Ok(window) = FindWindowW(None, &HSTRING::from(title)) {
             let _ = DwmSetWindowAttribute(window, DWMWA_CLOAK, &(on as u32) as *const u32 as *const _, 4);
             if !on {
-                // inzwischen kann sich ein anderes Fenster davor gesetzt haben, zum Beispiel das Spiel
+                // another window may have moved in front by now, for example the game
                 let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             }
         }
     }
 }
 
-/// Windows 11 zeichnet jedem Fenster Rand, Schatten und runde Ecken, auch einem durchsichtigen.
-/// Beim Overlay saehe man dadurch einen leeren Kasten.
+/// Windows 11 draws a border, shadow and round corners on every window, even a transparent one.
+/// On the overlay this would show an empty box.
 pub fn no_frame(title: &str) {
     use windows::Win32::Graphics::Dwm::*;
     unsafe {
@@ -639,7 +639,7 @@ pub fn no_frame(title: &str) {
         ] {
             let _ = DwmSetWindowAttribute(window, what, &value as *const u32 as *const _, 4);
         }
-        // winit laesst auch rahmenlosen Fenstern den Stil eines Rahmens; oben bliebe eine feine Linie
+        // winit leaves a frame style even on borderless windows; a thin line would remain at the top
         let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER).0 as i32;
         let style = GetWindowLongW(window, GWL_STYLE);
         if style & frame != 0 {
@@ -679,7 +679,7 @@ fn write_shortcut(shortcut: &Path, program: &Path) -> windows::core::Result<()> 
 }
 
 pub fn set_menu_entry(on: bool) {
-    // eigener Thread, weil COM je Thread eingerichtet wird und das Fenster es anders braucht
+    // own thread, because COM is set up per thread and the window needs it differently
     std::thread::spawn(move || {
         init_thread();
         let Ok(folder) = (unsafe { SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None) }) else { return };
@@ -694,8 +694,8 @@ pub fn set_menu_entry(on: bool) {
     });
 }
 
-/// Nach einem Update nennt die Liste der installierten Programme die neue Version.
-/// Nur wenn der Installer diesen Ordner dort eingetragen hat (AppId aus packaging/windows.iss).
+/// After an update the list of installed programs shows the new version.
+/// Only if the installer registered this folder there (AppId from packaging/windows.iss).
 pub fn refresh_installed_version(version: &str) {
     const ENTRY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6B0F6D3B-5C0E-4E52-9A2D-0C1F4E7B8A35}_is1");
     let mut buffer = [0u16; 1024];

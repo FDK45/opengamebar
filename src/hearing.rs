@@ -1,19 +1,19 @@
-//! Wer hoert wen? Wer stumm ist, stoert niemanden: Danach richten sich Musik und Overlay.
+//! Who hears whom? Whoever is muted disturbs nobody: music and overlay act on that.
 use crate::config::{Config, app_label, can_mute};
 use crate::engine::Live;
 use crate::teamspeak::Link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-/// Ist im Gespraech ueberhaupt noch jemand? Nur TeamSpeak sagt das. Bei den anderen gilt man als
-/// allein, wenn von dort fuenf Minuten lang gar nichts zu hoeren war.
+/// Is anyone still in the conversation at all? Only TeamSpeak tells. With the others you count as
+/// alone if nothing at all was heard from there for five minutes.
 #[derive(Default)]
 pub struct Company(BTreeMap<String, Instant>);
 
 impl Company {
     const QUIET: Duration = Duration::from_secs(300);
 
-    /// `sound`: Von dort kommt etwas, oder man koennte es gar nicht hoeren und weiss es deshalb nicht.
+    /// `sound`: something comes from there, or you could not hear it anyway and therefore do not know.
     pub fn notice(&mut self, now: Instant, app: String, sound: bool) {
         let last = self.0.entry(app).or_insert(now);
         if sound {
@@ -21,27 +21,27 @@ impl Company {
         }
     }
 
-    /// `calls`: Programme, mit denen gerade ein Gespraech laeuft. Ein neues Gespraech zaehlt von vorn.
+    /// `calls`: programs with a conversation going on. A new conversation counts from the start.
     pub fn alone(&mut self, now: Instant, calls: &BTreeSet<String>) -> BTreeSet<String> {
         self.0.retain(|app, _| calls.contains(app));
         self.0.iter().filter(|(_, last)| now.duration_since(**last) > Self::QUIET).map(|(app, _)| app.clone()).collect()
     }
 }
 
-/// Hoert mich gerade jemand, wenn ich rede? `mics`: Programm, hoert zu, stumm. `alone`: Dort ist sonst niemand.
+/// Does anyone hear me right now when I talk? `mics`: program, listening, muted. `alone`: nobody else is there.
 pub fn heard(mics: &[(String, bool, bool)], teamspeak: &Link, config: &Config, voice_key: bool, alone: &BTreeSet<String>) -> bool {
     let nobody = |app: &str| match teamspeak {
         Link::Online(s) if app == "teamspeak" => s.mic_muted || s.alone,
         _ => alone.contains(app),
     };
     mics.iter().any(|(app, active, muted)| {
-        // bei Spielen mit Sprechtaste zaehlt die Taste, nicht das offene Mikrofon
+        // in games with push-to-talk the key counts, not the open microphone
         let listens = can_mute(app) && app != "parec" || !voice_key && config.games.contains(app);
         *active && !muted && listens && !nobody(app)
     })
 }
 
-/// Hoere ich dieses Programm gerade?
+/// Am I hearing this program right now?
 pub fn audible(app: &str, volume: f32, muted: bool, teamspeak: &Link) -> bool {
     !muted && volume > 0.01 && !(app == "teamspeak" && matches!(teamspeak, Link::Online(s) if s.sound_muted))
 }
@@ -52,7 +52,7 @@ pub enum What {
     Sound,
 }
 
-/// Etwas wurde gerade stumm oder wieder laut
+/// Something just got muted or audible again
 #[derive(Clone, PartialEq, Debug)]
 pub struct Change {
     pub apps: Vec<String>,
@@ -60,11 +60,11 @@ pub struct Change {
     pub muted: bool,
 }
 
-/// Merkt sich, was stumm ist, und meldet jeden Wechsel einmal.
+/// Remembers what is muted and reports every change once.
 #[derive(Default)]
 pub struct Watch {
     known: BTreeMap<(String, What), bool>,
-    /// von OpenGameBar selbst stumm geschaltet
+    /// muted by OpenGameBar itself
     ours: Vec<String>,
 }
 
@@ -78,7 +78,7 @@ impl Watch {
         if let Some(muted) = live.discord {
             now.insert((app_label("discord"), What::Mic), muted);
         }
-        // andere Programme kennt man nur, solange man sie selbst stumm schaltet
+        // other programs are only known as long as we mute them ourselves
         for app in &self.ours {
             now.entry((app.clone(), What::Mic)).or_insert(false);
         }
@@ -86,10 +86,10 @@ impl Watch {
         self.ours.clone_from(&live.muted_apps);
 
         let before = std::mem::replace(&mut self.known, now);
-        // zum ersten Mal gesehen ist noch kein Wechsel, ausser wir selbst haben gerade stumm geschaltet
+        // seen for the first time is no change yet, unless we ourselves just muted it
         let was = |key: &(String, What)| before.get(key).copied().or((key.1 == What::Mic && self.ours.contains(&key.0)).then_some(false));
         let changed: Vec<_> = self.known.iter().filter(|(key, muted)| was(key).is_some_and(|w| w != **muted)).collect();
-        // das Oeffnen beim Sprechen hat eine eigene Anzeige, sonst blinkte es bei jedem Satz
+        // opening while talking has its own indicator, otherwise it would blink with every sentence
         let ((_, what), muted) = *changed.iter().find(|((_, what), _)| *what == What::Sound || live.gate.is_none())?;
         let apps = changed.iter().filter(|((_, w), m)| w == what && *m == muted).map(|((app, _), _)| app.clone()).collect();
         Some(Change { apps, what: *what, muted: *muted })
@@ -116,7 +116,7 @@ mod tests {
         assert!(heard(&[mic("teamspeak", true, false)], &open, &config, true, &BTreeSet::new()));
         assert!(!heard(&[mic("teamspeak", true, false)], &teamspeak(true, false), &config, true, &BTreeSet::new()), "muted inside TeamSpeak");
         assert!(heard(&[mic("discord", true, true), mic("teamspeak", true, false)], &open, &config, true, &BTreeSet::new()), "one of them still hears me");
-        // ein Spiel ohne Sprechtaste hoert immer zu, eines mit Taste nur solange sie unten ist
+        // a game without push-to-talk always listens, one with a key only while it is down
         assert!(
             heard(&[mic("cs2", true, false)], &Link::NoKey, &config, false, &BTreeSet::new()) && !heard(&[mic("cs2", true, false)], &Link::NoKey, &config, true, &BTreeSet::new())
         );
@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(company.alone(at(560), &calls), calls);
         company.notice(at(561), "discord".into(), true);
         assert!(company.alone(at(562), &calls).is_empty(), "someone joined, at once");
-        // aufgelegt und neu angerufen: zaehlt von vorn
+        // hung up and called again: counts from the start
         company.alone(at(900), &BTreeSet::new());
         company.notice(at(901), "discord".into(), false);
         assert!(company.alone(at(902), &calls).is_empty());
@@ -171,13 +171,13 @@ mod tests {
         assert_eq!(watch.update(&live), change(&["TeamSpeak"], What::Sound, true));
         live.teamspeak = teamspeak(false, false);
         assert_eq!(watch.update(&live), change(&["TeamSpeak"], What::Sound, false));
-        // die Sprechtaste im Spiel: beide zusammen, auch ein Programm, von dem man sonst nichts weiss
+        // the push-to-talk key in the game: both together, also a program otherwise unknown
         live.muted_apps = vec!["Mumble".into(), "TeamSpeak".into()];
         assert_eq!(watch.update(&live), change(&["Mumble", "TeamSpeak"], What::Mic, true));
         live.muted_apps.clear();
         assert_eq!(watch.update(&live), change(&["Mumble", "TeamSpeak"], What::Mic, false));
         assert_eq!(watch.update(&live), None);
-        // beim Sprechen geoeffnet: kein Wechsel, den man melden muss
+        // opened while talking: no change that needs reporting
         live.gate = Some(false);
         live.muted_apps = vec!["Mumble".into()];
         assert_eq!(watch.update(&live), None);
@@ -185,7 +185,7 @@ mod tests {
         live.muted_apps.clear();
         assert_eq!(watch.update(&live), None);
         live.gate = None;
-        // wer auflegt, wird nicht wieder laut
+        // whoever hangs up does not become audible again
         live.discord = Some(true);
         assert_eq!(watch.update(&live), None);
         live.discord = None;

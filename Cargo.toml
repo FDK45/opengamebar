@@ -25,14 +25,14 @@ winresource = "0.1.34"
 x11rb = { version = "0.13.2", features = ["randr"] }
 
 [features]
-# nur fuer die Entwicklung: Bilder der Oberflaeche speichern
+# for development only: save pictures of the UI
 shots = []
 
 [profile.release]
 lto = true
 strip = true
 
-# die Klangtests rechnen viel
+# the audio tests do a lot of computing
 [profile.dev]
 incremental = false
 opt-level = 1

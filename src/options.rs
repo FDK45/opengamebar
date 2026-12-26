@@ -1,4 +1,4 @@
-//! Beschreibung aller Einstellungen: Grundlage fuer ogb und AGENTS.md.
+//! Description of all settings: the basis for ogb and AGENTS.md.
 use crate::config::Config;
 use crate::keys::{key_name, parse_key};
 use serde_json::{Value, json};
@@ -8,12 +8,12 @@ pub enum Kind {
     Number(f64, f64),
     Whole(i64, i64),
     Choice(&'static [&'static str]),
-    /// Auswahl, die in der Datei als Zahl ab 0 steht
+    /// Choice that is stored in the file as a number starting at 0
     Index(&'static [&'static str]),
     Key,
     Secret,
     Text,
-    /// Hat einen eigenen Weg; der Text sagt, welchen
+    /// Has its own way; the text says which
     Special(&'static str),
 }
 
@@ -152,7 +152,7 @@ pub fn find(key: &str) -> Result<&'static Opt, String> {
     })
 }
 
-/// Lesbarer Wert; Geheimnisse werden nie ausgegeben.
+/// Readable value; secrets are never printed.
 pub fn read(config: &Config, option: &Opt) -> Value {
     let raw = serde_json::to_value(config).unwrap_or_default()[option.key].clone();
     match (&option.kind, option.key) {
@@ -160,7 +160,7 @@ pub fn read(config: &Config, option: &Opt) -> Value {
         (_, "voice_profile") => json!(if raw.is_null() { "(not calibrated)" } else { "(calibrated)" }),
         (Kind::Key, _) => json!(key_name(raw.as_u64().unwrap_or(0) as u32)),
         (Kind::Index(names), _) => json!(names.get(raw.as_u64().unwrap_or(0) as usize)),
-        // f32 nicht als 0.6000000238 ausgeben
+        // do not print f32 as 0.6000000238
         (Kind::Number(..), _) => json!((raw.as_f64().unwrap_or(0.0) * 1000.0).round() / 1000.0),
         _ => raw,
     }
@@ -199,7 +199,7 @@ pub fn write(config: &mut Config, option: &Opt, text: &str) -> Result<(), String
     Ok(())
 }
 
-/// Maschinenlesbare Beschreibung
+/// Machine-readable description
 pub fn describe(option: &Opt) -> Value {
     let default = read(&Config::default(), option);
     let (kind, allowed) = match &option.kind {
@@ -220,29 +220,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jede_einstellung_ist_beschrieben() {
+    fn every_setting_is_described() {
         let config = serde_json::to_value(Config::default()).unwrap();
         for key in config.as_object().unwrap().keys() {
-            assert!(OPTIONS.iter().any(|o| o.key == key), "{key} fehlt in OPTIONS");
+            assert!(OPTIONS.iter().any(|o| o.key == key), "{key} is missing in OPTIONS");
         }
         for o in OPTIONS {
-            assert!(config.get(o.key).is_some(), "{} gibt es nicht mehr", o.key);
+            assert!(config.get(o.key).is_some(), "{} no longer exists", o.key);
         }
     }
 
     #[test]
-    fn agents_md_nennt_jede_option_aktion_und_jeden_baustein() {
+    fn agents_md_names_every_option_action_and_part() {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/AGENTS.md")).unwrap();
         let names = OPTIONS.iter().map(|o| o.key.to_string());
         let actions = crate::config::Action::ALL.iter().map(|a| format!("{a:?}"));
         let parts = crate::config::Part::ALL.iter().map(|p| format!("{p:?}"));
         for name in names.chain(actions).chain(parts) {
-            assert!(text.contains(&format!("`{name}`")), "AGENTS.md: `{name}` fehlt");
+            assert!(text.contains(&format!("`{name}`")), "AGENTS.md: `{name}` is missing");
         }
     }
 
     #[test]
-    fn erlaubte_grenzen_bleiben_nach_dem_laden_gleich() {
+    fn allowed_limits_stay_the_same_after_loading() {
         for o in OPTIONS {
             let edges = match &o.kind {
                 Kind::Number(a, b) => vec![a.to_string(), b.to_string()],
@@ -261,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn verstaendliche_fehler() {
+    fn understandable_errors() {
         let mut c = Config::default();
         let mut set = |key: &str, value: &str| find(key).and_then(|o| write(&mut c, o, value));
         assert!(set("overlay_margin", "900").unwrap_err().contains("from 0 to 300"));
@@ -273,11 +273,11 @@ mod tests {
     }
 
     #[test]
-    fn geheimnisse_bleiben_geheim() {
-        let mut c = Config { gsi_token: "geheim1".into(), ..Config::default() };
-        write(&mut c, find("teamspeak_key").unwrap(), "geheim2").unwrap();
+    fn secrets_stay_secret() {
+        let mut c = Config { gsi_token: "secret1".into(), ..Config::default() };
+        write(&mut c, find("teamspeak_key").unwrap(), "secret2").unwrap();
         for o in OPTIONS {
-            assert!(!read(&c, o).to_string().contains("geheim"));
+            assert!(!read(&c, o).to_string().contains("secret"));
         }
     }
 }

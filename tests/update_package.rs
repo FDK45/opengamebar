@@ -1,14 +1,14 @@
-//! Probiert das Update mit dem fertigen Paket aus, bevor es veroeffentlicht wird.
-//! Die Release-Pipeline setzt OPENGAMEBAR_PACKAGE und OPENGAMEBAR_TAG.
+//! Tries the update with the finished package before it is published.
+//! The release pipeline sets OPENGAMEBAR_PACKAGE and OPENGAMEBAR_TAG.
 use opengamebar::update;
 use std::path::Path;
 use std::process::Command;
 
 #[test]
-fn paket_ersetzt_eine_alte_version() {
+fn package_replaces_an_old_version() {
     let (Ok(package), Ok(tag)) = (std::env::var("OPENGAMEBAR_PACKAGE"), std::env::var("OPENGAMEBAR_TAG")) else { return };
     let package = Path::new(&package);
-    // Tag, Programmversion und Dateiname muessen zu dem passen, was der Updater sucht
+    // Tag, program version and file name must match what the updater looks for
     assert_eq!(tag, format!("v{}", update::CURRENT));
     assert_eq!(package.file_name().unwrap().to_str().unwrap(), update::package_name(&tag));
 
@@ -16,12 +16,12 @@ fn paket_ersetzt_eine_alte_version() {
     let _ = std::fs::remove_dir_all(&app);
     std::fs::create_dir_all(&app).unwrap();
     let ogb = app.join(format!("ogb{}", std::env::consts::EXE_SUFFIX));
-    std::fs::write(&ogb, "alte Version").unwrap();
+    std::fs::write(&ogb, "old version").unwrap();
     std::fs::write(app.join("config.json"), "{}").unwrap();
 
-    // beschaedigtes Paket: nichts aendert sich
+    // damaged package: nothing changes
     assert!(update::install_file(package, &tag, &"0".repeat(64), &app).is_err());
-    assert_eq!(std::fs::read(&ogb).unwrap(), b"alte Version");
+    assert_eq!(std::fs::read(&ogb).unwrap(), b"old version");
 
     let sum = update::sha256(package).unwrap();
     update::install_file(package, &tag, &sum, &app).unwrap();

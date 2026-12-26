@@ -1,4 +1,4 @@
-//! macOS und andere: Oberflaeche, Stimm-Erkennung und CS2-Meldungen laufen, der Rest fehlt noch.
+//! macOS and others: UI, voice detection and CS2 reports work, the rest is still missing.
 use super::{Native, Usage};
 use crate::engine::Track;
 use std::path::PathBuf;

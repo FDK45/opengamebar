@@ -1,17 +1,17 @@
-//! Entscheidungen ohne Windows: wer stumm wird und wann Musik pausiert.
+//! Decisions without Windows: who gets muted and when music pauses.
 use crate::config::{GAME, Only, Rule, When};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct MicSession {
     pub id: String,
-    /// einheitlicher Name aus `config::voice_app`
+    /// uniform name from `config::voice_app`
     pub app: String,
     pub muted: bool,
 }
 
-/// Vergleicht gewuenscht und tatsaechlich. Liefert (Index, stumm) fuer jede noetige Aenderung.
-/// `ours` enthaelt nur Sitzungen, die wir selbst stummgeschaltet haben; eine
-/// Stummschaltung des Nutzers bleibt dadurch unangetastet.
+/// Compares wanted and actual state. Returns (index, muted) for every change needed.
+/// `ours` contains only sessions that we muted ourselves; a mute set by the
+/// user therefore stays untouched.
 pub fn mute_changes(sessions: &[MicSession], ours: &BTreeSet<String>, wanted: &[String]) -> Vec<(usize, bool)> {
     let mut changes = Vec::new();
     for (i, s) in sessions.iter().enumerate() {
@@ -25,25 +25,25 @@ pub fn mute_changes(sessions: &[MicSession], ours: &BTreeSet<String>, wanted: &[
     changes
 }
 
-/// Was gerade passiert, unabhaengig vom Spiel und vom Voice-Programm
+/// What is happening right now, independent of the game and the voice program
 #[derive(Default, Clone, Debug)]
 pub struct Situation {
-    /// Prozessname des Spiels
+    /// process name of the game
     pub game: Option<String>,
-    /// das Spiel ist im Vordergrund
+    /// the game is in front
     pub in_game: bool,
     pub playing: bool,
-    /// das Spiel meldet, dass man gerade nicht spielt; ohne Meldung weiss man es nicht
+    /// the game reports that you are not playing right now; without a report nobody knows
     pub out: bool,
-    /// Man lebt, und es wird eng
+    /// You are alive, and it gets tight
     pub tight: bool,
-    /// Man ist aus der Runde und schaut den anderen zu
+    /// You are out of the round and watching the others
     pub watching: bool,
     pub someone_talks: bool,
     pub i_talk: bool,
 }
 
-/// Programm -> Lautstaerke in Prozent der normalen. Bei mehreren Regeln gewinnt die leiseste.
+/// Program -> volume in percent of the normal one. With several rules the quietest wins.
 pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
     let mut result = BTreeMap::new();
     for rule in rules.iter().filter(|r| r.enabled) {
@@ -69,7 +69,7 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
     result
 }
 
-/// Weshalb der Mix gerade so ist, in wenigen Worten fuer das Overlay
+/// Why the mix is the way it is right now, in a few words for the overlay
 pub fn why(now: &Situation) -> &'static str {
     use crate::i18n::tr;
     if now.i_talk {
@@ -89,8 +89,8 @@ pub fn why(now: &Situation) -> &'static str {
     }
 }
 
-/// Welche Aenderungen des Mix das Overlay nennt. In einem Gespraech wechselt er staendig, das zeigt
-/// es nur ab und zu.
+/// Which changes of the mix the overlay mentions. In a conversation it changes constantly, so it
+/// shows that only now and then.
 #[derive(Default)]
 pub struct Announce {
     talked: bool,
@@ -98,7 +98,7 @@ pub struct Announce {
 }
 
 impl Announce {
-    /// Bei jeder Aenderung aufrufen
+    /// Call on every change
     pub fn allows(&mut self, now: std::time::Instant, talking: bool) -> bool {
         let about_talk = std::mem::replace(&mut self.talked, talking) || talking;
         if about_talk && self.last_talk.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(30)) {
@@ -111,17 +111,17 @@ impl Announce {
     }
 }
 
-/// Darf die Musik voll aufdrehen? Beim Zuschauen, solange niemand spricht und keine Regel sie
-/// leiser haben will. `music`: was die Regeln fuer sie ergeben.
+/// May the music go to full volume? While watching, as long as nobody talks and no rule wants it
+/// quieter. `music`: what the rules yield for it.
 pub fn full_music(music: Option<u8>, now: &Situation) -> bool {
     now.in_game && now.watching && !now.someone_talks && !now.i_talk && music.is_none_or(|percent| percent == 100)
 }
 
-/// Stellt die Regeln, die gerade fuer eines der Programme `apps` gelten, so ein, dass `percent` herauskommt.
+/// Adjusts the rules that currently apply to one of the programs `apps` so that `percent` results.
 pub fn retune(rules: &mut [Rule], now: &Situation, apps: &[&str], percent: u8) {
     let applies = |r: &Rule| r.percent > 0 && mix(std::slice::from_ref(r), now).keys().any(|a| apps.contains(&a.as_str()));
     let Some(quietest) = rules.iter().filter(|r| applies(r)).map(|r| r.percent).min() else { return };
-    // lauter: keine darf mehr leiser sein; leiser: es genuegt die, die sich durchsetzt
+    // louder: none may be quieter any more; quieter: the one that prevails is enough
     for rule in rules.iter_mut().filter(|r| applies(r)) {
         if if percent > quietest { rule.percent < percent } else { rule.percent == quietest } {
             rule.percent = percent;
@@ -129,8 +129,8 @@ pub fn retune(rules: &mut [Rule], now: &Situation, apps: &[&str], percent: u8) {
     }
 }
 
-/// Warum ein Programm gerade leiser ist: der Ausloeser der Regel, die sich durchgesetzt hat.
-/// Statt der gemeinsamen Sprech-Regel kommt die genaue Antwort, wer spricht.
+/// Why a program is quieter right now: the trigger of the rule that prevailed.
+/// Instead of the joint talk rule, the exact answer is who is talking.
 pub fn reason(rules: &[Rule], now: &Situation, app: &str) -> Option<When> {
     let quietest = *mix(rules, now).get(app).filter(|percent| **percent < 100)?;
     let rule = rules.iter().find(|r| r.app == app && r.percent == quietest && mix(std::slice::from_ref(r), now).contains_key(app))?;
@@ -141,24 +141,24 @@ pub fn reason(rules: &[Rule], now: &Situation, app: &str) -> Option<When> {
     })
 }
 
-/// Haelt das Spiel gleich gut hoerbar, waehrend jemand spricht.
+/// Keeps the game as audible as before while someone talks.
 ///
-/// Stimmen verdecken das Spiel umso mehr, je lauter sie dagegen sind. Der Ausgleich hebt das Spiel
-/// um genau diese Verdeckung an: gleich laut = 3 dB, hoechstens 6 dB, damit Schuesse nicht
-/// erschrecken. Was ueber 100 % hinausginge, wird stattdessen den anderen abgezogen.
-/// `game` und `voice`: Pegel in dB, soweit messbar; `volume`: eingestellte Lautstaerke des Spiels.
-/// Liefert die Faktoren fuer (Spiel, Voice-Chat und Musik).
+/// Voices mask the game the more, the louder they are compared to it. The balance raises the game
+/// by exactly this masking: equally loud = 3 dB, at most 6 dB, so that shots do not
+/// startle. Whatever would go above 100 % is instead taken away from the others.
+/// `game` and `voice`: levels in dB, as far as measurable; `volume`: the volume set for the game.
+/// Returns the factors for (game, voice chat and music).
 pub fn balance(game: Option<f32>, voice: Option<f32>, someone_talks: bool, volume: f32) -> (f32, f32) {
     let boost = match (game, voice) {
         (Some(game), Some(voice)) if someone_talks => (10.0 * (1.0 + 10_f32.powf((voice - game) / 10.0)).log10()).min(6.0),
-        _ => 3.0, // wie laut man sich selbst hoert, laesst sich nicht messen
+        _ => 3.0, // how loud you hear yourself cannot be measured
     };
     let want = 10_f32.powf(boost / 20.0);
     let game = want.min(1.0 / volume.clamp(0.05, 1.0));
     (game, game / want)
 }
 
-/// Mittlerer Pegel ueber einige Sekunden, in dB. Stille zaehlt nicht mit.
+/// Average level over a few seconds, in dB. Silence does not count.
 #[derive(Default)]
 pub struct Loudness(Option<f32>);
 
@@ -175,26 +175,26 @@ impl Loudness {
     }
 }
 
-/// Veraenderte Lautstaerke eines Programms
+/// Changed volume of a program
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Debug)]
 pub struct Ducked {
-    /// Lautstaerke, die der Nutzer eingestellt hat
+    /// Volume that the user has set
     pub normal: f32,
-    /// Anteil davon, der gerade gilt
+    /// Share of it that currently applies
     pub factor: f32,
 }
 
 impl Ducked {
-    /// Ein Schritt des Uebergangs in Richtung `target`: schnell leiser, sanfter zurueck.
+    /// One step of the transition towards `target`: quickly quieter, more gently back.
     pub fn step(&mut self, target: f32, seconds: f32) {
-        // weit ueber der normalen Lautstaerke (beim Zuschauen) muss es entsprechend schneller gehen
+        // far above the normal volume (while watching) it has to be correspondingly faster
         let speed = seconds * if target < self.factor { 6.0 * self.factor.max(1.0) } else { 2.0 };
         self.factor = if (target - self.factor).abs() <= speed { target } else { self.factor + speed * (target - self.factor).signum() };
     }
 
-    /// Ein Schritt eines ruhigen Uebergangs, wenn niemand darauf wartet, etwas zu verstehen.
-    /// Gleiche Schritte der Wurzel klingen gleichmaessig; gleiche Schritte des Reglers wirken unten
-    /// wie ein Sprung und oben wie Stillstand. Von einem Drittel auf voll dauert es knapp 2 s.
+    /// One step of a calm transition, when nobody is waiting to understand something.
+    /// Equal steps of the square root sound even; equal steps of the slider feel like a
+    /// jump at the bottom and like standstill at the top. From a third to full takes just under 2 s.
     pub fn glide(&mut self, target: f32, step: f32) {
         let (from, to) = (self.volume().sqrt(), (self.normal * target).clamp(0.0, 1.0).sqrt());
         self.factor = if (to - from).abs() <= step { target } else { (from + step * (to - from).signum()).powi(2) / self.normal };
@@ -204,11 +204,11 @@ impl Ducked {
         (self.normal * self.factor).clamp(0.0, 1.0)
     }
 
-    /// Der Nutzer regelt selbst. Was er einstellt, gilt sofort und bleibt.
-    /// Waehrend eine Regel wirkt, stellt er damit deren Staerke ein (Ergebnis: neue Prozent der
-    /// Regel); danach ist es wieder so laut wie zuvor. Ohne Regel gilt es als normale Lautstaerke.
-    /// `goal`: Anteil, auf den es gerade zugeht. `rule`: Anteil, den davon die Regel verlangt; der
-    /// Rest kommt vom Ausgleich, der ohnehin dazukommt und deshalb nicht in die Regel gehoert.
+    /// The user adjusts the volume. What they set applies at once and stays.
+    /// While a rule is active, this sets the strength of that rule (result: new percent of the
+    /// rule); afterwards it is as loud as before again. Without a rule it counts as the normal volume.
+    /// `goal`: share it is currently heading for. `rule`: share of that which the rule demands; the
+    /// rest comes from the balance, which is added anyway and therefore does not belong in the rule.
     pub fn user_set(&mut self, volume: f32, goal: f32, rule: Option<f32>) -> Option<u8> {
         let aim = aim(self.volume(), (self.normal * goal).clamp(0.0, 1.0), volume);
         self.normal = if rule.is_some() { self.normal.max(aim) } else { aim };
@@ -219,35 +219,35 @@ impl Ducked {
 }
 
 impl Ducked {
-    /// Der Nutzer regelt, waehrend nur der Ausgleich wirkt (`goal` = dessen Anteil).
+    /// The user adjusts while only the balance is active (`goal` = its share).
     pub fn unbalance(&mut self, volume: f32, goal: f32) {
         self.normal = (aim(self.volume(), (self.normal * goal).clamp(0.0, 1.0), volume) / goal).clamp(0.0, 1.0);
         self.factor = if self.normal > 0.0 { volume / self.normal } else { 1.0 };
     }
 }
 
-/// Was der Nutzer meint, wenn er mitten in einem Uebergang von `now` nach `goal` auf `volume` stellt.
-/// Der Zwischenstand ist zufaellig und darf nicht zur Einstellung werden.
+/// What the user means when they set `volume` in the middle of a transition from `now` to `goal`.
+/// The intermediate value is random and must not become the setting.
 pub fn aim(now: f32, goal: f32, volume: f32) -> f32 {
     if (now - goal).abs() < 0.005 {
         volume
     } else if now < goal {
-        // wird lauter: noch lauter stellen darf das Ziel nicht senken, leiser heisst "so bleiben"
+        // getting louder: setting it even louder must not lower the goal, quieter means "keep it like this"
         if volume > now { goal.max(volume) } else { volume }
     } else if volume < now {
-        // wird leiser: leiser stellen darf das Ziel nicht heben
+        // getting quieter: setting it quieter must not raise the goal
         goal.min(volume)
     } else {
         (goal + volume - now).min(1.0)
     }
 }
 
-/// Tempo fuer `glide`, mit dem ein Wechsel der Lautstaerke genau `seconds` dauert
+/// Speed for `glide` with which a volume change takes exactly `seconds`
 pub fn fade_speed(from: f32, to: f32, seconds: f32) -> f32 {
     ((to.clamp(0.0, 1.0).sqrt() - from.clamp(0.0, 1.0).sqrt()).abs() / seconds.max(0.05)).max(0.01)
 }
 
-/// Haelt einen flackernden Zustand (Sprechpausen) eine Weile fest.
+/// Holds a flickering state (pauses in speech) for a while.
 #[derive(Default)]
 pub struct Hold {
     since: Option<std::time::Instant>,
@@ -255,7 +255,7 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Wahr, sobald es 0,15 s anhaelt (kein Benachrichtigungston), bis `keep` danach.
+    /// True as soon as it lasts 0.15 s (not a notification sound), until `keep` afterwards.
     pub fn update(&mut self, now: std::time::Instant, active: bool, keep: std::time::Duration) -> bool {
         use std::time::Duration;
         if self.last.is_some_and(|t| now.duration_since(t) > keep) {
@@ -269,8 +269,8 @@ impl Hold {
     }
 }
 
-/// Bleibt nach dem letzten Mal noch 3 s wahr. Zwischen zwei Titeln meldet ein Player kurz Stille,
-/// deshalb darf nicht gleich der ganze Mix wechseln.
+/// Stays true for 3 s after the last time. Between two songs a player briefly reports silence,
+/// so the whole mix must not change right away.
 #[derive(Default)]
 pub struct Linger(Option<std::time::Instant>);
 
@@ -289,18 +289,18 @@ pub enum Music {
     Resume,
 }
 
-/// Pausiert beim Leben und setzt nur fort, was wir selbst pausiert haben.
+/// Pauses while alive and only resumes what we paused ourselves.
 #[derive(Default)]
 pub struct MusicRule {
     pub paused_by_us: bool,
-    /// Seit unserer Pause stand die Musik wirklich still
+    /// The music really stood still since our pause
     stopped: bool,
     was_alive: bool,
 }
 
 impl MusicRule {
-    /// Was der Player meldet. Laeuft die Musik trotz unserer Pause wieder, hat der Nutzer sie gestartet,
-    /// egal womit. Ab dann entscheidet er: Haelt er sie wieder an, bleibt sie nach der Runde aus.
+    /// What the player reports. If the music plays again despite our pause, the user started it,
+    /// no matter how. From then on they decide: if they stop it again, it stays off after the round.
     pub fn notice(&mut self, playing: bool) {
         if !self.paused_by_us || !playing {
             self.stopped = self.paused_by_us;
@@ -331,24 +331,24 @@ impl MusicRule {
     }
 }
 
-/// Waechst, solange man zu laut ist, und geht nach dem Leiserwerden schnell zurueck.
+/// Grows as long as you are too loud, and goes back quickly once you are quieter.
 #[derive(Default)]
 pub struct Alarm {
-    /// 0 = aus, bis 1 = ganzer Bildschirm
+    /// 0 = off, up to 1 = whole screen
     pub level: f32,
-    /// Sekunden, die es schon zu laut ist
+    /// Seconds it has been too loud already
     over: f32,
 }
 
 impl Alarm {
     pub const START: f32 = 0.08;
-    /// Eine kurze Spitze ist kein Grund, ueber dem Spiel etwas aufleuchten zu lassen
+    /// A short peak is no reason to light something up over the game
     const PATIENCE: f32 = 0.6;
 
-    /// `excess`: Abstand ueber der Grenze. Wer viel zu laut ist, sieht die Warnung schneller wachsen.
+    /// `excess`: distance above the limit. Whoever is far too loud sees the warning grow faster.
     pub fn update(&mut self, seconds: f32, excess: Option<f32>, growth: f32) -> f32 {
         self.over = if excess.is_some() { self.over + seconds } else { 0.0 };
-        // Anfang und Ende blenden weich, der Teil dazwischen waechst mit der Lautstaerke
+        // Start and end fade softly, the part in between grows with the loudness
         let faint = self.level < Self::START;
         self.level = match excess {
             Some(_) if faint && self.level == 0.0 && self.over < Self::PATIENCE => 0.0,
@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn leiseste_regel_gewinnt_und_bedingungen_zaehlen() {
+    fn quietest_rule_wins_and_conditions_count() {
         let rules = [on(When::SomeoneTalks, "spotify", 40, Only::Anytime), on(When::ITalk, "spotify", 20, Only::Anytime), on(When::SomeoneTalks, GAME, 70, Only::WhilePlaying)];
         let mut now = Situation { game: Some("dota2".into()), someone_talks: true, ..Situation::default() };
         assert_eq!(mix(&rules, &now), BTreeMap::from([("spotify".into(), 40)]));
@@ -388,42 +388,42 @@ mod tests {
         now.playing = true;
         assert_eq!(mix(&rules, &now), BTreeMap::from([("spotify".into(), 20), ("dota2".into(), 70)]));
         assert!(mix(&rules, &Situation::default()).is_empty());
-        // ausgeschaltet zaehlt nicht
+        // disabled does not count
         assert!(mix(&[Rule::new(When::ITalk, "spotify", 20, Only::Anytime)], &now).is_empty());
     }
 
     #[test]
-    fn ausgleich_folgt_der_verdeckung_und_bleibt_begrenzt() {
+    fn balance_follows_the_masking_and_stays_limited() {
         let db = |f: f32| 20.0 * f.log10();
         let (game, others) = balance(Some(-20.0), Some(-20.0), true, 0.5);
         assert!((db(game) - 3.0).abs() < 0.1 && others == 1.0);
-        assert!(db(balance(Some(-10.0), Some(-30.0), true, 0.5).0) < 0.1, "leise Stimme stoert nicht");
-        assert!((db(balance(Some(-50.0), Some(-5.0), true, 0.2).0) - 6.0).abs() < 0.01, "Obergrenze");
-        // Spiel schon auf 100 %: die anderen werden leiser, der Abstand stimmt trotzdem
+        assert!(db(balance(Some(-10.0), Some(-30.0), true, 0.5).0) < 0.1, "a quiet voice does not matter");
+        assert!((db(balance(Some(-50.0), Some(-5.0), true, 0.2).0) - 6.0).abs() < 0.01, "upper limit");
+        // game already at 100 %: the others get quieter, the difference is still right
         let (game, others) = balance(Some(-20.0), Some(-20.0), true, 1.0);
         assert!(game == 1.0 && (db(others) + 3.0).abs() < 0.1);
         assert!((db(balance(None, None, false, 0.5).0) - 3.0).abs() < 0.1);
     }
 
     #[test]
-    fn pegel_ueber_sekunden() {
+    fn level_over_seconds() {
         let mut l = Loudness::default();
         assert_eq!(l.db(), None);
         (0..200).for_each(|_| l.update(0.1, 0.1));
         l.update(0.0, 0.1);
         assert!((l.db().unwrap() + 20.0).abs() < 0.1);
-        l.update(1.0, 0.1); // ein Schuss aendert wenig
+        l.update(1.0, 0.1); // one shot changes little
         assert!(l.db().unwrap() < -6.0);
     }
 
     #[test]
-    fn uebergang_und_eigenes_nachregeln() {
+    fn transition_and_manual_adjustment() {
         let mut d = Ducked { normal: 0.8, factor: 1.0 };
         d.step(0.5, 0.05);
         assert!(d.factor < 1.0 && d.factor > 0.5);
         (0..10).for_each(|_| d.step(0.5, 0.05));
         assert_eq!((d.factor, d.volume()), (0.5, 0.4));
-        // waehrend die Regel wirkt, aendert man ihre Staerke, nicht die normale Lautstaerke
+        // while the rule is active you change its strength, not the normal volume
         assert_eq!(d.user_set(0.2, 0.5, Some(0.5)), Some(25));
         assert!((d.normal - 0.8).abs() < 1e-6 && (d.volume() - 0.2).abs() < 1e-6);
         (0..20).for_each(|_| d.step(1.0, 0.05));
@@ -442,7 +442,7 @@ mod tests {
         let seconds = heard.len() as f32 * 0.04;
         assert!((1.5..2.5).contains(&seconds), "{seconds}");
         assert!(heard.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] < 0.0101), "no jump: {heard:?}");
-        // und genauso wieder zurueck, genau auf die alte Lautstaerke
+        // and back the same way, exactly to the old volume
         (0..100).for_each(|_| d.glide(1.0, 0.01));
         assert_eq!((d.factor, d.volume()), (1.0, 0.32));
         let mut silent = Ducked { normal: 0.0, factor: 1.0 };
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn the_balance_does_not_end_up_in_the_rule() {
-        // Regel 20 %, der Ausgleich halbiert zusaetzlich: zu hoeren sind 10 %
+        // rule 20 %, the balance halves it on top: 10 % is what you hear
         let mut d = Ducked { normal: 1.0, factor: 0.1 };
         assert_eq!(d.user_set(0.15, 0.1, Some(0.2)), Some(30), "louder must raise the rule");
         let mut d = Ducked { normal: 1.0, factor: 0.1 };
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn turning_the_game_down_while_it_is_balanced_makes_it_quieter() {
-        // normal 50 %, beim Reden auf 70 % angehoben, einmal 5 % leiser
+        // normal 50 %, raised to 70 % while talking, once 5 % quieter
         let mut d = Ducked { normal: 0.5, factor: 1.4 };
         d.unbalance(0.65, 1.4);
         assert!((d.volume() - 0.65).abs() < 1e-4 && (d.normal * 1.4 - 0.65).abs() < 1e-4, "stays where it was put: {}", d.normal);
@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn sprechpausen_und_kurze_toene() {
+    fn pauses_in_speech_and_short_sounds() {
         use std::time::{Duration, Instant};
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
@@ -588,26 +588,26 @@ mod tests {
 
     #[test]
     fn starting_and_stopping_the_music_is_up_to_the_user() {
-        // angehalten zur Runde, danach geht es weiter
+        // paused for the round, afterwards it continues
         let mut music = MusicRule::default();
         assert_eq!(music.update(true, true, true), Some(Music::Pause));
-        music.notice(true); // der Player meldet sich verspaetet
+        music.notice(true); // the player reports late
         music.notice(false);
         assert_eq!(music.update(true, false, false), Some(Music::Resume));
-        // schon vor der Runde aus: bleibt aus
+        // already off before the round: stays off
         assert_eq!((music.update(true, true, false), music.update(true, false, false)), (None, None));
-        // mitten in der Runde gestartet und wieder angehalten: bleibt aus
+        // started in the middle of the round and stopped again: stays off
         assert_eq!(music.update(true, true, true), Some(Music::Pause));
         [false, true, true, false].into_iter().for_each(|playing| music.notice(playing));
         assert_eq!(music.update(true, false, false), None);
-        // mitten in der Runde gestartet: laeuft weiter, die naechste Runde haelt wieder an
+        // started in the middle of the round: keeps playing, the next round pauses again
         assert_eq!(music.update(true, true, true), Some(Music::Pause));
         [false, true].into_iter().for_each(|playing| music.notice(playing));
         assert_eq!(music.update(true, false, true), None);
         assert_eq!(music.update(true, true, true), Some(Music::Pause));
     }
 
-    /// Focus haelt die Musik an, obwohl keine laeuft: Das darf nicht als Musik zaehlen
+    /// Focus pauses the music although none is playing: that must not count as music
     #[test]
     fn a_pause_that_paused_nothing_is_not_music() {
         let mut music = MusicRule::default();
@@ -616,16 +616,16 @@ mod tests {
     }
 
     #[test]
-    fn warnung_waechst_und_verschwindet() {
+    fn warning_grows_and_disappears() {
         let mut alarm = Alarm::default();
         assert_eq!(alarm.update(0.1, None, 8.0), 0.0);
-        // eine kurze Spitze zeigt nichts, auch nicht mehrmals hintereinander
+        // a short peak shows nothing, not even several times in a row
         for _ in 0..5 {
             assert!((0..5).all(|_| alarm.update(0.1, Some(0.16), 8.0) == 0.0));
             alarm.update(0.1, None, 8.0);
         }
         let start: Vec<f32> = (0..12).map(|_| alarm.update(0.1, Some(0.16), 8.0)).collect();
-        assert!(start.windows(2).all(|w| w[1] - w[0] < 0.04), "blendet ein: {start:?}");
+        assert!(start.windows(2).all(|w| w[1] - w[0] < 0.04), "fades in: {start:?}");
         assert!((0.05..0.15).contains(&start[11]));
         (0..38).for_each(|_| {
             alarm.update(0.1, Some(0.16), 8.0);
@@ -635,15 +635,15 @@ mod tests {
             alarm.update(0.1, Some(0.16), 8.0);
         });
         assert_eq!(alarm.level, 1.0);
-        // kurzes Luftholen setzt nicht zurueck, Ruhe schon
+        // taking a quick breath does not reset it, silence does
         alarm.update(0.3, None, 8.0);
         assert!(alarm.level > 0.7);
         let end: Vec<f32> = (0..30).map(|_| alarm.update(0.1, None, 8.0)).collect();
-        assert!(end.contains(&0.0) && end.iter().filter(|l| (0.001..Alarm::START).contains(*l)).count() >= 4, "blendet aus: {end:?}");
+        assert!(end.contains(&0.0) && end.iter().filter(|l| (0.001..Alarm::START).contains(*l)).count() >= 4, "fades out: {end:?}");
     }
 
     #[test]
-    fn wer_viel_zu_laut_ist_wird_schneller_gewarnt() {
+    fn whoever_is_far_too_loud_is_warned_sooner() {
         let time = |excess| {
             let mut alarm = Alarm::default();
             (1..500).find(|_| alarm.update(0.1, Some(excess), 8.0) == 1.0).unwrap()
@@ -656,39 +656,39 @@ mod tests {
     }
 
     #[test]
-    fn eigene_stummschaltung_des_nutzers_bleibt() {
+    fn the_users_own_mute_stays() {
         let none = BTreeSet::new();
         assert!(mute_changes(&[mic("a", "discord", true)], &none, &["discord".into()]).is_empty());
         assert!(mute_changes(&[mic("a", "discord", true)], &none, &[]).is_empty());
     }
 
     #[test]
-    fn spaete_sitzung_wird_auch_stumm() {
+    fn a_late_session_gets_muted_too() {
         let ours = BTreeSet::from(["a".to_string()]);
         let list = [mic("a", "discord", true), mic("b", "teamspeak", false)];
         assert_eq!(mute_changes(&list, &ours, &["discord".into(), "teamspeak".into()]), [(1, true)]);
     }
 
     #[test]
-    fn abgewaehltes_programm_wird_wieder_frei() {
+    fn a_deselected_program_is_released() {
         let ours = BTreeSet::from(["a".to_string(), "b".to_string()]);
         let list = [mic("a", "discord", true), mic("b", "teamspeak", true)];
         assert_eq!(mute_changes(&list, &ours, &["teamspeak".into()]), [(0, false)]);
     }
 
     #[test]
-    fn setzt_nur_eigene_pausen_fort() {
+    fn resumes_only_its_own_pauses() {
         let mut rule = MusicRule::default();
         assert_eq!(rule.update(true, true, true), Some(Music::Pause));
         assert_eq!(rule.update(true, true, false), None);
         assert_eq!(rule.update(true, false, false), Some(Music::Resume));
-        // Nutzer hat selbst pausiert: nach dem Tod bleibt es still
+        // the user paused it themselves: it stays quiet after death
         assert_eq!(rule.update(true, true, false), None);
         assert_eq!(rule.update(true, false, false), None);
     }
 
     #[test]
-    fn abschalten_setzt_fort() {
+    fn switching_off_resumes() {
         let mut rule = MusicRule::default();
         rule.update(true, true, true);
         assert_eq!(rule.update(false, true, false), Some(Music::Resume));

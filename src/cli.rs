@@ -1,4 +1,4 @@
-//! ogb: alles einstellen, was die App einstellen kann. Ausgabe immer JSON.
+//! ogb: change everything the app can change. Output is always JSON.
 use crate::config::{Action, Binding, Config, DRUNK, Item, MUSIC, Only, Part, Preset, Rule, Show, When, app_label, can_mute, conflict, file, voice_app};
 use crate::keys::{chord_name, parse_chord};
 use crate::options::{self, OPTIONS};
@@ -36,7 +36,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   check                             what is ready, what is missing and what to do next
 A running OpenGameBar picks up changes within a second. See AGENTS.md.";
 
-/// Liest einen Aufzaehlungswert ohne Ruecksicht auf Gross- und Kleinschreibung.
+/// Reads an enum value, ignoring upper and lower case.
 fn pick<T: std::fmt::Debug + Copy>(text: &str, all: &[T]) -> Result<T, String> {
     let names: Vec<String> = all.iter().map(|v| format!("{v:?}")).collect();
     let plain = text.replace(['-', '_', ' '], "");
@@ -102,7 +102,7 @@ fn rest_has_app(arguments: &[&str]) -> bool {
     arguments.contains(&"--app")
 }
 
-/// Die ausgewaehlten Voice-Chats, oder alle mit ihren Ausnahmen
+/// The selected voice chats, or all of them with their exceptions
 fn mutes(config: &Config) -> Value {
     if config.mute_all { json!({ "all_except": config.mute_except }) } else { json!(config.mute_apps) }
 }
@@ -121,7 +121,7 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             config.game_rules.remove(game);
         }
         (None, ["reset"]) => config.rules = Preset::Standard.rules(),
-        // eine Ausnahme beginnt als Kopie der allgemeinen Regeln
+        // an exception starts as a copy of the general rules
         (Some(game), [verb, ..]) if *verb != "list" => {
             let mut own = config.rules_for(Some(game)).to_vec();
             change_rules(&mut own, &config.music_player, arguments)?;
@@ -258,7 +258,7 @@ fn check(config: &Config) -> Value {
 pub fn run(arguments: &[String]) -> Result<Value, String> {
     i18n::set("en");
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    // der Updater fragt so die neue Fassung ab; dabei darf sie keine Einstellungen anfassen
+    // the updater asks the new version this way; it must not touch any settings here
     if arguments == ["version"] {
         return Ok(json!({ "version": crate::update::CURRENT }));
     }
@@ -266,7 +266,7 @@ pub fn run(arguments: &[String]) -> Result<Value, String> {
     let mut config = base.clone();
     let result = execute(&mut config, &arguments)?;
     if config != base {
-        // was die App inzwischen gespeichert hat, bleibt erhalten
+        // what the app has saved in the meantime is kept
         crate::config::merge(&base, &Config::load(), &config).save().map_err(|e| format!("could not save settings: {e}"))?;
     }
     Ok(result)
@@ -289,7 +289,7 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 let option = options::find(pair[0])?;
                 options::write(config, option, pair[1])?;
                 if option.key == "voice" {
-                    config.voice_from_game = false; // sonst bliebe die genannte Taste ohne Wirkung
+                    config.voice_from_game = false; // otherwise the given key would have no effect
                 }
                 done.insert(pair[0].into(), options::read(config, option));
             }
@@ -354,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn kuerzel_anlegen_ersetzen_entfernen() {
+    fn add_replace_remove_shortcuts() {
         let mut c = Config::default();
         assert!(go(&mut c, &["bind", "add", "F8", "VolumeUp"]).unwrap_err().contains("--app"));
         go(&mut c, &["bind", "add", "Ctrl+F8", "volume-up", "--app", "Discord.exe", "--step", "3"]).unwrap();
@@ -369,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn overlay_bausteine() {
+    fn overlay_parts() {
         let mut c = Config::default();
         go(&mut c, &["overlay", "set", "teamspeak", "always"]).unwrap();
         go(&mut c, &["overlay", "move", "TeamSpeak", "1"]).unwrap();
@@ -379,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn setzen_lesen_zuruecksetzen() {
+    fn set_get_reset() {
         let mut c = Config::default();
         assert_eq!(go(&mut c, &["set", "voice", "Mouse 4", "overlay_scale", "1.5"]).unwrap()["voice"], "Mouse 4");
         assert!(!c.voice_from_game, "a key that was set must count");
@@ -387,12 +387,12 @@ mod tests {
         go(&mut c, &["reset", "voice"]).unwrap();
         assert_eq!(c.voice, 0x56);
         assert!(go(&mut c, &["set", "voice"]).is_err());
-        assert!(go(&mut c, &["quatsch"]).is_err());
+        assert!(go(&mut c, &["nonsense"]).is_err());
         assert_eq!(go(&mut c, &["get"]).unwrap().as_object().unwrap().len(), OPTIONS.len());
     }
 
     #[test]
-    fn mix_regeln_und_spiele() {
+    fn mix_rules_and_games() {
         let mut c = Config::default();
         go(&mut c, &["rule", "add", "someone-talks", "game", "60%", "--only", "WhilePlaying"]).unwrap();
         let r = c.rules.last().unwrap().clone();
@@ -403,7 +403,7 @@ mod tests {
         go(&mut c, &["rule", "disable", "4"]).unwrap();
         go(&mut c, &["rule", "remove", "3"]).unwrap();
         assert!(!c.rules[2].enabled && c.rules.len() == 3);
-        // eigene Regeln fuer ein Spiel lassen die allgemeinen in Ruhe
+        // own rules for one game leave the general ones alone
         go(&mut c, &["rule", "--game", "cs2", "preset", "focus"]).unwrap();
         assert_eq!((c.rules_for(Some("cs2"))[0].percent, c.rules.len()), (0, 3));
         assert_eq!(go(&mut c, &["rule", "--game", "cs2", "list"]).unwrap()["applies_to"], "cs2");
@@ -422,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn stummschalten_mit_jedem_programm() {
+    fn muting_with_any_program() {
         let mut c = Config::default();
         go(&mut c, &["mute", "add", "Mumble.exe"]).unwrap();
         go(&mut c, &["mute", "add", "ts3client_win64"]).unwrap();
@@ -433,8 +433,8 @@ mod tests {
     }
 
     #[test]
-    fn check_nennt_naechste_schritte() {
-        let mut c = Config { gsi_token: "gibt-es-nicht".into(), ..Config::default() };
+    fn check_names_next_steps() {
+        let mut c = Config { gsi_token: "does-not-exist".into(), ..Config::default() };
         c.rules[0].enabled = true;
         let text = check(&c).to_string();
         assert!(text.contains("connect-cs2") && text.contains("calibrate") && text.contains("ClientQuery"));

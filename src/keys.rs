@@ -1,4 +1,4 @@
-//! Namen von Tasten und Kombinationen, lesbar und wieder einlesbar.
+//! Names of keys and combinations, readable and parseable again.
 use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::i18n::tr;
 
@@ -50,7 +50,7 @@ pub fn key_name(vk: u32) -> String {
     name.into()
 }
 
-/// Einzelne Tastenbeschriftungen einer Kombination.
+/// The individual key labels of a combination.
 pub fn chord_parts(mods: u8, key: u32) -> Vec<String> {
     let mut parts: Vec<String> = [(CTRL, tr("Ctrl", "Strg")), (ALT, "Alt"), (SHIFT, tr("Shift", "Umschalt")), (WIN, "Win")]
         .iter()
@@ -63,7 +63,7 @@ pub fn chord_parts(mods: u8, key: u32) -> Vec<String> {
     parts
 }
 
-/// Liest z. B. "Ctrl+Volume wheel up", auch mit Kurzformen wie "PgUp" oder "Mouse4".
+/// Parses e.g. "Ctrl+Volume wheel up", also with short forms such as "PgUp" or "Mouse4".
 pub fn parse_chord(text: &str) -> Result<(u8, u32), String> {
     let mut rest = text.trim();
     let mut mods = 0;
@@ -98,7 +98,7 @@ pub fn parse_key(text: &str) -> Result<u32, String> {
     if alias != 0 {
         return Ok(alias);
     }
-    // "Num -" und "Num +" verlieren beim Vereinfachen ihr Zeichen
+    // "Num -" and "Num +" lose their sign when simplified
     (3..255)
         .find(|vk| key_name(*vk).eq_ignore_ascii_case(text.trim()))
         .or_else(|| (3..255).find(|vk| !matches!(vk, 0x6D) && plain(&key_name(*vk)) == wanted))
@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn jede_taste_laesst_sich_wieder_einlesen() {
+    fn every_key_can_be_parsed_again() {
         for key in (3..255).filter(|k| !matches!(k, 0x10..=0x12)) {
             for mods in [0, CTRL, CTRL | ALT | SHIFT | WIN] {
                 assert_eq!(parse_chord(&chord_name(mods, key)), Ok((mods, key)), "{}", chord_name(mods, key));
@@ -123,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn kurzformen_und_fehler() {
+    fn short_forms_and_errors() {
         assert_eq!(parse_chord("ctrl + PgUp"), Ok((CTRL, 0x21)));
         assert_eq!(parse_chord("Strg+Umschalt+f13"), Ok((CTRL | SHIFT, 0x7C)));
         assert_eq!(parse_chord("mouse4"), Ok((0, 5)));

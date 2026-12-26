@@ -1,56 +1,56 @@
-//! Anbindung von Spielen. Alles andere in der App kennt nur "ein Spiel ist vorne" und
-//! "der Spieler ist gerade aktiv"; was ein bestimmtes Spiel dafuer braucht, steht hier.
+//! Game integration. Everything else in the app only knows "a game is in front" and
+//! "the player is active"; what a specific game needs for that is here.
 //!
-//! Neues Spiel anbinden: einen Eintrag in `ALL` ergaenzen. Meldet das Spiel seinen Zustand selbst
-//! per HTTP, wird `parse` gesetzt. Fuer alles andere gibt es das offene Format aus `parse_open`,
-//! das Skripte und Mods direkt schicken koennen.
+//! To add a new game: add an entry to `ALL`. If the game reports its state itself
+//! via HTTP, set `parse`. For everything else there is the open format of `parse_open`,
+//! which scripts and mods can send directly.
 use serde_json::Value;
 
 type Parse = fn(&Value) -> Option<Told>;
 
-/// Was ein Spiel ueber den Spieler meldet
+/// What a game reports about the player
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
 pub struct Told {
-    /// Er spielt gerade aktiv, lebt zum Beispiel; None: Meldung ohne Aussage
+    /// They are actively playing, alive for example; None: report says nothing about it
     pub playing: Option<bool>,
-    /// Es wird gerade geschrieben, Tasten sind also Buchstaben
+    /// They are typing, so keys are letters
     pub typing: bool,
-    /// Es wird eng
+    /// It gets tight
     pub tight: bool,
-    /// Er ist aus der Runde und schaut den anderen zu
+    /// They are out of the round and watching the others
     pub watching: bool,
-    /// Es geht um nichts, zum Beispiel Warmup oder Deathmatch
+    /// Nothing is at stake, for example warmup or deathmatch
     pub casual: bool,
 }
 
 pub struct Game {
-    /// Programmname ohne .exe
+    /// Program name without .exe
     pub process: &'static str,
     pub name: &'static str,
-    /// Ist das Spiel auf diesem Rechner installiert?
+    /// Is the game installed on this computer?
     pub installed: fn() -> bool,
-    /// Liest die Meldung des Spiels; None = sie gehoert nicht zu diesem Spiel
+    /// Reads the game's report; None = it does not belong to this game
     pub parse: Option<Parse>,
-    /// Tasten, mit denen man im Spiel spricht, aus dessen Einstellungen gelesen; leer = unbekannt
+    /// Keys used to talk in the game, read from its settings; empty = unknown
     pub voice_keys: fn() -> Vec<u32>,
 }
 
 pub const ALL: &[Game] =
     &[Game { process: "cs2", name: "Counter-Strike 2", installed: || crate::gsi::folder().is_some(), parse: Some(crate::gsi::parse), voice_keys: crate::cs2_keys::voice_keys }];
 
-/// Was ueber das vorderste Fenster bekannt ist. Dafuer wird der Prozess nicht angefasst.
+/// What is known about the front window. The process is not touched for this.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Front {
     pub app: String,
-    /// Pfad des Programms, soweit lesbar
+    /// Path of the program, as far as readable
     pub path: String,
-    /// bedeckt den ganzen Bildschirm
+    /// covers the whole screen
     pub fullscreen: bool,
-    /// steht in der Spieleliste, die Windows selbst fuehrt
+    /// is in the list of games that Windows itself keeps
     pub listed: bool,
 }
 
-/// Ordner, in denen Launcher ihre Spiele ablegen
+/// Folders where launchers put their games
 const FOLDERS: [&str; 14] = [
     "/steamapps/common/",
     "/epic games/",
@@ -68,7 +68,7 @@ const FOLDERS: [&str; 14] = [
     "/lutris/",
 ];
 
-/// Nie ein Spiel, auch wenn sie in Spieleordnern liegen oder im Vollbild laufen
+/// Never a game, even if they are in game folders or run in full screen
 const NEVER: [&str; 34] = [
     "steam",
     "steamwebhelper",
@@ -106,10 +106,10 @@ const NEVER: [&str; 34] = [
     "powerpnt",
 ];
 
-/// Ist das ein Spiel? `busy`: Die Grafikkarte arbeitet seit einigen Sekunden deutlich.
+/// Is this a game? `busy`: the graphics card has been working noticeably for a few seconds.
 pub fn detect(front: &Front, busy: bool) -> bool {
     let app = front.app.as_str();
-    // kurze Namen muessen genau passen, sonst faellt "steamworld" unter "steam"
+    // short names must match exactly, otherwise "steamworld" would fall under "steam"
     let never = NEVER.iter().any(|n| app == *n || (app.starts_with(n) && ["leagueclient", "riotclient", "wallpaper", "obs", "mpc-", "epic"].iter().any(|p| n.starts_with(p))));
     if app.is_empty() || never || app.contains("launcher") || app.contains("setup") || app.contains("crash") {
         return false;
@@ -125,8 +125,8 @@ pub struct Report {
 }
 
 impl Report {
-    /// Geht es um nichts, zaehlt das Leben nicht: Wer im Deathmatch alle paar Sekunden stirbt, soll
-    /// die Musik nicht springen hoeren. `rules`: Der Nutzer will die Regeln trotzdem.
+    /// If nothing is at stake, being alive does not count: whoever dies every few seconds in deathmatch
+    /// should not hear the music jump. `rules`: the user wants the rules anyway.
     pub fn settle(mut self, rules: bool) -> Self {
         if self.told.casual && !rules {
             self.told = Told { playing: Some(false), tight: false, watching: false, ..self.told };
@@ -149,7 +149,7 @@ fn parse_open(json: &Value) -> Option<Report> {
     (!game.is_empty()).then_some(Report { game, told })
 }
 
-/// Prueft das Geheimnis und ordnet die Meldung einem Spiel zu.
+/// Checks the secret and assigns the report to a game.
 pub fn report(body: &[u8], token: &str) -> Option<Report> {
     let json: Value = serde_json::from_slice(body).ok()?;
     let given = json["token"].as_str().or(json["auth"]["token"].as_str())?;
@@ -160,13 +160,13 @@ pub fn report(body: &[u8], token: &str) -> Option<Report> {
     own.or_else(|| parse_open(&json))
 }
 
-/// Nach so viel Stille gilt ein Spiel als beendet
+/// After this much silence a game counts as closed
 pub fn silence(game: &str) -> std::time::Duration {
     if ALL.iter().any(|g| g.process == game && g.parse.is_some()) { crate::scene::HEARTBEAT } else { std::time::Duration::from_secs(25) }
 }
 
-/// Ist der Spieler gerade aktiv? Meldet ein Spiel nichts, zaehlt, ob es im Vordergrund ist.
-/// Fuer Spiele, die sich melden koennten, wird nicht geraten.
+/// Is the player active right now? If a game reports nothing, being in front counts.
+/// For games that could report, there is no guessing.
 pub fn playing(front_game: Option<&str>, last: Option<&Report>) -> bool {
     match (last, front_game) {
         (Some(report), _) => report.told.playing == Some(true),
@@ -180,17 +180,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offenes_format_fuer_jedes_spiel() {
+    fn open_format_for_every_game() {
         let text = br#"{"token":"t","game":"Dota2.exe","playing":true}"#;
         assert_eq!(report(text, "t"), Some(Report { game: "dota2".into(), told: Told { playing: Some(true), ..Told::default() } }));
         assert_eq!(report(text, "x"), None);
         assert_eq!(report(br#"{"token":"","game":"a","playing":true}"#, ""), None);
         assert_eq!(report(br#"{"token":"t"}"#, "t"), None);
-        assert_eq!(report(b"kaputt", "t"), None);
+        assert_eq!(report(b"broken", "t"), None);
     }
 
     #[test]
-    fn erkennt_spiele_mit_und_ohne_launcher() {
+    fn detects_games_with_and_without_a_launcher() {
         let front = |app: &str, path: &str| Front { app: app.into(), path: path.into(), ..Front::default() };
         for (app, path) in [
             ("dota2", r"D:\SteamLibrary\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe"),
@@ -210,22 +210,22 @@ mod tests {
         ] {
             assert!(!detect(&Front { listed: app.starts_with("league"), ..front(app, path) }, false), "{app}");
         }
-        // ohne Launcher: Windows kennt es, oder es laeuft im Vollbild mit Last
+        // without a launcher: Windows knows it, or it runs in full screen under load
         let own = front("indie", r"C:\Users\a\Desktop\indie.exe");
         assert!(!detect(&own, true));
         assert!(detect(&Front { listed: true, ..own.clone() }, false));
         assert!(!detect(&Front { fullscreen: true, ..own.clone() }, false));
         assert!(detect(&Front { fullscreen: true, ..own }, true));
-        // Video im Vollbild
+        // video in full screen
         assert!(!detect(&Front { fullscreen: true, ..front("chrome", "") }, true));
     }
 
     #[test]
-    fn ohne_meldung_zaehlt_der_vordergrund() {
+    fn without_a_report_the_foreground_counts() {
         let alive = |playing| Report { game: "cs2".into(), told: Told { playing, ..Told::default() } };
         assert!(playing(Some("cs2"), Some(&alive(Some(true)))));
         assert!(!playing(Some("cs2"), Some(&alive(Some(false)))));
-        assert!(!playing(Some("cs2"), None)); // CS2 meldet sich selbst
+        assert!(!playing(Some("cs2"), None)); // CS2 reports itself
         assert!(playing(Some("valorant"), None));
         assert!(!playing(None, None));
     }

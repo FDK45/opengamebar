@@ -1,12 +1,12 @@
-//! Empfaengt Spielmeldungen (nur vom eigenen Rechner) und richtet CS2 dafuer ein: Game State
-//! Integration ist die offizielle Schnittstelle von Valve.
+//! Receives game reports (only from this computer) and sets up CS2 for it: Game State
+//! Integration is Valve's official interface.
 use crate::games::{self, Report, Told};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// Eigener Port nur fuer Tests, die gleichzeitig laufen
+/// Separate port only for tests that run at the same time
 pub fn port() -> u16 {
     std::env::var("OPENGAMEBAR_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3737)
 }
@@ -34,7 +34,7 @@ fn request(data: &[u8]) -> Request<'_> {
     }
 }
 
-/// None: nicht von CS2
+/// None: not from CS2
 pub fn parse(json: &serde_json::Value) -> Option<Told> {
     if !json["auth"].is_object() {
         return None;
@@ -42,29 +42,29 @@ pub fn parse(json: &serde_json::Value) -> Option<Told> {
     let player = &json["player"];
     let activity = player["activity"].as_str();
     let me = json["provider"]["steamid"].as_str();
-    // Beim Zuschauen nach dem Tod gehoert "player" jemand anderem
+    // While spectating after death, "player" belongs to someone else
     let mine = me.is_some() && player["steamid"].as_str() == me;
     let health = player["state"]["health"].as_i64();
     let alive = match json["map"]["phase"].as_str() {
-        // In der Halbzeit und nach dem Spiel lebt niemand
+        // At half-time and after the match nobody is alive
         Some("intermission" | "gameover") => Some(false),
-        // Im Match zaehlt nur das Leben, auch bei offenem Chat oder Menue
+        // In a match only being alive counts, even with chat or menu open
         Some(_) if mine => health.map(|h| h > 0),
         Some(_) => player["steamid"].is_string().then_some(false),
-        // Dateien frueherer Versionen fragen nicht nach dem Match; im Hauptmenue gibt es keins
+        // Files of earlier versions do not ask for the match; in the main menu there is none
         None => match activity {
             Some("playing") => Some(mine && health.unwrap_or(0) > 0),
             Some("menu") => Some(false),
             _ => None,
         },
     };
-    // Wie viele noch leben, meldet CS2 nur beim Zuschauen. Die Bombe und das eigene Leben kennt man selbst.
+    // CS2 reports how many are still alive only to spectators. The bomb and your own life you know yourself.
     let planted = json["round"]["bomb"] == "planted" && json["round"]["phase"] == "live";
     let tight = mine && alive == Some(true) && (planted || health.is_some_and(|h| h <= 25));
-    // Pausen und das Hauptmenue sind kein Zuschauen
+    // Pauses and the main menu are not watching
     let match_runs = json["map"]["phase"].as_str().map_or(activity == Some("playing"), |p| !matches!(p, "intermission" | "gameover"));
     let watching = match_runs && alive == Some(false);
-    // Modi, in denen man sofort wieder einsteigt
+    // Modes in which you respawn right away
     let casual = json["map"]["phase"] == "warmup" || matches!(json["map"]["mode"].as_str(), Some("deathmatch" | "gungameprogressive"));
     Some(Told { playing: alive, typing: activity == Some("textinput"), tight, watching, casual })
 }
@@ -105,7 +105,7 @@ pub fn serve(token: String, on_state: impl Fn(Report) + Send + 'static) -> std::
     Ok(())
 }
 
-/// Schickt der laufenden App den Zustand eines Spiels (fuer `ogb game`).
+/// Sends the running app the state of a game (for `ogb game`).
 pub fn send(token: &str, game: &str, state: &str) -> std::io::Result<()> {
     let body = serde_json::json!({ "token": token, "game": game, "playing": state == "playing", "watching": state == "watching" }).to_string();
     let mut stream = TcpStream::connect(("127.0.0.1", port()))?;
@@ -131,20 +131,20 @@ pub fn installed(token: &str) -> bool {
     folder().and_then(|f| std::fs::read_to_string(f.join(FILE)).ok()).is_some_and(|t| t.contains(token))
 }
 
-/// Bringt eine Datei auf Stand, die eine fruehere Version angelegt hat. Ohne Verbindung passiert nichts.
-/// true: Sie ist neu, CS2 liest sie erst beim naechsten Start.
+/// Updates a file that an earlier version created. Without a connection nothing happens.
+/// true: it is new, CS2 only reads it on the next start.
 pub fn refresh(token: &str) -> bool {
     installed(token) && folder().and_then(|f| std::fs::read_to_string(f.join(FILE)).ok()).is_some_and(|t| t != text(token)) && install(token).is_ok()
 }
 
-/// Legt die Datei an, mit der CS2 seinen Zustand an diese App meldet.
+/// Creates the file with which CS2 reports its state to this app.
 pub fn install(token: &str) -> Result<PathBuf, String> {
     let path = folder().ok_or(crate::i18n::tr("CS2 was not found", "CS2 wurde nicht gefunden"))?.join(FILE);
     std::fs::write(&path, text(token)).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
-/// Entfernt die Datei wieder, aber nur die eigene.
+/// Removes the file again, but only our own.
 pub fn uninstall(token: &str) -> Result<bool, String> {
     match folder() {
         Some(folder) if !token.is_empty() => remove_from(&folder, token).map_err(|e| e.to_string()),
@@ -195,13 +195,13 @@ mod tests {
     }
 
     #[test]
-    fn leben_tod_zuschauen() {
+    fn alive_dead_watching() {
         assert_eq!(alive(&body("playing", "1", 100), "t"), Some(Some(true)));
         assert_eq!(alive(&body("playing", "1", 0), "t"), Some(Some(false)));
         assert_eq!(alive(&body("playing", "2", 100), "t"), Some(Some(false)));
         assert_eq!(alive(&body("menu", "1", 100), "t"), Some(Some(false)));
         assert_eq!(alive(&body("textinput", "1", 100), "t"), Some(None));
-        assert_eq!(alive(&body("playing", "1", 100), "falsch"), None);
+        assert_eq!(alive(&body("playing", "1", 100), "wrong"), None);
     }
 
     #[test]
@@ -219,13 +219,13 @@ mod tests {
     }
 
     #[test]
-    fn fehlende_steamid_heisst_nicht_am_leben() {
+    fn a_missing_steamid_means_not_alive() {
         let text = br#"{"auth":{"token":"t"},"player":{"activity":"playing","state":{"health":100}}}"#;
         assert_eq!(alive(text, "t"), Some(Some(false)));
     }
 
     #[test]
-    fn geteilte_und_riesige_anfragen() {
+    fn split_and_huge_requests() {
         assert!(matches!(request(b"POST / HTTP/1.1\r\nContent-Le"), Request::Incomplete));
         assert!(matches!(request(b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nab"), Request::Incomplete));
         assert!(matches!(request(b"POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd"), Request::Body(b"abcd")));

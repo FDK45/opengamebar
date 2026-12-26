@@ -1,21 +1,21 @@
-//! Sprechtaste aus den Einstellungsdateien von CS2. Das Spiel selbst wird dafuer nicht angefasst.
+//! Push-to-talk key from the CS2 settings files. The game itself is not touched for this.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Inhalt einer Einstellungsdatei des Spielers, leer wenn es sie nicht gibt
+/// Contents of one of the player's settings files, empty if it does not exist
 pub fn settings(name: &str) -> String {
     let steam = PathBuf::from(crate::platform::steam_path().unwrap_or_default());
     newest(&steam.join("userdata"), &format!("730/local/cfg/{name}")).unwrap_or_default()
 }
 
-/// Bei mehreren Steam-Konten zaehlt das zuletzt gespielte.
+/// With several Steam accounts the one played last counts.
 pub fn newest(accounts: &Path, name: &str) -> Option<String> {
     let files = std::fs::read_dir(accounts).ok()?.flatten().map(|account| account.path().join(name));
     let (_, path) = files.filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path))).max()?;
     std::fs::read_to_string(path).ok()
 }
 
-/// Zeilen der Form `"x" "+voicerecord"`
+/// Lines of the form `"x" "+voicerecord"`
 fn bindings(text: &str) -> impl Iterator<Item = (String, &str)> {
     text.lines().filter_map(|line| {
         let mut parts = line.trim().strip_prefix('"')?.splitn(2, '"');
@@ -24,11 +24,11 @@ fn bindings(text: &str) -> impl Iterator<Item = (String, &str)> {
     })
 }
 
-/// Der Spieler speichert nur, was von der Vorgabe abweicht; "<unbound>" loescht eine Taste.
+/// The player only saves what differs from the default; "<unbound>" clears a key.
 fn voice(default: &str, own: &str) -> Vec<u32> {
     let all: BTreeMap<String, &str> = bindings(default).chain(bindings(own)).collect();
     let talks = all.into_iter().filter(|(_, action)| action.split(';').any(|a| a.trim() == "+voicerecord"));
-    // kennen wir eine davon nicht, gilt lieber die in OpenGameBar eingestellte Taste
+    // if we do not know one of them, rather use the key set in OpenGameBar
     talks.map(|(key, _)| key_code(&key)).collect::<Option<_>>().unwrap_or_default()
 }
 
@@ -76,11 +76,11 @@ fn key_code(name: &str) -> Option<u32> {
         "kp_slash" | "kp_divide" => return Some(0x6F),
         name => name,
     };
-    // Buchstaben, Ziffern und F-Tasten heissen ueberall gleich; Satzzeichen haengen vom Layout ab
+    // letters, digits and F keys have the same names everywhere; punctuation depends on the layout
     crate::keys::parse_key(name).ok()
 }
 
-/// Die Tasten, mit denen man in CS2 gerade spricht. Leer, wenn sich nichts lesen laesst.
+/// The keys currently used to talk in CS2. Empty if nothing can be read.
 pub fn voice_keys() -> Vec<u32> {
     let default = crate::gsi::folder().and_then(|f| std::fs::read_to_string(f.join("user_keys_default.vcfg")).ok());
     default.map(|d| voice(&d, &settings("cs2_user_keys_0_slot0.vcfg"))).unwrap_or_default()

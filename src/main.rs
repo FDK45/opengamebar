@@ -6,7 +6,7 @@ fn main() -> eframe::Result {
     }
     let result = opengamebar::ui::run();
     if let Err(error) = &result {
-        // ohne Konsole verschwaende die App sonst wortlos
+        // without a console the app would otherwise vanish without a word
         opengamebar::platform::fatal(&format!(
             "{}\n\n{error}",
             opengamebar::i18n::tr(

@@ -1,8 +1,8 @@
-//! OpenGameBar darf dem Spiel nie Eingaben schicken und seinen Prozess nie anfassen: kein Snap Tap,
-//! keine Makros, keine Null-Binds. Dafuer wird man auf CS2-Servern gekickt oder gebannt.
+//! OpenGameBar must never send input to the game or touch its process: no snap tap,
+//! no macros, no null binds. CS2 servers kick or ban for these.
 use std::path::Path;
 
-/// Windows- und Linux-Funktionen, die Eingaben erzeugen, umbelegen oder fremde Prozesse oeffnen
+/// Windows and Linux functions that create or remap input or open other processes
 const FORBIDDEN: [&str; 16] = [
     "SendInput",
     "keybd_event",
@@ -34,7 +34,7 @@ fn sources(folder: &Path, found: &mut Vec<(String, String)>) {
 }
 
 #[test]
-fn keine_eingaben_und_kein_zugriff_auf_fremde_prozesse() {
+fn no_input_and_no_access_to_other_processes() {
     let mut files = Vec::new();
     sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
     assert!(files.len() > 10);
@@ -45,9 +45,9 @@ fn keine_eingaben_und_kein_zugriff_auf_fremde_prozesse() {
     }
 }
 
-/// Der Tastatur-Hook darf nur die Lautstaerketasten schlucken, nie eine Taste zum Spielen.
+/// The keyboard hook may only swallow the volume keys, never a key used for playing.
 #[test]
-fn hook_betrifft_nur_lautstaerketasten() {
+fn hook_only_affects_volume_keys() {
     let text = include_str!("../src/platform/windows.rs");
     let start = text.find("fn keyboard_hook").unwrap();
     let hook = &text[start..start + text[start..].find("\n}").unwrap()];
@@ -55,8 +55,8 @@ fn hook_betrifft_nur_lautstaerketasten() {
     assert_eq!((hook.matches("LRESULT(1)").count(), text.matches("SetWindowsHookExW(").count()), (1, 1));
 }
 
-/// Ausgabegeraet, dessen Lautstaerke und die Technik des Headsets gehoeren dem Nutzer. Die App regelt
-/// nur die Lautstaerke einzelner Programme.
+/// The output device, its volume and the headset's features belong to the user. The app only
+/// changes the volume of individual programs.
 #[test]
 fn output_device_and_headset_are_never_changed() {
     const DEVICES: [&str; 14] = [

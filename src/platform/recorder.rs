@@ -1,5 +1,5 @@
-//! Bildschirmaufnahme als MP4 mit Ton, ueber die Capture-Schnittstelle von Windows.
-//! Der Encoder der Grafikkarte wird genutzt, wenn einer da ist.
+//! Screen recording as MP4 with sound, via the Windows capture interface.
+//! The graphics card's encoder is used if there is one.
 use super::windows::{capture_monitor, file_name, init_thread, target_folder};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
@@ -27,7 +27,7 @@ use windows::core::{HSTRING, Interface, Result};
 
 const FPS: u64 = 60;
 const AUDIO_CHUNK_MS: u64 = 20;
-/// so lange darf Ton unterwegs sein, bevor Stille eingesetzt wird
+/// how long audio may be in flight before silence is inserted
 const AUDIO_DELAY_MS: u64 = 120;
 
 pub struct Recorder {
@@ -71,7 +71,7 @@ struct Sound {
     _stream: cpal::Stream,
 }
 
-/// Mitschnitt der Standardausgabe in Stereo; None, wenn das nicht geht.
+/// Capture of the default output in stereo; None if that does not work.
 fn listen() -> Option<Sound> {
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
@@ -91,7 +91,7 @@ fn listen() -> Option<Sound> {
                     queue.push_back(frame[0]);
                     queue.push_back(*frame.get(1).unwrap_or(&frame[0]));
                 }
-                // hoechstens zwei Sekunden vorhalten
+                // keep at most two seconds
                 let excess = queue.len().saturating_sub(rate as usize * 4);
                 queue.drain(..excess);
             },
@@ -109,7 +109,7 @@ struct Picture {
     latest: Mutex<Option<ID3D11Texture2D>>,
 }
 
-// Das Geraet laeuft im threadsicheren Modus (SetMultithreadProtected).
+// The device runs in thread-safe mode (SetMultithreadProtected).
 unsafe impl Send for Picture {}
 unsafe impl Sync for Picture {}
 
@@ -181,7 +181,7 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
         Ok(())
     }))?;
 
-    // H.264 braucht gerade Kantenlaengen
+    // H.264 needs even side lengths
     let (width, height) = (size.Width as u32 & !1, size.Height as u32 & !1);
     let raw = VideoEncodingProperties::CreateUncompressed(&MediaEncodingSubtypes::Bgra8()?, size.Width as u32, size.Height as u32)?;
     raw.FrameRate()?.SetNumerator(FPS as u32)?;
@@ -207,7 +207,7 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
     source.SetIsLive(true)?;
 
     session.StartCapture()?;
-    // ohne erstes Bild gaebe es einen schwarzen Anfang
+    // without a first frame the video would start black
     let begin = Instant::now();
     while picture.latest.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         if begin.elapsed() > Duration::from_secs(3) {
@@ -226,11 +226,11 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
     source.SampleRequested(&TypedEventHandler::new(move |_, arguments: windows::core::Ref<MediaStreamSourceSampleRequestedEventArgs>| {
         let Some(arguments) = arguments.as_ref() else { return Ok(()) };
         if ending.load(Ordering::Relaxed) {
-            return Ok(()); // keine Probe = Ende der Aufnahme
+            return Ok(()); // no sample = end of the recording
         }
         let request = arguments.Request()?;
         if request.StreamDescriptor()?.cast::<VideoStreamDescriptor>().is_ok() {
-            // liegt der Encoder zurueck, werden Bilder ausgelassen statt angestaut
+            // if the encoder falls behind, frames are dropped instead of piling up
             let now = start.elapsed().as_micros() as u64 * FPS / 1_000_000;
             let number = frames.load(Ordering::Relaxed).max(now.saturating_sub(4));
             frames.store(number + 1, Ordering::Relaxed);
@@ -248,7 +248,7 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
             let mut bytes = Vec::with_capacity(count * 2);
             {
                 let mut samples = samples.lock().unwrap_or_else(|e| e.into_inner());
-                // bei Stille liefert Windows nichts, dann wird aufgefuellt
+                // Windows delivers nothing during silence, so it gets padded
                 for _ in 0..count {
                     let value = samples.pop_front().unwrap_or(0.0);
                     bytes.extend(((value.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());

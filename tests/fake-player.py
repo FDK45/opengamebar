@@ -1,4 +1,4 @@
-"""Musik-Player fuer den Test: meldet ueber MPRIS den Zustand, der in der angegebenen Datei steht."""
+"""Music player for the test: reports via MPRIS the state stored in the given file."""
 import sys
 
 from gi.repository import Gio, GLib

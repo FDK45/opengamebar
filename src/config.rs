@@ -398,6 +398,8 @@ pub struct Config {
     pub drunk_rules: Vec<Rule>,
     /// Musikkits in CS2 stumm, solange der Musik-Player laeuft
     pub cs2_kits_off: bool,
+    /// Regeln fuer die Runde auch dort, wo es um nichts geht
+    pub casual_rounds: bool,
     /// Lautstaerken der Musikkits, wie der Nutzer sie hatte
     pub cs2_kits_saved: BTreeMap<String, String>,
     /// Programme, die als Spiel gelten (Prozessnamen)
@@ -483,6 +485,7 @@ impl Default for Config {
             drunk: false,
             drunk_rules: Preset::MusicFirst.rules(),
             cs2_kits_off: false,
+            casual_rounds: false,
             cs2_kits_saved: BTreeMap::new(),
             games: crate::games::ALL.iter().map(|g| g.process.into()).collect(),
             detect_games: true,

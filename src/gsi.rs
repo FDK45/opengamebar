@@ -46,8 +46,8 @@ pub fn parse(json: &serde_json::Value) -> Option<Told> {
     let mine = me.is_some() && player["steamid"].as_str() == me;
     let health = player["state"]["health"].as_i64();
     let alive = match json["map"]["phase"].as_str() {
-        // Im Warmup, in der Halbzeit und nach dem Spiel geht es um nichts
-        Some("warmup" | "intermission" | "gameover") => Some(false),
+        // In der Halbzeit und nach dem Spiel lebt niemand
+        Some("intermission" | "gameover") => Some(false),
         // Im Match zaehlt nur das Leben, auch bei offenem Chat oder Menue
         Some(_) if mine => health.map(|h| h > 0),
         Some(_) => player["steamid"].is_string().then_some(false),
@@ -61,10 +61,12 @@ pub fn parse(json: &serde_json::Value) -> Option<Told> {
     // Wie viele noch leben, meldet CS2 nur beim Zuschauen. Die Bombe und das eigene Leben kennt man selbst.
     let planted = json["round"]["bomb"] == "planted" && json["round"]["phase"] == "live";
     let tight = mine && alive == Some(true) && (planted || health.is_some_and(|h| h <= 25));
-    // Warmup, Pausen und das Hauptmenue sind kein Zuschauen
-    let match_runs = json["map"]["phase"].as_str().map_or(activity == Some("playing"), |p| !matches!(p, "warmup" | "intermission" | "gameover"));
+    // Pausen und das Hauptmenue sind kein Zuschauen
+    let match_runs = json["map"]["phase"].as_str().map_or(activity == Some("playing"), |p| !matches!(p, "intermission" | "gameover"));
     let watching = match_runs && alive == Some(false);
-    Some(Told { playing: alive, typing: activity == Some("textinput"), tight, watching })
+    // Modi, in denen man sofort wieder einsteigt
+    let casual = json["map"]["phase"] == "warmup" || matches!(json["map"]["mode"].as_str(), Some("deathmatch" | "gungameprogressive"));
+    Some(Told { playing: alive, typing: activity == Some("textinput"), tight, watching, casual })
 }
 
 fn handle(mut stream: TcpStream, token: &str) -> Option<Report> {
@@ -209,7 +211,8 @@ mod tests {
             alive(text.as_bytes(), "t")
         };
         assert_eq!(during("live"), Some(Some(true)));
-        for phase in ["warmup", "intermission", "gameover"] {
+        assert_eq!(during("warmup"), Some(Some(true)), "alive, but marked as casual, see scene.rs");
+        for phase in ["intermission", "gameover"] {
             assert_eq!(during(phase), Some(Some(false)), "{phase}");
         }
         assert!(text("t").contains("\"map\""), "CS2 must be asked for it");

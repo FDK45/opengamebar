@@ -107,7 +107,7 @@ mod tests {
             let map = if phase.is_empty() { String::new() } else { format!(r#""map":{{"phase":"{phase}"}},"#) };
             let text =
                 format!(r#"{{{map}"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"{player}","activity":"{activity}","state":{{"health":{health}}}}}}}"#);
-            self.scene.report(games::report(text.as_bytes(), "t").unwrap(), self.now);
+            self.scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false), self.now);
             self
         }
 
@@ -156,6 +156,26 @@ mod tests {
         assert!(!full(e.cs2("intermission", "playing", "me", 0)), "half-time");
     }
 
+    #[test]
+    fn dying_in_deathmatch_does_not_move_the_music() {
+        let look = |mode: &str, phase: &str, health: u32, rules: bool, others: bool| {
+            let text = format!(
+                r#"{{"map":{{"mode":"{mode}","phase":"{phase}"}},"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"me","activity":"playing","state":{{"health":{health}}}}}}}"#
+            );
+            let mut scene = Scene::default();
+            scene.report(games::report(text.as_bytes(), "t").unwrap().settle(rules), Instant::now());
+            let now = scene.look(Seen { front: Some("cs2"), others, ..Seen::default() }, Instant::now()).0;
+            let music = mix(&Preset::Standard.rules(), &now).get(MUSIC).copied();
+            (music.unwrap_or(100), crate::rules::full_music(music, &now))
+        };
+        for (mode, phase) in [("deathmatch", "live"), ("gungameprogressive", "live"), ("competitive", "warmup")] {
+            assert_eq!((look(mode, phase, 100, false, false), look(mode, phase, 0, false, false)), ((100, false), (100, false)), "{mode} {phase}");
+            assert_eq!(look(mode, phase, 100, false, true).0, 20, "talking counts everywhere");
+            assert_eq!((look(mode, phase, 100, true, false), look(mode, phase, 0, true, false)), ((40, false), (100, true)), "wanted anyway");
+        }
+        assert_eq!((look("competitive", "live", 100, false, false), look("casual", "live", 0, false, false)), ((40, false), (100, true)));
+    }
+
     /// (Musik, Spiel) in Prozent
     fn drunk(preset: Preset, situation: &Situation) -> (u8, u8) {
         let mix = mix(&preset.rules(), situation);
@@ -170,7 +190,7 @@ mod tests {
             let text = format!(
                 r#"{{"map":{{"phase":"{phase}"}},"round":{round},"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"{player}","activity":"playing","state":{{"health":{health}}}}}}}"#
             );
-            scene.report(games::report(text.as_bytes(), "t").unwrap(), now);
+            scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false), now);
             scene.look(Seen { front: Some("cs2"), others, ..Seen::default() }, now).0
         };
         let live = r#"{"phase":"live"}"#;

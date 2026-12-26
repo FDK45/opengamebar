@@ -62,6 +62,7 @@ pub const OPTIONS: &[Opt] = &[
         "Drunk Mode: while music plays, `drunk_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
     ),
     opt("drunk_rules", Kind::Special("Use the `rule` commands with `--drunk` in front, e.g. `rule --drunk preset FiftyFifty`."), "Mix rules of the Drunk Mode."),
+    opt("casual_rounds", Kind::Switch, "Use the round rules in warmup, deathmatch and arms race too. Off: the music stays even there and only talking lowers it."),
     opt(
         "cs2_kits_off",
         Kind::Switch,

@@ -35,6 +35,12 @@ pub const OPTIONS: &[Opt] = &[
         "Keep the game as audible as before while the user or someone in voice chat talks: raises the game by up to 6 dB, or lowers voice chat and music if the game is already at 100 %.",
     ),
     opt(
+        "music_watching",
+        Kind::Switch,
+        "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this, such as Counter-Strike 2.",
+    ),
+    opt("music_watching_volume", Kind::Number(0.0, 1.0), "Volume of the music then, 1 = full. Volume shortcuts used while watching change this."),
+    opt(
         "music_player",
         Kind::Text,
         "Process name of the music player, e.g. `spotify` or `vlc`. The app name `music` in rules and shortcuts means this player; it can be paused if the system's media controls know it.",

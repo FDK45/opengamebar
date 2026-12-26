@@ -210,7 +210,7 @@ fn mute_status(config: &Config, live: &Live) -> (bool, String) {
 }
 
 /// Warum die Musik gerade leiser ist
-fn music_status(live: &Live) -> Option<String> {
+fn music_status(live: &Live, player: &str) -> Option<String> {
     let talking = match &live.teamspeak {
         Link::Online(t) if !t.talking.is_empty() => format!("{} {}", t.talking.join(", "), tr("talking", "am Reden")),
         _ => tr("someone talks in voice chat", "jemand spricht im Voice-Chat").into(),
@@ -222,7 +222,8 @@ fn music_status(live: &Live) -> Option<String> {
         When::Out => tr("you are out", "du bist draußen").into(),
         _ => talking,
     };
-    Some(format!("{}: {why}", if live.drunk { "Drunk Mode" } else { tr("Mix rules at work", "Mix-Regeln greifen") }))
+    let what = format!("{} {}", app_label(player), tr("is quieter", "ist leiser"));
+    Some(format!("{}{what}: {why}", if live.drunk { "Drunk Mode · " } else { "" }))
 }
 
 impl App {
@@ -311,7 +312,7 @@ impl App {
             ui.add_space(4.0);
             self.volume_row(ui, app, 0.0);
         }
-        if let Some(why) = music_status(live) {
+        if let Some(why) = music_status(live, player) {
             lamp(ui, true, &why);
         }
     }
@@ -946,6 +947,19 @@ impl App {
             );
             row(ui, tr("Keep the game audible", "Spiel gleich gut hörbar halten"), detail, |ui| {
                 switch(ui, &mut s.config.balance, "Balance");
+            });
+            line(ui);
+            let detail = tr(
+                "When you are out of the round, the music fades up. When someone talks, it drops. For games that report it, such as CS2",
+                "Bist du aus der Runde, blendet die Musik auf. Spricht jemand, wird sie leiser. Für Spiele, die das melden, etwa CS2",
+            );
+            row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
+                let c = &mut s.config;
+                switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
+                if c.music_watching {
+                    ui.spacing_mut().slider_width = 90.0;
+                    percent(ui, &mut c.music_watching_volume, 0.0..=1.0);
+                }
             });
         });
         let mut apps: Vec<String> = [MUSIC, GAME, "discord", "teamspeak"].map(String::from).into();

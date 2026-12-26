@@ -311,7 +311,10 @@ impl Part {
         match self {
             Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
             Part::MicMuted => tr("Shows every change when you mute or unmute, and why", "Zeigt jeden Wechsel beim Stummschalten und warum"),
-            Part::Volume => tr("On events: after a change. Always: your music player", "Bei Ereignissen: nach einer Änderung. Immer: dein Musik-Player"),
+            Part::Volume => tr(
+                "On events: which app gets quieter or louder, and why. Always: your music player",
+                "Bei Ereignissen: welches Programm leiser oder lauter wird und warum. Immer: dein Musik-Player",
+            ),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
             Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),
             Part::Discord => tr("Whether Discord uses your mic or is muted", "Ob Discord dein Mikro benutzt oder stumm ist"),
@@ -360,6 +363,9 @@ pub struct Config {
     pub menu_entry: bool,
     /// Spiel gleich gut hoerbar halten, waehrend jemand spricht
     pub balance: bool,
+    /// Wer aus der Runde ist und zuschaut, bekommt die Musik in dieser Lautstaerke statt seiner normalen
+    pub music_watching: bool,
+    pub music_watching_volume: f32,
     /// Regeln fuer alle Spiele
     pub rules: Vec<Rule>,
     /// Spiele, fuer die stattdessen eigene Regeln gelten
@@ -446,6 +452,8 @@ impl Default for Config {
             menu_entry: true,
             music_player: "spotify".into(),
             balance: false,
+            music_watching: true,
+            music_watching_volume: 1.0,
             rules: Preset::Standard.rules(),
             game_rules: BTreeMap::new(),
             drunk: false,
@@ -656,6 +664,7 @@ impl Config {
     pub fn needs(&self, when: When) -> bool {
         let wants = |r: &Rule| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when.is_talk());
         self.balance && when.is_talk()
+            || self.music_watching && (self.auto_mix || self.drunk) && when == When::SomeoneTalks
             || self.auto_mix && self.rules.iter().chain(self.game_rules.values().flatten()).any(wants)
             || self.drunk && self.drunk_rules.iter().any(wants)
     }
@@ -864,6 +873,8 @@ mod tests {
         assert_eq!(c.rules_for(Some("dota2")), Preset::Standard.rules());
         assert_eq!(c.rules_for(None), Preset::Standard.rules());
         assert!(c.needs(When::ITalk) && !Config { rules: Preset::Relaxed.rules(), ..Config::default() }.needs(When::ITalk));
+        let relaxed = |on| Config { rules: Preset::Relaxed.rules(), music_watching: on, ..Config::default() };
+        assert!(relaxed(true).needs(When::SomeoneTalks) && !relaxed(false).needs(When::SomeoneTalks), "full music makes way for the others");
     }
 
     #[test]

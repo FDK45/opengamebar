@@ -27,8 +27,12 @@ pub struct Scene {
 impl Scene {
     /// Meldung eines Spiels. Ohne Aussage gilt der letzte Stand weiter.
     pub fn report(&mut self, new: Report, now: Instant) {
-        let before = self.report.take().filter(|(r, _)| r.game == new.game).and_then(|(r, _)| r.told.playing);
-        self.report = Some((Report { told: Told { playing: new.told.playing.or(before), ..new.told }, ..new }, now));
+        let before = self.report.take().filter(|(r, _)| r.game == new.game).map(|(r, _)| r.told).unwrap_or_default();
+        let told = match new.told.playing {
+            Some(_) => new.told,
+            None => Told { playing: before.playing, watching: before.watching, ..new.told },
+        };
+        self.report = Some((Report { told, ..new }, now));
     }
 
     /// Das laufende oder zuletzt gesehene Spiel
@@ -58,6 +62,7 @@ impl Scene {
             playing: games::playing(seen.front, last),
             out: last.is_some_and(|r| r.told.playing == Some(false)),
             tight: last.is_some_and(|r| r.told.tight),
+            watching: last.is_some_and(|r| r.told.watching),
             game: self.game.clone(),
             in_game: seen.front.is_some(),
             someone_talks: seen.others,
@@ -120,6 +125,27 @@ mod tests {
         assert_eq!(e.cs2("live", "playing", "me", 100).music().0, 40, "next round");
         assert_eq!(e.cs2("intermission", "playing", "me", 100).music().0, 100, "half-time");
         assert_eq!(e.cs2("gameover", "playing", "me", 100).music().0, 100, "match over");
+    }
+
+    #[test]
+    fn full_music_only_while_watching_the_others() {
+        let mut e = Evening::new(Preset::Standard);
+        let full = |e: &mut Evening| {
+            let (now, _) = e.scene.look(e.seen, e.now);
+            crate::rules::full_music(mix(&e.preset.rules(), &now).get(MUSIC).copied(), &now)
+        };
+        assert!(!full(e.cs2("", "menu", "me", 0)), "main menu");
+        assert!(!full(e.cs2("warmup", "playing", "mate", 100)), "warmup");
+        assert!(!full(e.cs2("live", "playing", "me", 100)), "alive");
+        assert!(full(e.cs2("live", "playing", "me", 0)), "just died");
+        assert!(full(e.cs2("live", "playing", "mate", 100)), "watching a mate");
+        e.seen.others = true;
+        assert!(!full(&mut e), "a mate talks");
+        e.seen = Seen { front: None, ..Seen::default() };
+        assert!(!full(&mut e), "tabbed out");
+        e.seen.front = Some("cs2");
+        assert!(full(&mut e), "back in the game");
+        assert!(!full(e.cs2("intermission", "playing", "me", 0)), "half-time");
     }
 
     /// (Musik, Spiel) in Prozent
@@ -226,7 +252,7 @@ mod tests {
         assert_eq!(e.after(11_000).music().0, 40, "a report every 10 seconds is enough");
         assert_eq!(e.after(3_000).music().0, 100);
         // andere Spiele duerfen sich seltener melden
-        e.scene.report(Report { game: "dota2".into(), told: Told { playing: Some(true), typing: false, tight: false } }, e.now);
+        e.scene.report(Report { game: "dota2".into(), told: Told { playing: Some(true), ..Told::default() } }, e.now);
         assert_eq!(e.after(20_000).music().0, 40);
         assert_eq!(e.after(6_000).music().0, 100);
     }

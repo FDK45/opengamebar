@@ -32,7 +32,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb rule [--game <process>] remove\|enable\|disable <number>` | Change a rule |
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
 | `ogb game list`, `ogb game add\|remove <process>` | Programs that count as a game |
-| `ogb game report <process> <playing\|idle>` | Tell the running app what a game is doing |
+| `ogb game report <process> <playing\|watching\|idle>` | Tell the running app what a game is doing; `watching` = out of the round, looking at the others |
 | `ogb overlay list` | Overlay parts, top to bottom |
 | `ogb overlay set <part> <off\|events\|always>` | When a part is shown |
 | `ogb overlay move <part> <position>` | Order, starting at 1 |
@@ -45,6 +45,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 |---|---|---|
 | `auto_mix` | on, off | Master switch for the mix rules |
 | `balance` | on, off | Keep the game as audible as before while anyone talks (at most 6 dB) |
+| `music_watching` | on, off | Turn the music up while the user is out of the round and watches; fades evenly, drops when anyone talks |
+| `music_watching_volume` | 0 to 1 | How loud the music gets then; volume shortcuts used while watching change this |
 | `music_player` | text | Process name of the music player, e.g. `spotify` (default) or `vlc`; any player the system's media controls know |
 | `rules` | `ogb rule` | Mix rules for all games |
 | `game_rules` | `ogb rule --game` | Games with their own rules instead |
@@ -132,7 +134,7 @@ Shortcuts only listen. They never press, change or combine a key for the game. D
 Rules never mention a particular game. They only know "a game is in front" and "the player is active". There are three ways to feed that, from easy to thorough:
 
 1. Nothing: most games are recognised by themselves. If not, `ogb game add <process>`. While the game is in front, it counts as playing.
-2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter, and `"tight": true` when it gets tight. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
+2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter, `"tight": true` when it gets tight, and `"watching": true` while the player is out of the round and looks at the others. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
 3. Teach the app the game's own format: add an entry to `ALL` in `src/games.rs` with a `parse` function that turns the game's JSON into "active or not", plus tests. CS2 (`src/gsi.rs`) is the example.
 
 ## Change the code

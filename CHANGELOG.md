@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/FDK45/opengamebar/compare/v0.2.1...v0.3.0) (2026-12-26)
+
+
+### Features
+
+* Drunk Mode, one switch for all voice chats, calmer overlay ([#8](https://github.com/FDK45/opengamebar/issues/8)) ([2bac79b](https://github.com/FDK45/opengamebar/commit/2bac79b575e1d6a9b1ecc3351a30b7c4b65af899))
+
 ## [0.2.1](https://github.com/FDK45/opengamebar/compare/v0.2.0...v0.2.1) (2026-12-26)
 
 

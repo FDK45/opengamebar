@@ -49,6 +49,9 @@ Xvfb $DISPLAY -screen 0 "${SCREEN:-1920x1080x24}" >/dev/null 2>&1 &
 sleep 0.7; openbox >/dev/null 2>&1 &
 pulseaudio --exit-idle-time=-1 -n -L "module-native-protocol-unix" -L "module-null-sink sink_name=out" -L "module-null-source source_name=mic" >/dev/null 2>&1 &
 for i in $(seq 30); do pactl info >/dev/null 2>&1 && break; sleep 0.1; done
+# Ausgabegeraet, seine Lautstaerke und Stummschaltung gehoeren dem Nutzer
+output() { pactl get-default-sink; pactl get-sink-volume out; pactl get-sink-mute out; }
+pactl set-default-sink out; pactl set-sink-volume out 63%; OUTPUT=$(output)
 cp "$(realpath "$(which pacat)")" "$T/spotify"; cp "$T/spotify" "$T/discord"; cp "$(which xterm)" "$T/fakegame"
 "$T/spotify" --playback /dev/zero 2>/dev/null & "$T/discord" --record >/dev/null 2>&1 &
 sleep 0.5; pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 80%
@@ -134,6 +137,8 @@ check "hoert weiter aufs echte Mikrofon" 1 sh -c "pactl -f json list source-outp
 ogb set noise_filter off >/dev/null; check "ausgeschaltet: Mikrofon verschwindet" 0 source_there
 ;;
 esac
+check "Ausgabegeraet unveraendert" "$OUTPUT" output
 kill $APP; sleep 0.3
+check "auch nach dem Beenden" "$OUTPUT" output
 grep -v -i -E "^$|libEGL|MESA|xkbcommon" "$T/log" | head -20
 exit $FAILED

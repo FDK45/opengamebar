@@ -98,8 +98,12 @@ check "beim Zuschauen leiser gestellt" 70 volume spotify; sleep 2.5; check "und 
 ogb game report dota2 playing >/dev/null; check "naechste Runde: wie vorher" "52 65" both
 ogb game report dota2 watching >/dev/null; check "wieder aus der Runde: wie dort eingestellt" 70 volume spotify
 ogb set music_watching off >/dev/null; check "ausgeschaltet: normale Lautstaerke" 80 volume spotify
+ogb set drunk off >/dev/null; ogb game report dota2 idle >/dev/null; check "alles wieder wie vorher" "80 100" both; sleep 1
+pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 100%; ogb set music_watching on music_watching_volume 1 >/dev/null; sleep 1
+ogb game report dota2 watching >/dev/null; sleep 2; press_until ctrl+F8 100 volume spotify
+check "auch bei voller normaler Lautstaerke leiser gestellt" 70 volume spotify; sleep 2.5; check "und auch das bleibt" 70 volume spotify
+ogb game report dota2 idle >/dev/null; check "die normale ist noch die alte" 100 volume spotify
 kill $GAME
-ogb set drunk off >/dev/null; ogb game report dota2 idle >/dev/null; check "alles wieder wie vorher" "80 100" both
 ;;
 musik)
 status() { cat "$T/status"; }

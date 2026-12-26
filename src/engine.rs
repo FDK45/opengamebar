@@ -175,6 +175,8 @@ struct Engine {
     /// Pegel fuer den Ausgleich
     voice_level: Loudness,
     game_level: Loudness,
+    /// worauf jede veraenderte Lautstaerke gerade zugeht
+    goals: BTreeMap<String, f32>,
     game_session: Vec<platform::Session>,
     stream: Option<cpal::Stream>,
     /// Mikrofon, fuer das `stream` geoeffnet wurde
@@ -371,11 +373,12 @@ impl Engine {
         let names: &[&str] = if app == config.music_player { &[&app, MUSIC] } else { &[&app] };
         let full = full_music(config, now, live.drunk);
         let ruled = (config.auto_mix || live.drunk) && mix(config.rules_for(game), now).iter().any(|(a, percent)| *percent > 0 && names.contains(&a.as_str()));
-        if full && app == config.music_player {
+        let goal = self.goals.get(&app).copied().unwrap_or(ducked.factor);
+        if full && app == config.music_player && ducked.normal > 0.01 {
             // gilt fuer das Zuschauen, in der Runde bleibt es wie zuvor
-            config.music_watching_volume = volume.clamp(0.05, 1.0);
-            ducked.factor = volume / ducked.normal.max(0.01);
-        } else if let Some(percent) = ducked.user_set(volume, ruled) {
+            config.music_watching_volume = rules::aim(ducked.volume(), (ducked.normal * goal).min(1.0), volume);
+            ducked.factor = volume / ducked.normal;
+        } else if let Some(percent) = ducked.user_set(volume, goal, ruled) {
             rules::retune(config.rules_for_mut(game), now, names, percent);
         }
         drop(shared);
@@ -458,7 +461,7 @@ impl Engine {
             }
         }
 
-        let full = full_music(config, now, drunk).then(|| config.music_watching_volume.clamp(0.05, 1.0));
+        let full = full_music(config, now, drunk).then(|| config.music_watching_volume.clamp(0.0, 1.0));
         if full.is_some() {
             wanted.entry(self.player.clone()).or_insert(1.0);
         }
@@ -471,6 +474,7 @@ impl Engine {
         let calm = !now.someone_talks && !now.i_talk && !now.tight;
         let elapsed = self.mixed.elapsed();
         let moving = self.undo.volumes.iter().any(|(app, d)| d.factor != target(app, d));
+        self.goals = self.undo.volumes.iter().map(|(app, d)| (app.clone(), target(app, d))).collect();
         let new = wanted.keys().any(|app| !self.undo.volumes.contains_key(app));
         if elapsed < Duration::from_millis(40)
             || !(moving || (new || !self.undo.volumes.is_empty()) && elapsed > Duration::from_secs(1) || new && elapsed > Duration::from_millis(200))
@@ -499,7 +503,9 @@ impl Engine {
                 // auch neue Sitzungen desselben Programms angleichen
                 found |= (s.volume - ducked.volume()).abs() < 0.004 || s.set_volume(ducked.volume());
             }
-            !(found && target == 1.0 && ducked.factor == 1.0)
+            // beim Zuschauen bleibt der Eintrag, sonst gaelte jede Aenderung als normale Lautstaerke
+            let watching = full.is_some() && *app == self.player;
+            !(found && target == 1.0 && ducked.factor == 1.0 && !watching)
         });
         if self.undo != before && self.undo.volumes.values().all(|d| d.factor == 1.0) {
             self.undo.save();
@@ -782,6 +788,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         someone: Hold::default(),
         voice_level: Loudness::default(),
         game_level: Loudness::default(),
+        goals: BTreeMap::new(),
         game_session: Vec::new(),
         stream: None,
         heard: String::new(),

@@ -46,7 +46,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `auto_mix` | on, off | Master switch for the mix rules |
 | `balance` | on, off | Keep the game as audible as before while anyone talks (at most 6 dB) |
 | `music_watching` | on, off | Turn the music up while the user is out of the round and watches; fades evenly, drops when anyone talks |
-| `music_watching_volume` | 0.05 to 1 | How loud the music gets then; volume shortcuts used while watching change this |
+| `music_watching_volume` | 0 to 1 | How loud the music gets then; volume shortcuts used while watching change this |
 | `music_player` | text | Process name of the music player, e.g. `spotify` (default) or `vlc`; any player the system's media controls know |
 | `rules` | `ogb rule` | Mix rules for all games |
 | `game_rules` | `ogb rule --game` | Games with their own rules instead |

@@ -957,7 +957,7 @@ impl App {
                 switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
                 if c.music_watching {
                     ui.spacing_mut().slider_width = 90.0;
-                    percent(ui, &mut c.music_watching_volume, 0.05..=1.0);
+                    percent(ui, &mut c.music_watching_volume, 0.0..=1.0);
                 }
             });
         });

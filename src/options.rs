@@ -39,7 +39,7 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this, such as Counter-Strike 2.",
     ),
-    opt("music_watching_volume", Kind::Number(0.05, 1.0), "Volume of the music then, 1 = full. Volume shortcuts used while watching change this."),
+    opt("music_watching_volume", Kind::Number(0.0, 1.0), "Volume of the music then, 1 = full. Volume shortcuts used while watching change this."),
     opt(
         "music_player",
         Kind::Text,

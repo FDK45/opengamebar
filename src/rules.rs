@@ -145,7 +145,8 @@ pub struct Ducked {
 impl Ducked {
     /// Ein Schritt des Uebergangs in Richtung `target`: schnell leiser, sanfter zurueck.
     pub fn step(&mut self, target: f32, seconds: f32) {
-        let speed = seconds * if target < self.factor { 6.0 } else { 2.0 };
+        // weit ueber der normalen Lautstaerke (beim Zuschauen) muss es entsprechend schneller gehen
+        let speed = seconds * if target < self.factor { 6.0 * self.factor.max(1.0) } else { 2.0 };
         self.factor = if (target - self.factor).abs() <= speed { target } else { self.factor + speed * (target - self.factor).signum() };
     }
 
@@ -165,18 +166,28 @@ impl Ducked {
     /// Der Nutzer regelt selbst. Was er einstellt, gilt sofort und bleibt.
     /// Waehrend eine Regel wirkt, stellt er damit deren Staerke ein (Ergebnis: neue Prozent der
     /// Regel); danach ist es wieder so laut wie zuvor. Ohne Regel gilt es als normale Lautstaerke.
-    pub fn user_set(&mut self, volume: f32, ruled: bool) -> Option<u8> {
-        let louder = volume > self.volume();
-        if ruled {
-            self.normal = self.normal.max(volume);
-            let percent = (volume / self.normal.max(0.01) * 100.0).round().clamp(5.0, 100.0) as u8;
-            self.factor = percent as f32 / 100.0;
-            return Some(percent);
-        }
-        // auf dem Weg zurueck nach oben: lauter stellen darf das Ziel nicht senken
-        self.normal = if louder { self.normal.max(volume) } else { volume };
+    /// `goal`: Anteil, auf den es gerade zugeht.
+    pub fn user_set(&mut self, volume: f32, goal: f32, ruled: bool) -> Option<u8> {
+        let aim = aim(self.volume(), (self.normal * goal).clamp(0.0, 1.0), volume);
+        self.normal = if ruled { self.normal.max(aim) } else { aim };
         self.factor = if self.normal > 0.0 { volume / self.normal } else { 1.0 };
-        None
+        ruled.then(|| (aim / self.normal.max(0.01) * 100.0).round().clamp(5.0, 100.0) as u8)
+    }
+}
+
+/// Was der Nutzer meint, wenn er mitten in einem Uebergang von `now` nach `goal` auf `volume` stellt.
+/// Der Zwischenstand ist zufaellig und darf nicht zur Einstellung werden.
+pub fn aim(now: f32, goal: f32, volume: f32) -> f32 {
+    if (now - goal).abs() < 0.005 {
+        volume
+    } else if now < goal {
+        // wird lauter: noch lauter stellen darf das Ziel nicht senken, leiser heisst "so bleiben"
+        if volume > now { goal.max(volume) } else { volume }
+    } else if volume < now {
+        // wird leiser: leiser stellen darf das Ziel nicht heben
+        goal.min(volume)
+    } else {
+        (goal + volume - now).min(1.0)
     }
 }
 
@@ -357,7 +368,7 @@ mod tests {
         (0..10).for_each(|_| d.step(0.5, 0.05));
         assert_eq!((d.factor, d.volume()), (0.5, 0.4));
         // waehrend die Regel wirkt, aendert man ihre Staerke, nicht die normale Lautstaerke
-        assert_eq!(d.user_set(0.2, true), Some(25));
+        assert_eq!(d.user_set(0.2, 0.5, true), Some(25));
         assert!((d.normal - 0.8).abs() < 1e-6 && (d.volume() - 0.2).abs() < 1e-6);
         (0..20).for_each(|_| d.step(1.0, 0.05));
         assert!((d.volume() - 0.8).abs() < 1e-6);
@@ -387,19 +398,44 @@ mod tests {
     fn louder_stays_louder_while_a_rule_lowers_the_music() {
         // reported by a user: normal volume at 100 %, rule at 40 %, every step up jumped back
         let mut d = Ducked { normal: 1.0, factor: 0.4 };
-        assert_eq!(d.user_set(0.5, true), Some(50));
+        assert_eq!(d.user_set(0.5, 0.4, true), Some(50));
         assert!((d.volume() - 0.5).abs() < 1e-6 && d.normal == 1.0);
         let mut d = Ducked { normal: 0.5, factor: 0.4 };
-        assert_eq!(d.user_set(0.9, true), Some(100));
+        assert_eq!(d.user_set(0.9, 0.4, true), Some(100));
         assert!((d.volume() - 0.9).abs() < 1e-6, "even above the former normal volume");
         // the rule just ended and the volume is on its way back to 100 %
         let mut d = Ducked { normal: 1.0, factor: 0.6 };
-        assert_eq!(d.user_set(0.65, false), None);
+        assert_eq!(d.user_set(0.65, 1.0, false), None);
         assert!((d.volume() - 0.65).abs() < 1e-6 && d.normal == 1.0);
-        d.user_set(0.3, false);
+        d.user_set(0.3, 1.0, false);
         assert_eq!((d.normal, d.volume()), (0.3, 0.3));
-        d.user_set(0.0, false);
+        d.user_set(0.0, 1.0, false);
         assert_eq!(d.volume(), 0.0);
+    }
+
+    #[test]
+    fn a_key_during_a_fade_moves_the_goal_not_the_passing_volume() {
+        // back in the round after watching: normal 50 %, rule 40 %, still at 90 %
+        let mut d = Ducked { normal: 0.5, factor: 1.8 };
+        assert_eq!(d.user_set(0.85, 0.4, true), Some(40), "quieter must not raise the rule");
+        assert!(d.normal == 0.5 && (d.volume() - 0.85).abs() < 1e-6);
+        assert_eq!(d.user_set(0.9, 0.4, true), Some(50), "louder: one step more than the rule");
+        assert_eq!(d.normal, 0.5);
+        // tabbed out while watching
+        let mut d = Ducked { normal: 0.5, factor: 1.8 };
+        assert_eq!(d.user_set(0.85, 1.0, false), None);
+        assert_eq!(d.normal, 0.5);
+        assert_eq!(aim(0.3, 1.0, 0.35), 1.0, "louder while fading up keeps full music");
+        assert_eq!(aim(1.0, 1.0, 0.7), 0.7);
+    }
+
+    #[test]
+    fn full_music_makes_way_at_once_when_someone_talks() {
+        for normal in [0.05, 0.1, 0.5] {
+            let mut d = Ducked { normal, factor: 1.0 / normal };
+            (0..15).for_each(|_| d.step(0.2, 0.04));
+            assert!(d.volume() < 0.15, "{normal}: {}", d.volume());
+        }
     }
 
     #[test]

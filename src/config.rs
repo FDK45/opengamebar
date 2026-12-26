@@ -661,6 +661,7 @@ impl Config {
     pub fn needs(&self, when: When) -> bool {
         let wants = |r: &Rule| r.enabled && (r.when == when || r.when == When::AnyoneTalks && when.is_talk());
         self.balance && when.is_talk()
+            || self.music_watching && (self.auto_mix || self.drunk) && when == When::SomeoneTalks
             || self.auto_mix && self.rules.iter().chain(self.game_rules.values().flatten()).any(wants)
             || self.drunk && self.drunk_rules.iter().any(wants)
     }
@@ -869,6 +870,8 @@ mod tests {
         assert_eq!(c.rules_for(Some("dota2")), Preset::Standard.rules());
         assert_eq!(c.rules_for(None), Preset::Standard.rules());
         assert!(c.needs(When::ITalk) && !Config { rules: Preset::Relaxed.rules(), ..Config::default() }.needs(When::ITalk));
+        let relaxed = |on| Config { rules: Preset::Relaxed.rules(), music_watching: on, ..Config::default() };
+        assert!(relaxed(true).needs(When::SomeoneTalks) && !relaxed(false).needs(When::SomeoneTalks), "full music makes way for the others");
     }
 
     #[test]

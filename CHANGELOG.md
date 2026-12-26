@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/FDK45/opengamebar/compare/v0.5.3...v0.5.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* volumes and microphones come back on shutdown and uninstall, and the start page says what is missing ([#23](https://github.com/FDK45/opengamebar/issues/23)) ([8d04534](https://github.com/FDK45/opengamebar/commit/8d045343fcd239e0fec53beb77466d97210b4649))
+
 ## [0.5.3](https://github.com/FDK45/opengamebar/compare/v0.5.2...v0.5.3) (2026-12-26)
 
 

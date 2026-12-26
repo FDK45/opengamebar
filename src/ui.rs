@@ -88,7 +88,7 @@ struct App {
     history: [VecDeque<f32>; 3],
     measured: Instant,
     /// Wie laut die eigene Stimme zuletzt klang, solange die Seite offen ist
-    voice: VecDeque<f32>,
+    voice: VecDeque<Heard>,
     voice_at: Instant,
     /// None = noch nicht versucht
     glass: Option<bool>,
@@ -724,11 +724,13 @@ impl App {
                 });
                 if s.config.warn_loud {
                     voice_graph(ui, &self.voice, VOICE_LENGTH, &mut s.config.loud_limit, crate::voice::LIMITS);
-                    let peak = self.voice.iter().copied().fold(0.0, f32::max);
+                    let peak = self.voice.iter().map(|h| h.score).fold(0.0, f32::max);
                     let (on, text) = if s.live.loud {
                         (true, tr("Too loud, the warning is on", "Zu laut, die Warnung läuft"))
+                    } else if s.live.alarm > 0.0 {
+                        (true, tr("Quieter again, the warning fades", "Wieder leiser, die Warnung klingt aus"))
                     } else if s.live.speaking {
-                        (true, tr("Fine", "In Ordnung"))
+                        (true, tr("Fine, no warning", "In Ordnung, keine Warnung"))
                     } else {
                         (false, tr("Say something, also loudly, and watch the bars", "Sag etwas, ruhig auch laut, und schau auf die Balken"))
                     };
@@ -743,7 +745,13 @@ impl App {
                             }
                         }
                     });
-                    hint(ui, tr("Drag the line, or talk and then tell the app how it was.", "Zieh die Linie, oder sprich und sag der App danach, wie es war."));
+                    hint(
+                        ui,
+                        tr(
+                            "Red means the warning was on. Drag the line, or talk and then tell the app how it was.",
+                            "Rot heißt: Da lief die Warnung. Zieh die Linie, oder sprich und sag der App danach, wie es war.",
+                        ),
+                    );
                 }
                 row(ui, tr("Limit", "Grenze"), tr("0 is your normal voice, 1 is very loud", "0 ist deine normale Stimme, 1 ist sehr laut"), |ui| {
                     let mut value = s.config.loud_limit / 2.0;
@@ -1590,7 +1598,9 @@ impl eframe::App for App {
         }
         if self.page == Page::Voice && self.visible && self.voice_at.elapsed() > Duration::from_millis(100) {
             self.voice_at = Instant::now();
-            self.voice.push_back(lock(&self.state).live.score);
+            let s = lock(&self.state);
+            self.voice.push_back(Heard { score: s.live.score, limit: s.config.loud_limit, warned: s.live.alarm > 0.0 });
+            drop(s);
             if self.voice.len() > VOICE_LENGTH {
                 self.voice.pop_front();
             }
@@ -1772,7 +1782,13 @@ impl App {
             let mut s = lock(&self.state);
             s.config.voice_profile = Some([0.0; crate::effort::COUNT]);
             s.config.warn_loud = true;
-            self.voice = (0..VOICE_LENGTH).map(|i| (i as f32 * 0.09).sin().max(0.0) * (0.75 + 0.6 * (i as f32 / 40.0).sin().abs() + 0.12 * (i as f32 * 2.1).sin())).collect();
+            self.voice = (0..VOICE_LENGTH)
+                .map(|i| {
+                    let score = (i as f32 * 0.09).sin().max(0.0) * (0.75 + 0.6 * (i as f32 / 40.0).sin().abs() + 0.12 * (i as f32 * 2.1).sin());
+                    let limit = if i < 60 { 0.7 } else { 1.0 };
+                    Heard { score, limit, warned: score > limit }
+                })
+                .collect();
         }
         if number == 2 * pages {
             self.page = Page::Shortcuts;

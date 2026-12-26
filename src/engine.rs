@@ -8,7 +8,7 @@ use crate::rules::{self, Alarm, Ducked, Hold, Linger, Loudness, MicSession, Musi
 use crate::scene::{Scene, Seen};
 use crate::teamspeak::{self, Link};
 use crate::voice::{self, Detector, Grade, Learned, Lesson, Message};
-use crate::{cs2_music, games, gsi};
+use crate::{cs2_music, games, gsi, hearing};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -70,6 +70,9 @@ pub struct Live {
     pub mic_apps: Vec<String>,
     /// Ein Voice-Chat hoert gerade wirklich zu, nicht nur geoeffnet
     pub chatting: bool,
+    /// Redet man, hoert einen gerade auch jemand
+    pub heard: bool,
+    pub mute_event: Option<(hearing::Change, Instant)>,
     pub muted_apps: Vec<String>,
     pub mute_reason: String,
     /// Tasten, die gerade als Sprachtaste im Spiel gelten
@@ -155,6 +158,7 @@ struct Engine {
     player: String,
     detector: Detector,
     music_on: Linger,
+    hearing: hearing::Watch,
     alarm: Alarm,
     alarm_at: Instant,
     beeped: Option<Instant>,
@@ -316,21 +320,26 @@ impl Engine {
         let sessions = platform::sessions(true);
         let plain: Vec<MicSession> = sessions.iter().map(|s| MicSession { id: s.id.clone(), app: config::voice_app(&s.app), muted: s.muted }).collect();
         let wanted: Vec<String> = plain.iter().filter(|s| now && config.mutes(&s.app)).map(|s| s.app.clone()).collect();
+        let mut discord = None;
         for (i, mute) in mute_changes(&plain, &self.undo.muted, &wanted) {
             if mute {
                 // zuerst merken, damit auch ein Absturz direkt danach reparabel ist
                 self.undo.muted.insert(sessions[i].id.clone());
                 self.undo.save();
                 sessions[i].set_mute(true);
+                discord = discord.or((plain[i].app == "discord").then_some(true));
             } else if sessions[i].set_mute(false) {
                 self.undo.muted.remove(&sessions[i].id);
                 self.undo.save();
+                discord = discord.or((plain[i].app == "discord").then_some(false));
             }
         }
         let mut apps: Vec<String> = plain.iter().filter(|s| wanted.contains(&s.app) && self.undo.muted.contains(&s.id)).map(|s| app_label(&s.app)).collect();
         apps.sort();
         apps.dedup();
-        lock(&self.state).live.muted_apps = apps;
+        let mut s = lock(&self.state);
+        s.live.muted_apps = apps;
+        s.live.discord = s.live.discord.map(|old| discord.unwrap_or(old));
     }
 
     /// Merkt sich, dass der Nutzer selbst geregelt hat, waehrend eine Regel wirkt.
@@ -367,8 +376,16 @@ impl Engine {
             self.game_session = all.iter().filter(|s| game.as_deref().is_some_and(|g| same(&s.app, g))).cloned().collect();
             self.voices = all.into_iter().filter(|s| is_voice(&config::voice_app(&s.app))).collect();
         }
-        let teamspeak = matches!(&lock(&self.state).live.teamspeak, Link::Online(s) if !s.talking.is_empty());
-        let peak = self.voices.iter().map(|s| s.peak()).fold(0.0, f32::max);
+        let link = lock(&self.state).live.teamspeak.clone();
+        // wer den Voice-Chat stumm hat, hoert niemanden; dann muss die Musik auch nicht leiser werden
+        let audible = |s: &&platform::Session| {
+            let app = config::voice_app(&s.app);
+            // von einer Regel leiser gestellt ist nicht stumm
+            hearing::audible(&app, if self.undo.volumes.contains_key(&app) { 1.0 } else { s.volume }, s.muted, &link)
+        };
+        let speaks = matches!(&link, Link::Online(s) if !s.talking.is_empty());
+        let teamspeak = speaks && self.voices.iter().filter(|s| config::voice_app(&s.app) == "teamspeak").all(|s| audible(&s)) && hearing::audible("teamspeak", 1.0, false, &link);
+        let peak = self.voices.iter().filter(audible).map(|s| s.peak()).fold(0.0, f32::max);
         let talking = self.someone.update(now, teamspeak || peak > 0.01);
         if talking {
             self.voice_level.update(peak, 0.03);
@@ -714,6 +731,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         player: Config::default().music_player,
         detector: Detector::default(),
         music_on: Linger::default(),
+        hearing: hearing::Watch::default(),
         alarm: Alarm::default(),
         alarm_at: now,
         beeped: None,
@@ -860,7 +878,7 @@ impl Engine {
             let seen_now = Seen {
                 front: in_game.then_some(front.as_str()),
                 key: voice_keys.iter().any(|k| platform::key_down(*k)),
-                my_voice: in_teamspeak || self.detector.speaking(),
+                my_voice: in_teamspeak || self.detector.speaking() && lock(&state).live.heard,
                 others: self.someone_talks(&config),
             };
             let (situation, key_held) = scene.look(seen_now, Instant::now());
@@ -873,6 +891,9 @@ impl Engine {
                 s.live.drunk = drunk;
                 s.live.music_reason = if config.auto_mix || drunk { rules::reason(config.rules_for(rule_set(&situation, drunk)), &situation, MUSIC) } else { None };
                 s.live.situation = situation.clone();
+                if let Some(change) = self.hearing.update(&s.live) {
+                    s.live.mute_event = Some((change, Instant::now()));
+                }
             }
             self.mix(&config, &situation, drunk);
 
@@ -909,6 +930,10 @@ impl Engine {
                 let mics: Vec<(String, bool, bool)> = platform::sessions(true).iter().map(|s| (config::voice_app(&s.app), s.active, s.muted)).collect();
                 let discord = mics.iter().filter(|(app, active, _)| app == "discord" && *active).map(|m| m.2).reduce(|a, b| a && b);
                 let chatting = mics.iter().any(|(app, active, _)| *active && config::can_mute(app) && app != "parec");
+                let heard = {
+                    let link = lock(&state).live.teamspeak.clone();
+                    hearing::heard(&mics, &link, &config, !voice_keys.is_empty())
+                };
                 let mut mic_apps: Vec<String> = mics.into_iter().map(|m| m.0).filter(|a| config::can_mute(a) && a != "parec").collect();
                 mic_apps.sort();
                 mic_apps.dedup();
@@ -937,6 +962,7 @@ impl Engine {
                 s.live.discord = discord;
                 s.live.mic_apps = mic_apps;
                 s.live.chatting = chatting;
+                s.live.heard = heard;
                 s.live.perf = usage;
             }
 

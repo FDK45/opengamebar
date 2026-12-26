@@ -8,6 +8,7 @@ pub mod engine;
 pub mod filter;
 pub mod games;
 pub mod gsi;
+pub mod hearing;
 pub mod i18n;
 pub mod keys;
 pub mod options;

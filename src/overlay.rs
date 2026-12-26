@@ -1,6 +1,7 @@
 //! Die Anzeige ueber dem Spiel: normale, durchklickbare Fenster. Nichts wird ins Spiel eingeschleust.
 use crate::config::{Config, Part, Show, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
+use crate::hearing::{Change, What};
 use crate::i18n::tr;
 use crate::platform::{self, Usage};
 use crate::rules::Alarm;
@@ -55,6 +56,23 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
     }
 }
 
+/// Steht der neue Zustand ohnehin in einer eigenen Zeile?
+fn lasts(config: &Config, change: &Change) -> bool {
+    let shown = |part| config.overlay_items.iter().any(|i| i.part == part && i.show != Show::Off);
+    change.muted && change.apps.iter().all(|app| app == "TeamSpeak" && shown(Part::TeamSpeak) || app == "Discord" && shown(Part::Discord))
+}
+
+/// Kurz zeigen, was gerade stumm oder wieder laut geworden ist
+fn switched(change: Change) -> Row {
+    let (icon, color, text) = match (change.what, change.muted) {
+        (What::Mic, true) => (Icon::Muted, DARK.warning, tr("Mic off", "Mikro aus")),
+        (What::Mic, false) => (Icon::Voice, DARK.accent, tr("Mic on again", "Mikro wieder an")),
+        (What::Sound, true) => (Icon::Silent, DARK.warning, tr("Sound off", "Ton aus")),
+        (What::Sound, false) => (Icon::Sound, DARK.accent, tr("Sound on again", "Ton wieder an")),
+    };
+    Row::Text(icon, color, change.apps.join(", "), text.into())
+}
+
 impl Content {
     pub fn new(config: &Config, live: &Live) -> Self {
         let playing = live.situation.in_game || live.situation.playing || !config.overlay_only_in_game;
@@ -70,7 +88,8 @@ impl Content {
                     };
                     (Row::Text(Icon::Sound, DARK.danger, title.into(), String::new()), (live.alarm / Alarm::START).clamp(0.01, 1.0))
                 }),
-                Part::MicMuted => (!live.muted_apps.is_empty()).then(|| steady(Row::Text(Icon::Muted, DARK.warning, live.muted_apps.join(", "), live.mute_reason.clone()))),
+                Part::MicMuted if !live.muted_apps.is_empty() => Some(steady(Row::Text(Icon::Muted, DARK.warning, live.muted_apps.join(", "), live.mute_reason.clone()))),
+                Part::MicMuted => recent(&live.mute_event, 2500).filter(|(change, _)| !lasts(config, change)).map(|(change, alpha)| (switched(change), alpha)),
                 Part::Volume => {
                     let player = || live.apps.iter().find(|a| a.app == config.music_player).cloned();
                     match recent(&live.volume_event, 2500) {
@@ -658,6 +677,26 @@ mod tests {
         config.overlay_items.iter_mut().filter(|i| matches!(i.part, Part::TeamSpeak | Part::Volume)).for_each(|i| i.show = Show::Events);
         assert_eq!(Content::sample(&config).0.len(), 2);
         assert!(matches!(Content::sample(&config).0[0].0, Row::Volume(_)));
+    }
+
+    #[test]
+    fn muting_and_unmuting_is_shown() {
+        let config = Config::default();
+        let mut live = Live { situation: crate::rules::Situation { in_game: true, ..Default::default() }, ..Live::default() };
+        let long_ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms)).unwrap();
+        let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
+        live.muted_apps = vec!["Discord".into()];
+        assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Muted, ..)]), "stays while muted");
+        live.muted_apps.clear();
+        let on = Change { apps: vec!["Discord".into()], what: What::Mic, muted: false };
+        live.mute_event = Some((on.clone(), long_ago(400)));
+        assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Voice, _, app, _)] if app == "Discord"));
+        live.mute_event = Some((on, long_ago(2_600)));
+        assert!(rows(&live).is_empty(), "and then it is gone");
+        // die Zeile von TeamSpeak zeigt es schon
+        live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
+        live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
+        assert_eq!(rows(&live).len(), 1);
     }
 
     #[test]

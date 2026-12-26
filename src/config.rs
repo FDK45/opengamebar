@@ -310,7 +310,7 @@ impl Part {
     pub fn detail(self) -> &'static str {
         match self {
             Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
-            Part::MicMuted => tr("Which voice chats OpenGameBar muted", "Welche Voice-Chats OpenGameBar stummgeschaltet hat"),
+            Part::MicMuted => tr("Shows every change when you mute or unmute, and why", "Zeigt jeden Wechsel beim Stummschalten und warum"),
             Part::Volume => tr("On events: after a change. Always: your music player", "Bei Ereignissen: nach einer Änderung. Immer: dein Musik-Player"),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
             Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),

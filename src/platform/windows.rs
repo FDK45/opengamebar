@@ -1,6 +1,6 @@
 //! Windows: Audio, Medien, Tasten, Tray, Screenshot, Leistung.
 use super::{ICON_SIZE, Native, Usage, icon};
-use crate::config::{ALT, Binding, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
+use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
 use std::path::{Path, PathBuf};
@@ -405,9 +405,8 @@ const HOOK: u32 = WM_APP + 3;
 const CLASS: PCWSTR = w!("OpenGameBarTray");
 
 /// Der Tastatur-Hook laeuft nur, wenn ein Kuerzel das Rad wirklich braucht.
-pub fn set_wheel(bindings: &[Binding], capturing: bool) {
-    let bits =
-        if capturing { u32::MAX } else { bindings.iter().filter(|b| b.enabled && matches!(b.key, VOLUME_DOWN | VOLUME_UP)).fold(0, |bits, b| bits | wheel_bit(b.key, b.mods)) };
+pub fn set_wheel(mask: u32, capturing: bool) {
+    let bits = if capturing { u32::MAX } else { mask };
     let before = WHEEL.swap(bits, Ordering::Relaxed);
     let window = WINDOW.load(Ordering::Relaxed);
     if (before == 0) != (bits == 0) && window != 0 {

@@ -484,9 +484,18 @@ pub fn graph(ui: &mut Ui, width: f32, name: &str, values: &[f32]) {
     painter.add(Shape::line(points.collect(), Stroke::new(1.5, p.accent)));
 }
 
+/// Ein Augenblick im Verlauf der eigenen Stimme, so wie er war. Die Grenze kann sich danach aendern.
+#[derive(Clone, Copy)]
+pub struct Heard {
+    pub score: f32,
+    pub limit: f32,
+    /// Die Warnung war zu sehen
+    pub warned: bool,
+}
+
 /// Verlauf der eigenen Stimme mit der Grenze, die sich ziehen laesst. `history`: je Wert ein
 /// Balken, der neueste rechts; 0 = normale Stimme oder Stille, 2 = sehr laut.
-pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<f32>, length: usize, limit: &mut f32, range: std::ops::RangeInclusive<f32>) {
+pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<Heard>, length: usize, limit: &mut f32, range: std::ops::RangeInclusive<f32>) {
     let p = colors(ui);
     let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::click_and_drag());
     let response = response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
@@ -504,10 +513,16 @@ pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<f32>, lengt
         painter.hline(rect.x_range(), y(value), Stroke::new(1.0, p.line));
     }
     let step = rect.width() / length as f32;
-    for (i, value) in history.iter().rev().take(length).enumerate().filter(|(_, v)| **v > 0.02) {
+    for (i, heard) in history.iter().rev().take(length).enumerate() {
         let right = rect.right() - i as f32 * step;
-        let bar = egui::Rect::from_min_max(egui::pos2(right - step + 1.0, y(*value)), egui::pos2(right, low));
-        painter.rect_filled(bar, 1.0, if value > limit { p.danger } else { p.accent });
+        let bar = egui::Rect::from_min_max(egui::pos2(right - step + 1.0, y(heard.score)), egui::pos2(right, low));
+        if heard.score > 0.02 {
+            painter.rect_filled(bar, 1.0, if heard.warned || heard.score > heard.limit { p.danger } else { p.accent });
+        }
+        // wo die Grenze damals lag, sonst saehe eine alte Warnung aus, als kaeme sie darunter
+        if (heard.limit - *limit).abs() > 0.02 {
+            painter.hline(right - step..=right, y(heard.limit), Stroke::new(1.0, p.weak));
+        }
     }
     let at = y(*limit);
     painter.hline(rect.x_range(), at, Stroke::new(2.0, p.text));

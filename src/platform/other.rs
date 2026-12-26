@@ -1,6 +1,5 @@
 //! macOS und andere: Oberflaeche, Stimm-Erkennung und CS2-Meldungen laufen, der Rest fehlt noch.
 use super::{Native, Usage};
-use crate::config::Binding;
 use crate::engine::Track;
 use std::path::PathBuf;
 
@@ -93,7 +92,7 @@ pub fn key_down(_: u32) -> bool {
 pub fn modifiers() -> u8 {
     0
 }
-pub fn set_wheel(_: &[Binding], _: bool) {}
+pub fn set_wheel(_: u32, _: bool) {}
 pub fn start_native(_: impl Fn(Native) + Send + Sync + 'static) {}
 pub fn take_tray() -> (bool, bool) {
     (false, false)

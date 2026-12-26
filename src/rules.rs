@@ -218,6 +218,14 @@ impl Ducked {
     }
 }
 
+impl Ducked {
+    /// Der Nutzer regelt, waehrend nur der Ausgleich wirkt (`goal` = dessen Anteil).
+    pub fn unbalance(&mut self, volume: f32, goal: f32) {
+        self.normal = (aim(self.volume(), (self.normal * goal).clamp(0.0, 1.0), volume) / goal).clamp(0.0, 1.0);
+        self.factor = if self.normal > 0.0 { volume / self.normal } else { 1.0 };
+    }
+}
+
 /// Was der Nutzer meint, wenn er mitten in einem Uebergang von `now` nach `goal` auf `volume` stellt.
 /// Der Zwischenstand ist zufaellig und darf nicht zur Einstellung werden.
 pub fn aim(now: f32, goal: f32, volume: f32) -> f32 {
@@ -527,6 +535,15 @@ mod tests {
         let mut pause = vec![on(When::Playing, "music", 0, Only::Anytime)];
         retune(&mut pause, &both, &["music"], 60);
         assert_eq!(pause[0].percent, 0, "a pause stays a pause");
+    }
+
+    #[test]
+    fn turning_the_game_down_while_it_is_balanced_makes_it_quieter() {
+        // normal 50 %, beim Reden auf 70 % angehoben, einmal 5 % leiser
+        let mut d = Ducked { normal: 0.5, factor: 1.4 };
+        d.unbalance(0.65, 1.4);
+        assert!((d.volume() - 0.65).abs() < 1e-4 && (d.normal * 1.4 - 0.65).abs() < 1e-4, "stays where it was put: {}", d.normal);
+        assert!(d.normal < 0.5, "and afterwards it is quieter than before");
     }
 
     #[test]

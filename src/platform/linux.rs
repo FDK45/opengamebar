@@ -2,7 +2,7 @@
 //! Bildschirm ueber X11, Aufnahme ueber ffmpeg. Unter Wayland sieht ein Programm keine
 //! fremden Tasten; dort bleiben Tastenkuerzel und Aufnahme auf X11-Spiele beschraenkt.
 use super::{Native, Usage};
-use crate::config::{ALT, Binding, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
+use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
 use serde_json::Value;
@@ -389,13 +389,8 @@ static WHEEL: AtomicU32 = AtomicU32::new(0);
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
 
-pub fn set_wheel(bindings: &[Binding], capturing: bool) {
-    let bits = bindings.iter().filter(|b| b.enabled).fold(0, |bits, b| match b.key {
-        VOLUME_DOWN => bits | 1 << (b.mods & 15),
-        VOLUME_UP => bits | 1 << ((b.mods & 15) + 16),
-        _ => bits,
-    });
-    WHEEL.store(bits, Ordering::Relaxed);
+pub fn set_wheel(mask: u32, capturing: bool) {
+    WHEEL.store(mask, Ordering::Relaxed);
     CAPTURING.store(capturing, Ordering::Relaxed);
 }
 

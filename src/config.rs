@@ -106,6 +106,13 @@ pub fn find(bindings: &[Binding], key: u32, mods: u8, in_game: bool) -> Option<&
         .max_by_key(|b| b.mods.count_ones())
 }
 
+/// Welche Kombinationen der Lautstaerketasten die App abfaengt: genau die, fuer die `find` etwas
+/// findet. Sonst waere das Rad tot oder regelte Windows mit. Bit = Zusatztasten, lauter ab Bit 16.
+pub fn wheel_mask(bindings: &[Binding], in_game: bool) -> u32 {
+    let bit = |key, up: u32| (0..16u8).filter(|mods| find(bindings, key, *mods, in_game).is_some()).fold(0, |all, mods| all | 1 << (mods as u32 + up));
+    bit(VOLUME_DOWN, 0) | bit(VOLUME_UP, 16)
+}
+
 /// Index eines anderen Kuerzels mit derselben Kombination.
 pub fn conflict(bindings: &[Binding], candidate: &Binding, own: Option<usize>) -> Option<usize> {
     bindings.iter().enumerate().find(|(i, b)| Some(*i) != own && b.key == candidate.key && b.mods == candidate.mods).map(|(i, _)| i)
@@ -827,6 +834,18 @@ mod tests {
         assert!(find(&list, 0x21, 0, true).is_some());
         list[0].enabled = false;
         assert!(find(&list, 0x21, 0, true).is_none());
+    }
+
+    #[test]
+    fn the_wheel_is_only_taken_when_a_shortcut_answers() {
+        let mut list = vec![Binding::new(CTRL, VOLUME_UP, Action::VolumeUp, MUSIC, 5, true)];
+        let up = |mods: u8| 1u32 << (mods + 16);
+        assert_eq!(wheel_mask(&list, false), 0, "outside a game Windows keeps the wheel");
+        assert_eq!(wheel_mask(&list, true), up(CTRL) | up(CTRL | SHIFT), "crouching or walking does not hand it back");
+        list[0].only_in_game = false;
+        assert_eq!(wheel_mask(&list, false), up(CTRL));
+        list[0].enabled = false;
+        assert_eq!(wheel_mask(&list, true), 0);
     }
 
     #[test]

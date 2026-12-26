@@ -233,6 +233,13 @@ impl Grade {
     }
 }
 
+/// Abstand ueber der Grenze. Die Warnung beginnt nie darunter; laeuft sie schon, muss man etwas
+/// leiser werden als die Grenze, sonst flackert sie. Auch bei der kleinsten Grenze endet sie bei 0.
+fn over(score: f32, limit: f32, warned: bool) -> Option<f32> {
+    let end = if warned { limit - (limit * 0.4).min(0.08) } else { limit };
+    (score > end).then_some((score - limit).max(0.0))
+}
+
 /// Urteilt ueber die letzten Sekunden Stimme und entscheidet mit etwas Traegheit.
 #[derive(Default)]
 pub struct Detector {
@@ -266,9 +273,7 @@ impl Detector {
             }
             _ => 0.0,
         };
-        // einmal ausgeloest, muss man etwas leiser werden als die Grenze; bei 0 muss es immer enden
-        let limit = if self.loud.is_some() { limit - (limit * 0.4).min(0.15) } else { limit };
-        self.loud = (self.score > limit).then_some(self.score - limit);
+        self.loud = over(self.score, limit, self.loud.is_some());
     }
 }
 
@@ -479,6 +484,16 @@ mod tests {
         assert!((judged(1.0, 0.6, false) - 0.5).abs() < 1e-6, "that was too loud: warn from there");
         assert_eq!(judged(0.3, 0.6, false), 0.3, "already warned");
         assert_eq!((judged(1.0, 0.0, false), judged(1.0, 2.4, true)), (*LIMITS.start(), *LIMITS.end()));
+    }
+
+    #[test]
+    fn a_warning_never_begins_below_the_limit() {
+        // vom Nutzer gemeldet: Grenze 1,38, Balken bei 1,05
+        assert_eq!(over(1.05, 1.38, false), None);
+        assert_eq!(over(1.379, 1.38, false), None);
+        assert!(over(1.4, 1.38, false).is_some());
+        assert_eq!(over(1.35, 1.38, true), Some(0.0), "just below: still on, but not growing faster");
+        assert_eq!(over(1.05, 1.38, true), None, "clearly below: ends at once");
     }
 
     #[test]

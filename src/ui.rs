@@ -88,7 +88,7 @@ struct App {
     history: [VecDeque<f32>; 3],
     measured: Instant,
     /// Wie laut die eigene Stimme zuletzt klang, solange die Seite offen ist
-    voice: VecDeque<f32>,
+    voice: VecDeque<Heard>,
     voice_at: Instant,
     /// None = noch nicht versucht
     glass: Option<bool>,
@@ -344,6 +344,9 @@ impl App {
             if s.config.auto_mix && s.live.cs2_found && !s.live.cs2_ready {
                 missing(ui, tr("CS2 does not report your rounds yet", "CS2 meldet deine Runden noch nicht"), tr("Connect", "Verbinden"), Some("cs2"));
             }
+            if s.live.alone && s.config.auto_mix && s.config.needs(When::ITalk) {
+                lamp(ui, false, tr("Alone in voice chat: the music stays when you talk", "Allein im Voice-Chat: Die Musik bleibt, wenn du redest"));
+            }
             if s.live.kits_unloaded {
                 lamp(
                     ui,
@@ -419,7 +422,11 @@ impl App {
                 s.config.drunk = !on;
             }
             let on = s.config.noise_filter;
-            let text = if on && s.live.filter == crate::filter::Status::NeedsCable { tr("Driver missing", "Treiber fehlt") } else { state(on, tr("On", "An")) };
+            let text = match &s.live.filter {
+                crate::filter::Status::NeedsCable if on => tr("Driver missing", "Treiber fehlt"),
+                crate::filter::Status::Failed(_) if on => tr("Not running", "Läuft nicht"),
+                _ => state(on, tr("On", "An")),
+            };
             if tile(ui, width, Icon::Voice, tr("Noise filter", "Rauschfilter"), text, on).clicked() {
                 if on || cfg!(not(windows)) { s.config.noise_filter = !on } else { go = Some(Page::Voice) }
             }
@@ -593,7 +600,7 @@ impl App {
             if b.action.has_step() {
                 row(ui, tr("Step", "Schritt"), "", |ui| {
                     slider(ui, |ui| {
-                        ui.add(egui::Slider::new(&mut b.step, 1..=25).suffix(" %"));
+                        ui.add(egui::Slider::new(&mut b.step, 1..=50).suffix(" %"));
                     });
                 });
             }
@@ -724,11 +731,13 @@ impl App {
                 });
                 if s.config.warn_loud {
                     voice_graph(ui, &self.voice, VOICE_LENGTH, &mut s.config.loud_limit, crate::voice::LIMITS);
-                    let peak = self.voice.iter().copied().fold(0.0, f32::max);
+                    let peak = self.voice.iter().map(|h| h.score).fold(0.0, f32::max);
                     let (on, text) = if s.live.loud {
                         (true, tr("Too loud, the warning is on", "Zu laut, die Warnung läuft"))
+                    } else if s.live.alarm > 0.0 {
+                        (true, tr("Quieter again, the warning fades", "Wieder leiser, die Warnung klingt aus"))
                     } else if s.live.speaking {
-                        (true, tr("Fine", "In Ordnung"))
+                        (true, tr("Fine, no warning", "In Ordnung, keine Warnung"))
                     } else {
                         (false, tr("Say something, also loudly, and watch the bars", "Sag etwas, ruhig auch laut, und schau auf die Balken"))
                     };
@@ -743,7 +752,13 @@ impl App {
                             }
                         }
                     });
-                    hint(ui, tr("Drag the line, or talk and then tell the app how it was.", "Zieh die Linie, oder sprich und sag der App danach, wie es war."));
+                    hint(
+                        ui,
+                        tr(
+                            "Red means the warning was on. Drag the line, or talk and then tell the app how it was.",
+                            "Rot heißt: Da lief die Warnung. Zieh die Linie, oder sprich und sag der App danach, wie es war.",
+                        ),
+                    );
                 }
                 row(ui, tr("Limit", "Grenze"), tr("0 is your normal voice, 1 is very loud", "0 ist deine normale Stimme, 1 ist sehr laut"), |ui| {
                     let mut value = s.config.loud_limit / 2.0;
@@ -808,6 +823,10 @@ impl App {
                     Some(false) => tr("Closed until you talk", "Zu, bis du sprichst"),
                     None if !s.live.muted_apps.is_empty() => tr("Closed while you talk in game or to Claude", "Zu, während du im Spiel oder mit Claude sprichst"),
                     None if s.live.chatting && !s.live.chat_hears => tr("You muted yourself in the voice chat", "Du bist im Voice-Chat selbst stummgeschaltet"),
+                    None if s.live.chatting && !s.live.gated => {
+                        tr("The program using your microphone is not selected below, it stays open", "Das Programm an deinem Mikrofon ist unten nicht ausgewählt, es bleibt offen")
+                    }
+                    None if s.live.chatting && !s.live.listening => tr("Cannot hear your microphone, so it stays open", "Hört dein Mikrofon nicht, deshalb bleibt es offen"),
                     None => tr("Waits for a voice chat", "Wartet auf einen Voice-Chat"),
                 };
                 lamp(ui, s.live.gate == Some(true), text);
@@ -938,7 +957,11 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     ui.horizontal(|ui| {
                         ui.label(tr("When", "Wenn"));
+                        let before = r.when;
                         pick(ui, "when", &mut r.when, &When::ALL.map(|w| (w, w.name().to_string())));
+                        if r.when != before && !r.when.is_talk() {
+                            r.only = Only::Anytime; // die Bedingung ist ab jetzt nicht mehr zu sehen
+                        }
                         if r.when.is_talk() {
                             pick(ui, "only", &mut r.only, &Only::ALL.map(|o| (o, o.name().to_string())));
                         }
@@ -1024,7 +1047,13 @@ impl App {
             });
         });
         let mut apps: Vec<String> = [MUSIC, GAME, "discord", "teamspeak"].map(String::from).into();
-        apps.extend(s.live.apps.iter().map(|a| crate::config::voice_app(&a.app)).chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).map(|r| r.app.clone())));
+        apps.extend(
+            s.live
+                .apps
+                .iter()
+                .map(|a| crate::config::voice_app(&a.app))
+                .chain(s.config.rules.iter().chain(s.config.game_rules.values().flatten()).chain(&s.config.drunk_rules).map(|r| r.app.clone())),
+        );
         let mut seen = std::collections::BTreeSet::new();
         apps.retain(|a| *a != s.config.music_player && seen.insert(a.clone()));
         // Reiter: allgemeine Regeln oder die Ausnahme eines Spiels
@@ -1384,9 +1413,6 @@ impl App {
         group(ui, tr("Connect TeamSpeak", "TeamSpeak verbinden"), |ui| {
             let status = match &s.live.teamspeak {
                 Link::NoKey if c.teamspeak_key.is_empty() => "",
-                Link::NoKey if !c.overlay || c.overlay_items.iter().any(|i| i.part == crate::config::Part::TeamSpeak && i.show == Show::Off) => {
-                    tr("Switch on the overlay and TeamSpeak above", "Schalte oben Overlay und TeamSpeak ein")
-                }
                 Link::NoKey => tr("Connecting …", "Verbindet …"),
                 Link::NotRunning => tr("TeamSpeak 3 is not running", "TeamSpeak 3 läuft nicht"),
                 Link::WrongKey => tr("TeamSpeak rejects this key", "TeamSpeak lehnt den Schlüssel ab"),
@@ -1589,8 +1615,13 @@ impl eframe::App for App {
             }
         }
         if self.page == Page::Voice && self.visible && self.voice_at.elapsed() > Duration::from_millis(100) {
+            if self.voice_at.elapsed() > Duration::from_secs(2) {
+                self.voice.clear(); // die Seite war zu, das sind nicht mehr die letzten Sekunden
+            }
             self.voice_at = Instant::now();
-            self.voice.push_back(lock(&self.state).live.score);
+            let s = lock(&self.state);
+            self.voice.push_back(Heard { score: s.live.score, limit: s.config.loud_limit, warned: s.live.alarm > 0.0 });
+            drop(s);
             if self.voice.len() > VOICE_LENGTH {
                 self.voice.pop_front();
             }
@@ -1772,7 +1803,13 @@ impl App {
             let mut s = lock(&self.state);
             s.config.voice_profile = Some([0.0; crate::effort::COUNT]);
             s.config.warn_loud = true;
-            self.voice = (0..VOICE_LENGTH).map(|i| (i as f32 * 0.09).sin().max(0.0) * (0.75 + 0.6 * (i as f32 / 40.0).sin().abs() + 0.12 * (i as f32 * 2.1).sin())).collect();
+            self.voice = (0..VOICE_LENGTH)
+                .map(|i| {
+                    let score = (i as f32 * 0.09).sin().max(0.0) * (0.75 + 0.6 * (i as f32 / 40.0).sin().abs() + 0.12 * (i as f32 * 2.1).sin());
+                    let limit = if i < 60 { 0.7 } else { 1.0 };
+                    Heard { score, limit, warned: score > limit }
+                })
+                .collect();
         }
         if number == 2 * pages {
             self.page = Page::Shortcuts;

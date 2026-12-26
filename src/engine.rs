@@ -665,6 +665,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         let mut s = lock(&state);
         s.live.port_busy = port_busy;
         s.live.cs2_ready = gsi::installed(&token);
+        gsi::refresh(&token);
     }
     let native = sender.clone();
     platform::start_native(move |Native { key, mods }| {

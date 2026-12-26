@@ -7,7 +7,7 @@ use crate::platform::{self, Native};
 use crate::rules::{self, Alarm, Ducked, Hold, Linger, Loudness, MicSession, Music, MusicRule, Situation, balance, mix, mute_changes};
 use crate::scene::{Scene, Seen};
 use crate::teamspeak::{self, Link};
-use crate::voice::{self, Detector, Grade, Learned, Lesson, Message};
+use crate::voice::{self, Detector, Gate, Grade, Learned, Lesson, Message};
 use crate::{cs2_music, games, gsi, hearing};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +72,8 @@ pub struct Live {
     pub chatting: bool,
     /// Redet man, hoert einen gerade auch jemand
     pub heard: bool,
+    /// Sprechen oeffnet das Mikrofon: offen oder zu; None = aus oder aus anderem Grund stumm
+    pub gate: Option<bool>,
     pub mute_event: Option<(hearing::Change, Instant)>,
     pub muted_apps: Vec<String>,
     pub mute_reason: String,
@@ -159,6 +161,7 @@ struct Engine {
     detector: Detector,
     music_on: Linger,
     hearing: hearing::Watch,
+    gate: Gate,
     alarm: Alarm,
     alarm_at: Instant,
     beeped: Option<Instant>,
@@ -237,6 +240,9 @@ impl Engine {
             Action::PlayPause => {
                 self.media.toggle(&self.player);
                 self.music.paused_by_us = false; // ab jetzt gilt die Entscheidung des Nutzers
+                if self.media.track(&self.player, false).is_none() {
+                    lock(&self.state).toast(format!("{}: {}", app_label(&self.player), tr("not running", "läuft nicht")));
+                }
             }
             Action::Next => self.media.next(&self.player),
             Action::Previous => self.media.previous(&self.player),
@@ -474,7 +480,7 @@ impl Engine {
             (live.calibration, live.chatting)
         };
         // fuer die Sprech-Regeln nur mithoeren, solange ohnehin ein Voice-Chat das Mikrofon benutzt
-        let needed = config.warn_loud || config.needs(When::ITalk) && chatting || calibration.is_some();
+        let needed = config.warn_loud || (config.needs(When::ITalk) || config.voice_gate) && chatting || calibration.is_some();
         if !needed || self.stream.is_some() && self.heard != config.microphone {
             self.stream = None;
         } else if self.stream.is_none() && now >= self.retry.0 {
@@ -500,6 +506,7 @@ impl Engine {
                 continue;
             };
             self.last_block = now;
+            self.gate.push(now, &block);
             if calibration.is_some() {
                 self.lesson.push(&block);
             } else {
@@ -732,6 +739,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         detector: Detector::default(),
         music_on: Linger::default(),
         hearing: hearing::Watch::default(),
+        gate: Gate::default(),
         alarm: Alarm::default(),
         alarm_at: now,
         beeped: None,
@@ -878,7 +886,11 @@ impl Engine {
             let seen_now = Seen {
                 front: in_game.then_some(front.as_str()),
                 key: voice_keys.iter().any(|k| platform::key_down(*k)),
-                my_voice: in_teamspeak || self.detector.speaking() && lock(&state).live.heard,
+                my_voice: in_teamspeak
+                    || self.detector.speaking() && {
+                        let s = lock(&state);
+                        s.live.heard || s.live.gate == Some(true)
+                    },
                 others: self.someone_talks(&config),
             };
             let (situation, key_held) = scene.look(seen_now, Instant::now());
@@ -899,17 +911,27 @@ impl Engine {
 
             // Voice-Chats
             let talking = key_held;
-            let muting = talking || claude;
+            // Hoert die App selbst nichts, bleibt das Mikrofon offen: lieber zu viel als unbemerkt stumm
+            let listening = self.stream.is_some() && self.last_block.elapsed() < Duration::from_secs(1);
+            let gate = (config.voice_gate && listening && !talking && !claude && lock(&state).live.chatting).then(|| self.gate.open(Instant::now()));
+            lock(&state).live.gate = gate;
+            let muting = talking || claude || gate == Some(false);
             if muting != was_muting || fast.elapsed() >= Duration::from_millis(250) {
                 fast = Instant::now();
                 if muting {
                     lock(&state).live.mute_reason = if talking {
                         format!("{} ({})", tr("You are talking in game", "Du sprichst im Spiel"), voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / "))
+                    } else if gate.is_some() {
+                        tr("Opens when you talk", "Öffnet, sobald du sprichst").into()
                     } else {
                         tr("Claude is using your microphone", "Claude benutzt dein Mikrofon").into()
                     };
                 }
-                self.mute(&config, muting);
+                if gate.is_some() && !config.mutes_any() {
+                    self.mute(&Config { mute_all: true, mute_except: Vec::new(), ..config.clone() }, muting);
+                } else {
+                    self.mute(&config, muting);
+                }
                 claude = config.mute_on_claude && platform::sessions(true).iter().any(|s| s.app == "claude" && s.active);
                 was_muting = muting;
             }
@@ -939,7 +961,8 @@ impl Engine {
                 mic_apps.dedup();
                 let track = self.media.track(&config.music_player, false);
                 // ein Video im Browser ist nicht die Musik, die vorn sein soll
-                let music_playing = config.drunk && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
+                let music_playing = (config.drunk || self.music.paused_by_us) && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
+                self.music.notice(music_playing);
                 let kits_off = config.cs2_kits_off || config.drunk;
                 if (kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();

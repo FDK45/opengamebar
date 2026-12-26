@@ -86,6 +86,11 @@ pub const OPTIONS: &[Opt] = &[
         "Mute every voice chat while the in-game voice key is held, also ones installed later. Never the game itself, never recording programs. `mute_apps` is ignored then.",
     ),
     opt("mute_except", Kind::Special("Use `mute add <app>` and `mute remove <app>` while mute_all is on."), "Voice chats that stay open although mute_all is on."),
+    opt(
+        "voice_gate",
+        Kind::Switch,
+        "Keep the microphone closed in voice chats and open it only while the user talks. Applies to the chosen voice chats, or to all if none is chosen. The very first sound of a sentence can get lost.",
+    ),
     opt("mute_on_claude", Kind::Switch, "Mute the same voice chats also while the Claude app uses the microphone."),
     opt("warn_loud", Kind::Switch, "Warn when the player talks too loudly for the room. Only possible after the user calibrated their voice in the app."),
     opt("loud_limit", Kind::Number(0.4, 1.5), "When to warn: 0 = normal voice, 1 = loud, 2 = very loud. Lower warns earlier."),

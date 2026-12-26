@@ -384,6 +384,8 @@ pub struct Config {
     /// Ausnahmen von `mute_all`
     pub mute_except: Vec<String>,
     pub mute_on_claude: bool,
+    /// Das Mikrofon ist im Voice-Chat nur offen, solange man spricht
+    pub voice_gate: bool,
     /// Rauschfilter fuers Mikrofon ueber ein virtuelles Mikrofon
     pub noise_filter: bool,
     /// Name des Mikrofons; leer = Standard des Systems
@@ -457,6 +459,7 @@ impl Default for Config {
             mute_all: false,
             mute_except: Vec::new(),
             mute_on_claude: false,
+            voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
             warn_loud: false,

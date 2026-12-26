@@ -88,6 +88,10 @@ impl Content {
                     };
                     (Row::Text(Icon::Sound, DARK.danger, title.into(), String::new()), (live.alarm / Alarm::START).clamp(0.01, 1.0))
                 }),
+                // still reicht nichts; wer spricht, sieht, dass er zu hoeren ist
+                Part::MicMuted if live.gate.is_some() => {
+                    (live.gate == Some(true)).then(|| steady(Row::Text(Icon::Voice, DARK.accent, tr("Mic open", "Mikro offen").into(), String::new())))
+                }
                 Part::MicMuted if !live.muted_apps.is_empty() => Some(steady(Row::Text(Icon::Muted, DARK.warning, live.muted_apps.join(", "), live.mute_reason.clone()))),
                 Part::MicMuted => recent(&live.mute_event, 2500).filter(|(change, _)| !lasts(config, change)).map(|(change, alpha)| (switched(change), alpha)),
                 Part::Volume => {
@@ -107,6 +111,7 @@ impl Content {
                     })
                 }
                 Part::TeamSpeak => teamspeak(&live.teamspeak, always).map(steady),
+                Part::Discord if live.gate.is_some() => None,
                 Part::Discord => match live.discord {
                     Some(true) => Some(steady(Row::Text(Icon::Muted, DARK.warning, tr("Discord: mic off", "Discord: Mikro aus").into(), String::new()))),
                     Some(false) if always => Some(steady(Row::Text(Icon::Voice, DARK.weak, "Discord".into(), String::new()))),
@@ -693,6 +698,14 @@ mod tests {
         assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Voice, _, app, _)] if app == "Discord"));
         live.mute_event = Some((on, long_ago(2_600)));
         assert!(rows(&live).is_empty(), "and then it is gone");
+        // Mikrofon oeffnet beim Sprechen
+        live.muted_apps = vec!["Discord".into()];
+        live.gate = Some(false);
+        assert!(rows(&live).is_empty());
+        live.muted_apps.clear();
+        live.gate = Some(true);
+        assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Voice, ..)]));
+        live.gate = None;
         // die Zeile von TeamSpeak zeigt es schon
         live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
         live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });

@@ -768,6 +768,10 @@ impl App {
                     s.live.capture = Capture::Waiting(Instant::now());
                 }
             });
+            let detail = tr("Closed while you are silent, open as soon as you talk", "Zu, solange du still bist. Offen, sobald du sprichst");
+            row(ui, tr("Open the microphone by talking", "Mikrofon durch Reden öffnen"), detail, |ui| {
+                switch(ui, &mut s.config.voice_gate, tr("Open by talking", "Durch Reden öffnen"));
+            });
             row(ui, tr("Also while Claude listens", "Auch wenn Claude zuhört"), "", |ui| {
                 switch(ui, &mut s.config.mute_on_claude, "Claude");
             });

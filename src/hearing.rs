@@ -62,7 +62,8 @@ impl Watch {
         // zum ersten Mal gesehen ist noch kein Wechsel, ausser wir selbst haben gerade stumm geschaltet
         let was = |key: &(String, What)| before.get(key).copied().or((key.1 == What::Mic && self.ours.contains(&key.0)).then_some(false));
         let changed: Vec<_> = self.known.iter().filter(|(key, muted)| was(key).is_some_and(|w| w != **muted)).collect();
-        let ((_, what), muted) = *changed.first()?;
+        // das Oeffnen beim Sprechen hat eine eigene Anzeige, sonst blinkte es bei jedem Satz
+        let ((_, what), muted) = *changed.iter().find(|((_, what), _)| *what == What::Sound || live.gate.is_none())?;
         let apps = changed.iter().filter(|((_, w), m)| w == what && *m == muted).map(|((app, _), _)| app.clone()).collect();
         Some(Change { apps, what: *what, muted: *muted })
     }
@@ -117,6 +118,14 @@ mod tests {
         live.muted_apps.clear();
         assert_eq!(watch.update(&live), change(&["Mumble", "TeamSpeak"], What::Mic, false));
         assert_eq!(watch.update(&live), None);
+        // beim Sprechen geoeffnet: kein Wechsel, den man melden muss
+        live.gate = Some(false);
+        live.muted_apps = vec!["Mumble".into()];
+        assert_eq!(watch.update(&live), None);
+        live.gate = Some(true);
+        live.muted_apps.clear();
+        assert_eq!(watch.update(&live), None);
+        live.gate = None;
         // wer auflegt, wird nicht wieder laut
         live.discord = Some(true);
         assert_eq!(watch.update(&live), None);

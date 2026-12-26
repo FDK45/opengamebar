@@ -209,10 +209,22 @@ pub enum Music {
 #[derive(Default)]
 pub struct MusicRule {
     pub paused_by_us: bool,
+    /// Seit unserer Pause stand die Musik wirklich still
+    stopped: bool,
     was_alive: bool,
 }
 
 impl MusicRule {
+    /// Was der Player meldet. Laeuft die Musik trotz unserer Pause wieder, hat der Nutzer sie gestartet,
+    /// egal womit. Ab dann entscheidet er: Haelt er sie wieder an, bleibt sie nach der Runde aus.
+    pub fn notice(&mut self, playing: bool) {
+        if !self.paused_by_us || !playing {
+            self.stopped = self.paused_by_us;
+        } else if self.stopped {
+            (self.paused_by_us, self.stopped) = (false, false);
+        }
+    }
+
     pub fn is_paused(&self) -> bool {
         self.was_alive
     }
@@ -225,7 +237,7 @@ impl MusicRule {
             return None;
         }
         if alive && playing {
-            self.paused_by_us = true;
+            (self.paused_by_us, self.stopped) = (true, false);
             Some(Music::Pause)
         } else if !alive && std::mem::take(&mut self.paused_by_us) {
             Some(Music::Resume)
@@ -397,6 +409,27 @@ mod tests {
         assert!(!at(0, false), "no music yet");
         assert!(at(100, true) && at(200, false) && at(2_900, false));
         assert!(!at(3_200, false) && !at(9_000, false), "the music is over");
+    }
+
+    #[test]
+    fn starting_and_stopping_the_music_is_up_to_the_user() {
+        // angehalten zur Runde, danach geht es weiter
+        let mut music = MusicRule::default();
+        assert_eq!(music.update(true, true, true), Some(Music::Pause));
+        music.notice(true); // der Player meldet sich verspaetet
+        music.notice(false);
+        assert_eq!(music.update(true, false, false), Some(Music::Resume));
+        // schon vor der Runde aus: bleibt aus
+        assert_eq!((music.update(true, true, false), music.update(true, false, false)), (None, None));
+        // mitten in der Runde gestartet und wieder angehalten: bleibt aus
+        assert_eq!(music.update(true, true, true), Some(Music::Pause));
+        [false, true, true, false].into_iter().for_each(|playing| music.notice(playing));
+        assert_eq!(music.update(true, false, false), None);
+        // mitten in der Runde gestartet: laeuft weiter, die naechste Runde haelt wieder an
+        assert_eq!(music.update(true, true, true), Some(Music::Pause));
+        [false, true].into_iter().for_each(|playing| music.notice(playing));
+        assert_eq!(music.update(true, false, true), None);
+        assert_eq!(music.update(true, true, true), Some(Music::Pause));
     }
 
     /// Focus haelt die Musik an, obwohl keine laeuft: Das darf nicht als Musik zaehlen

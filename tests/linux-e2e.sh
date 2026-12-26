@@ -3,7 +3,7 @@
 # umbenannte Hilfsprogramme. Aufruf: tests/linux-e2e.sh <Ordner mit opengamebar und ogb> [Teil]
 # Ohne Teil laufen alle Teile gleichzeitig, jeder mit eigenem Bildschirm, Ton und Port.
 set -u
-PARTS=(regeln drunk tasten sprechen absturz filter)
+PARTS=(regeln drunk musik tasten sprechen absturz filter)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # jeder Teil zeichnet mit Software-Grafik; auf kleinen Rechnern deshalb weniger zugleich
@@ -56,7 +56,7 @@ cp "$(realpath "$(which pacat)")" "$T/spotify"; cp "$T/spotify" "$T/discord"; cp
 "$T/spotify" --playback /dev/zero 2>/dev/null & "$T/discord" --record >/dev/null 2>&1 &
 sleep 0.5; pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 80%
 
-if [ $2 = drunk ]; then # ein Musik-Player, der sich wie jeder andere beim System meldet, und ein Spiel mit Ton
+if [ $2 = drunk ] || [ $2 = musik ]; then # ein Musik-Player, der sich wie jeder andere beim System meldet, und ein Spiel mit Ton
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 &
   sleep 0.5; echo Playing >"$T/status"; /usr/bin/python3 "$(dirname "$0")/fake-player.py" "$T/status" &
@@ -92,6 +92,23 @@ check "es wird eng: Musik faellt stark ab" "12 65" both
 echo Paused >"$T/status"; check "keine Musik: das Spiel tritt nicht zurueck" 50 volume dota2
 echo Playing >"$T/status"; ogb game report dota2 playing >/dev/null; check "Musik wieder an" "52 65" both
 ogb set drunk off >/dev/null; ogb game report dota2 idle >/dev/null; check "alles wieder wie vorher" "80 100" both
+;;
+musik)
+status() { cat "$T/status"; }
+stays() { sleep 2; check "$1" "$2" status; } # hat die App nichts daran geaendert?
+ogb rule preset Focus >/dev/null; ogb bind add Ctrl+F6 PlayPause >/dev/null; sleep 1
+press_until ctrl+F6 Playing status; check "ausserhalb des Spiels anhalten" Paused status
+press_until ctrl+F6 Paused status; check "und wieder starten" Playing status
+ogb game report dota2 playing >/dev/null; check "Runde beginnt: Pause" Paused status
+ogb game report dota2 idle >/dev/null; check "Runde vorbei: laeuft weiter" Playing status
+echo Paused >"$T/status"; ogb game report dota2 playing >/dev/null; sleep 1; ogb game report dota2 idle >/dev/null; stays "vorher selbst angehalten: bleibt aus" Paused
+echo Playing >"$T/status"; sleep 1; ogb game report dota2 playing >/dev/null; check "naechste Runde: Pause" Paused status; sleep 1.5
+"$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null; press_until ctrl+F6 Paused status; stays "im Spiel selbst gestartet: laeuft in der Runde weiter" Playing
+press_until ctrl+F6 Playing status; ogb game report dota2 idle >/dev/null; stays "im Spiel wieder angehalten: bleibt nach der Runde aus" Paused
+echo Playing >"$T/status"; sleep 1; ogb game report dota2 playing >/dev/null; check "wieder Pause zur Runde" Paused status; sleep 1.5
+echo Playing >"$T/status"; sleep 1.5; echo Paused >"$T/status"; sleep 1.5; ogb game report dota2 idle >/dev/null; stays "direkt im Player gestartet und angehalten: bleibt aus" Paused
+ogb set drunk on >/dev/null; echo Playing >"$T/status"; sleep 1.5; ogb game report dota2 playing >/dev/null; stays "Drunk Mode: die Musik laeuft in der Runde weiter" Playing
+kill $GAME
 ;;
 tasten)
 press ctrl+alt+F9; ogb bind add Ctrl+F8 VolumeDown --app spotify --step 10 >/dev/null; sleep 1
@@ -151,6 +168,13 @@ measure() { # Beschreibung, noetige Daempfung in dB (min max), ffmpeg-Quelle
 measure "Pfeifen" 30 200 -f lavfi -i "sine=1500:duration=3.5"
 sleep 0.5; measure "Luefter" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=3.5"
 [ -f "${SPEECH:-}" ] && sleep 0.5 && measure "Stimme bleibt" -3 3 -i "$SPEECH" -t 3.5
+# das Mikrofon im Voice-Chat geht nur beim Sprechen auf
+ogb set voice_gate on >/dev/null; check "still: Mikrofon zu" True muted discord
+if [ -f "${SPEECH:-}" ]; then
+  play -i "$SPEECH" -t 3.5 & P=$!; check "ich rede: Mikrofon offen" False muted discord
+  xdotool keydown v; sleep 0.1; xdotool keyup v; wait $P; check "wieder still: Mikrofon zu" True muted discord
+fi
+ogb set voice_gate off >/dev/null; check "ausgeschaltet: Mikrofon offen" False muted discord
 pactl set-default-source opengamebar_mic; kill -9 $APP; wait $APP 2>/dev/null; "$BIN/opengamebar" 2>>"$T/log" & APP=$!; sleep 2.5
 check "nach Absturz genau ein Mikrofon, nicht mit sich selbst verbunden" 1 source_there
 check "hoert weiter aufs echte Mikrofon" 1 sh -c "pactl -f json list source-outputs | python3 -c \"import json,sys; print(sum(s['properties'].get('application.name')=='OpenGameBar' for s in json.load(sys.stdin)))\""

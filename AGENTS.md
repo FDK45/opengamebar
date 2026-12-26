@@ -56,6 +56,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: the user installs VB-CABLE. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
 | `mute_on_claude` | on, off | Mute them also while the Claude app uses the microphone |
+| `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
 | `warn_loud` | on, off | Too-loud warning; needs a calibrated voice |
 | `loud_limit` | 0.4 to 1.5 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier |
 | `loud_growth` | 2 to 30 | Seconds until the glow fills the screen |

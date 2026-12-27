@@ -262,13 +262,15 @@ mod tests {
         crate::platform::init_thread();
         let before = crate::platform::sound_devices();
         let first = before.defaults[0].clone().expect("a default device");
-        // two devices with the kind of the first one: their ids start alike
-        let kind = |id: &str| id.split("}.").next().unwrap_or("").to_string();
-        let other = before.all.iter().find(|d| **d != first && kind(d) == kind(&first)).expect("a second device");
-        assert!(crate::platform::set_default_device(0, other));
-        assert_eq!(crate::platform::sound_devices().defaults[0].as_ref(), Some(other));
+        // the third end of the cable was hidden by the setup; here it is the second device
+        let spare = crate::platform::show_spare_end(true).expect("the hidden end");
+        assert!(!before.all.contains(&spare), "it was not hidden");
+        assert!(crate::platform::sound_devices().all.contains(&spare));
+        assert!(crate::platform::set_default_device(0, &spare));
+        assert_eq!(crate::platform::sound_devices().defaults[0], Some(spare));
         assert!(crate::platform::set_default_device(0, &first));
         assert_eq!(crate::platform::sound_devices().defaults[0], Some(first));
+        crate::platform::show_spare_end(false).expect("hides it again");
     }
 
     #[test]

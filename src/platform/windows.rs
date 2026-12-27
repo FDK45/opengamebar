@@ -63,23 +63,34 @@ pub fn run_as_admin(program: &std::path::Path, arguments: &str) -> bool {
     }
 }
 
+const SPARE_NAME: &str = "OpenGameBar 16ch";
+const FULL_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
+
+fn endpoint_name(device: &IMMDevice) -> windows::core::Result<String> {
+    Ok(unsafe { device.OpenPropertyStore(STGM_READ)?.GetValue(&FULL_NAME) }?.to_string())
+}
+
 /// Gives the two ends of our virtual cable a name one recognises. Windows adds the driver's name
-/// in brackets, and that stays. No other device is touched.
+/// in brackets, and that stays. The driver brings a third end with 16 channels that nobody needs;
+/// it is hidden once, and whoever shows it again keeps it. No other device is touched.
 pub fn name_cable(microphone: &str, speaker: &str) -> Result<(), String> {
+    use windows::Win32::System::Com::STGM_READWRITE;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-    use windows::Win32::System::Com::{STGM_READ, STGM_READWRITE};
     use windows::Win32::System::Variant::VT_LPWSTR;
-    let key = |fmtid: u128, pid| PROPERTYKEY { fmtid: windows::core::GUID::from_u128(fmtid), pid };
-    let full = key(0xa45c254e_df1c_4efd_8020_67d146a850e0, 14);
-    let first = key(0xa45c254e_df1c_4efd_8020_67d146a850e0, 2);
+    let first = PROPERTYKEY { pid: 2, ..FULL_NAME };
     let rename = || unsafe {
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         for (flow, name) in [(eCapture, microphone), (eRender, speaker)] {
             let devices = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
             for i in 0..devices.GetCount()? {
                 let device = devices.Item(i)?;
-                let known = device.OpenPropertyStore(STGM_READ)?.GetValue(&full)?.to_string();
-                if !known.contains("(VB-Audio Virtual Cable)") || !crate::filter::is_cable(&known) || known.starts_with(name) {
+                let known = endpoint_name(&device)?;
+                let spare = !crate::filter::is_cable(&known);
+                let name = if spare { SPARE_NAME } else { name };
+                if spare && sound_devices().defaults.contains(&Some(device.GetId()?.to_hstring().to_string_lossy())) {
+                    continue; // somebody uses it
+                }
+                if !known.contains("(VB-Audio Virtual Cable)") || known.starts_with(name) {
                     continue;
                 }
                 let text = HSTRING::from(name);
@@ -91,6 +102,9 @@ pub fn name_cable(microphone: &str, speaker: &str) -> Result<(), String> {
                 let result = store.SetValue(&first, &value).and_then(|_| store.Commit());
                 std::mem::forget(value); // the text belongs to us
                 result?;
+                if spare {
+                    set_visible(&device.GetId()?.to_hstring(), false);
+                }
             }
         }
         windows::core::Result::Ok(())
@@ -123,19 +137,19 @@ pub fn sound_devices() -> crate::cable::Devices {
     read().unwrap_or_default()
 }
 
-/// Makes a device the default again. `place` is its position in `Devices::defaults`. Windows has
-/// no documented way for this; every tool that switches devices uses this interface.
-pub fn set_default_device(place: usize, id: &str) -> bool {
+/// Windows has no documented way to switch or hide a device; every tool that does it uses this
+/// interface.
+#[repr(C)]
+struct Policy {
+    /// The three of IUnknown and ten others
+    before: [usize; 13],
+    set_default: unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> windows::core::HRESULT, // SetDefaultEndpoint
+    set_visible: unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> windows::core::HRESULT,
+}
+
+fn with_policy(action: impl FnOnce(&Policy, *mut std::ffi::c_void) -> windows::core::HRESULT) -> bool {
     const CLIENT: windows::core::GUID = windows::core::GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
     const CONFIG: windows::core::GUID = windows::core::GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
-    // the three of IUnknown and ten others come before SetDefaultEndpoint
-    type SetDefault = unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> windows::core::HRESULT;
-    #[repr(C)]
-    struct Table {
-        before: [usize; 13],
-        set_default: SetDefault,
-    }
-    let id = HSTRING::from(id);
     unsafe {
         let Ok(client) = CoCreateInstance::<_, windows::core::IUnknown>(&CLIENT, None, CLSCTX_ALL) else { return false };
         let mut config = std::ptr::null_mut();
@@ -143,9 +157,34 @@ pub fn set_default_device(place: usize, id: &str) -> bool {
             return false;
         }
         let _release = windows::core::IUnknown::from_raw(config);
-        let table = &**(config as *const *const Table);
-        (table.set_default)(config, PCWSTR(id.as_ptr()), (place % 3) as i32).is_ok()
+        action(&**(config as *const *const Policy), config).is_ok()
     }
+}
+
+/// Makes a device the default again. `place` is its position in `Devices::defaults`.
+pub fn set_default_device(place: usize, id: &str) -> bool {
+    let id = HSTRING::from(id);
+    with_policy(|policy, config| unsafe { (policy.set_default)(config, PCWSTR(id.as_ptr()), (place % 3) as i32) })
+}
+
+/// Hides a device from the lists of Windows and all programs, or shows it again.
+fn set_visible(id: &HSTRING, visible: bool) -> bool {
+    with_policy(|policy, config| unsafe { (policy.set_visible)(config, PCWSTR(id.as_ptr()), visible.into()) })
+}
+
+/// The end of our cable that nobody needs, after it was hidden. Shows it for the test.
+#[cfg(test)]
+pub fn show_spare_end(visible: bool) -> Option<String> {
+    let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()?;
+    let devices = unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_DISABLED.0)) }.ok()?;
+    for i in 0..unsafe { devices.GetCount() }.ok()? {
+        let device = unsafe { devices.Item(i) }.ok()?;
+        if endpoint_name(&device).ok()?.starts_with(SPARE_NAME) {
+            let id = unsafe { device.GetId().ok()?.to_hstring() };
+            return set_visible(&id, visible).then(|| id.to_string_lossy());
+        }
+    }
+    None
 }
 
 /// Two letters, for example "de"

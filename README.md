@@ -5,7 +5,7 @@
 # OpenGameBar
 
 An open-source game bar for Windows and Linux.<br>
-Volume per app, an overlay, a quick menu, screenshots and recording, and music that gets quieter when you play.
+It balances game, music and voice chat, and puts the controls over the game.
 
 [![Check](https://github.com/FDK45/opengamebar/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/FDK45/opengamebar/actions/workflows/check.yml)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-f27a35)](LICENSE)
@@ -18,7 +18,7 @@ Volume per app, an overlay, a quick menu, screenshots and recording, and music t
 
 *The real app over a drawn example scene. The curve is the measured volume of the music. [As a video](docs/demo.mp4)*
 
-I listen to music while I play. I kept missing footsteps and friends, or alt-tabbing to Spotify to turn it down, so I wrote this. It started with the volume and has since picked up most of what I used other overlays for.
+OpenGameBar is for people who play with music or voice chat running. It turns the music down when the game or a friend needs to be heard, and back up afterwards, so nobody has to leave the game for a volume slider. The same small app also has the rest of a game bar: a quick menu and an overlay on top of the game, screenshots, recording, and a noise filter for the microphone.
 
 ## What it does
 
@@ -72,7 +72,7 @@ Any game, from any launcher. Most are recognised automatically, and you can add 
 
 **Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. The music then fades down during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Mix rules > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays. For other games, a small script can [report the same](AGENTS.md#other-games).
 
-**Anti-cheat:** OpenGameBar does not inject anything into the game, read its memory or send it input. It has no macros and no snap tap. The overlay is an ordinary window, so run the game borderless. I can't promise how any anti-cheat will judge it.
+**Anti-cheat:** OpenGameBar does not inject anything into the game, read its memory or send it input. It has no macros and no snap tap. The overlay is an ordinary window, so run the game borderless. How a particular anti-cheat judges it is up to its maker, so there is no guarantee.
 
 ## Which music and voice chat
 
@@ -105,6 +105,6 @@ ogb bind add F13 VolumeDown --app music
 
 It is written in Rust, with a lot of help from AI. The tests run on Windows and Linux for every change.
 
-If a game is not recognised or something sounds wrong, please [open an issue](https://github.com/FDK45/opengamebar/issues). To change something yourself, start with [CONTRIBUTING.md](CONTRIBUTING.md). The [roadmap](ROADMAP.md) lists what I want to do next.
+If a game is not recognised or something sounds wrong, please [open an issue](https://github.com/FDK45/opengamebar/issues). To change something yourself, start with [CONTRIBUTING.md](CONTRIBUTING.md). The [roadmap](ROADMAP.md) lists what is planned next.
 
 [MIT licence](LICENSE)

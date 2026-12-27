@@ -182,6 +182,7 @@
  "Music gets a bit quieter while you are alive. Talking changes nothing": "存活时音乐稍微降低，说话不影响",
  "Music gets quieter while you are alive, and even quieter when you or others talk": "存活时音乐降低，你或他人说话时更低",
  "Music gets quieter while you or others talk. The round changes nothing": "你或他人说话时音乐降低，回合不影响",
+ "Music muted": "音乐已静音",
  "Music over game": "音乐盖过游戏",
  "Music paused": "音乐已暂停",
  "Music pauses while you are alive and gets quieter when you or others talk": "存活时音乐暂停，你或他人说话时音乐降低",

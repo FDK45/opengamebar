@@ -1362,9 +1362,10 @@ impl Engine {
                 let mut mic_apps: Vec<String> = mics.into_iter().map(|m| m.0).filter(|a| config::can_mute(a) && a != "parec").collect();
                 mic_apps.sort();
                 mic_apps.dedup();
-                let track = self.media.track(&config.music_player, false);
                 // a video in the browser is not the music that should be in front
-                let plays = self.media.track(&config.music_player, true).map(|t| t.playing);
+                let music = self.media.track(&config.music_player, true);
+                let plays = music.as_ref().map(|t| t.playing);
+                let track = music.or_else(|| self.media.track(&config.music_player, false));
                 let music_playing = (config.party || self.music.paused_by_us) && plays == Some(true);
                 // not every player tells; a short gap between two songs does not count
                 let music_heard = self.music_heard.update(Instant::now(), plays.unwrap_or(sounds));

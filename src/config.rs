@@ -882,7 +882,9 @@ impl Config {
         if let Some(look) = game.and_then(|g| self.overlay_games.get(g)).copied() {
             self.set_look(None, look);
             if let Some(detail) = look.detail {
-                self.overlay_items.iter_mut().for_each(|i| i.detail = detail);
+                // symbols stay symbols, they are not a shorter form of the other parts
+                let symbols = |i: &Item| i.part == Part::Status && i.detail == Detail::Icon;
+                self.overlay_items.iter_mut().filter(|i| !symbols(i)).for_each(|i| i.detail = detail);
             }
         }
         self
@@ -1195,7 +1197,7 @@ mod tests {
         assert_eq!(config.clone().over(None), config);
         let cs2 = config.over(Some("cs2"));
         assert_eq!((cs2.overlay_anchor, cs2.overlay_margin, cs2.overlay_scale), (2, 10.0, 0.9));
-        assert!(cs2.overlay_items.iter().all(|i| i.detail == Detail::Short));
+        assert!(cs2.overlay_items.iter().all(|i| i.detail == if i.part == Part::Status { Detail::Icon } else { Detail::Short }));
         // a place chosen before games had their own stays, over CS2 too
         assert!(Config::from_json(r#"{"overlay_anchor": 3}"#).unwrap().overlay_games.is_empty());
         assert!(!Config::from_json("{}").unwrap().overlay_games.is_empty());

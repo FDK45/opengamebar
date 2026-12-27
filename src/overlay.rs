@@ -94,7 +94,9 @@ fn message(m: &Message) -> Row {
 /// Is the music turned down, why, and in which mode? As symbols next to each other, or in words.
 /// Without `always` only while there is something to say.
 fn status(config: &Config, live: &Live, always: bool, detail: Detail) -> Vec<Row> {
-    let there = live.apps.iter().any(|a| a.app == config.music_player);
+    let player = live.apps.iter().find(|a| a.app == config.music_player);
+    let muted = player.is_some_and(|a| a.muted);
+    let there = player.is_some() && !muted;
     // a rule alone says nothing: the music may be off, or the user has started it again
     let quieter = there && live.music_heard && live.mixed.contains_key(&config.music_player);
     let why = live.music_reason.filter(|_| quieter || live.music_held).map(|when| match when {
@@ -111,6 +113,7 @@ fn status(config: &Config, live: &Live, always: bool, detail: Detail) -> Vec<Row
     let (icon, color, title) = match why {
         Some(_) if live.music_held => (Icon::Pause, DARK.accent, tr("Music paused", "Musik pausiert")),
         Some(_) => (Icon::Quieter, DARK.accent, tr("Music quieter", "Musik leiser")),
+        None if muted => (Icon::Silent, DARK.weak, tr("Music muted", "Musik stumm")),
         None => (Icon::Music, DARK.weak, tr("Music plays", "Musik läuft")),
     };
     let party = live.party.then(|| (Icon::Party, tr("Party Mode", "Party-Modus")));
@@ -210,7 +213,12 @@ impl Content {
             }
             if item.part == Part::Status {
                 // the row for the volume is just saying the same in more words
-                let told = !all && config.overlay_items.iter().any(|i| i.part == Part::Volume && i.show != Show::Off) && automatic(config, live, false).is_some();
+                let music = |((apps, _), _): &((Vec<AppVolume>, _), _)| apps.iter().any(|a| a.app == config.music_player);
+                let told = !all
+                    && !live.music_held
+                    && config.overlay_items.iter().any(|i| i.part == Part::Volume && i.show != Show::Off)
+                    && live.mix_event.as_ref().is_some_and(music)
+                    && automatic(config, live, false).is_some();
                 return if told { Vec::new() } else { status(config, live, always, item.detail).into_iter().map(|row| (row, 1.0)).collect() };
             }
             let steady = |row: Row| (row, 1.0);
@@ -1173,6 +1181,9 @@ mod tests {
         assert_eq!(line(&live, false), "", "started again by the user at its own volume");
         live.mixed = [(config.music_player.clone(), 1.0)].into();
         assert_eq!(line(&live, false), "Music quieter|The round is on");
+        live.apps[0].muted = true;
+        assert_eq!(line(&live, false), "", "nothing can be heard");
+        live.apps[0].muted = false;
         live.situation.starting = true;
         assert_eq!(line(&live, false), "Music quieter|The round is about to start");
         live.situation.starting = false;
@@ -1192,8 +1203,14 @@ mod tests {
         let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
         assert!(matches!(rows(&live)[..], [Row::Icon(Icon::Pause, ..), Row::Icon(Icon::Round, ..)]));
         let volume = AppVolume { app: config.music_player.clone(), volume: 0.4, muted: false };
+        live.music_held = false;
+        (live.apps, live.music_heard) = (vec![volume.clone()], true);
         live.mix_event = Some(((vec![volume], "The round is on"), Instant::now()));
         assert!(matches!(rows(&live)[..], [Row::Volume(..)]));
+        // only the game changes: that says nothing about the music
+        let game = AppVolume { app: "cs2".into(), volume: 0.3, muted: false };
+        live.mix_event = Some(((vec![game], "Someone is talking"), Instant::now()));
+        assert!(rows(&live).iter().any(|row| matches!(row, Row::Icon(Icon::Quieter, ..))));
     }
 
     #[test]

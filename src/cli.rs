@@ -436,6 +436,7 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             match rest {
                 [] => {}
                 ["on"] => crate::xbox_bar::set(true, saved)?,
+                ["off"] => crate::xbox_bar::set(false, saved)?,
                 ["restore"] => crate::xbox_bar::give_back(saved)?,
                 _ => return Err("use xbox-bar alone or with on, off or restore".into()),
             }
@@ -478,6 +479,18 @@ mod tests {
     fn go(config: &mut Config, line: &[&str]) -> Result<Value, String> {
         i18n::set("en");
         execute(config, line)
+    }
+
+    /// On Windows it would change the computer it runs on; there tests/windows-installer.ps1 does it
+    #[cfg(not(windows))]
+    #[test]
+    fn knows_the_words_for_the_xbox_game_bar() {
+        let mut c = Config::default();
+        for word in ["on", "off"] {
+            assert_eq!(go(&mut c, &["xbox-bar", word]).unwrap_err(), "only on Windows");
+        }
+        assert!(go(&mut c, &["xbox-bar", "restore"]).is_ok(), "nothing to restore");
+        assert!(go(&mut c, &["xbox-bar", "remove"]).unwrap_err().starts_with("use xbox-bar"));
     }
 
     #[test]

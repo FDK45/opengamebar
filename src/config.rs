@@ -375,10 +375,13 @@ pub enum Part {
     Performance,
     Notices,
     Messages,
+    /// Whether the music is turned down right now, why, and in which mode
+    Status,
 }
 
 impl Part {
-    pub const ALL: [Part; 9] = [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::VoiceChat, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
+    pub const ALL: [Part; 10] =
+        [Part::Loud, Part::MicMuted, Part::Volume, Part::Status, Part::Music, Part::VoiceChat, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -391,6 +394,7 @@ impl Part {
             Part::Performance => tr("Performance", "Leistung"),
             Part::Notices => tr("Notices", "Hinweise"),
             Part::Messages => tr("Messages", "Nachrichten"),
+            Part::Status => tr("Status of the music", "Status der Musik"),
         }
     }
 
@@ -411,6 +415,10 @@ impl Part {
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
             Part::Messages => tr("From the messengers you choose below", "Von den Messengern, die du unten auswählst"),
+            Part::Status => tr(
+                "In a few words: whether the music is turned down right now and why, and whether Party Mode is on. Always: also when it is normal",
+                "In wenigen Worten: ob die Musik gerade leiser ist und warum, und ob der Party-Modus an ist. Immer: auch wenn sie normal läuft",
+            ),
         }
     }
 
@@ -422,11 +430,11 @@ impl Part {
     /// Parts that only exist on an event
     /// Without a game in front it is just in the way
     pub fn only_in_game(self) -> bool {
-        matches!(self, Part::Music | Part::VoiceChat | Part::Performance | Part::Messages)
+        matches!(self, Part::Music | Part::VoiceChat | Part::Performance | Part::Messages | Part::Status)
     }
 
     pub fn has_always(self) -> bool {
-        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Performance)
+        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Performance | Part::Status)
     }
 }
 
@@ -649,7 +657,12 @@ impl Default for Config {
             overlay: true,
             overlay_only_in_game: true,
             overlay_items: Part::ALL
-                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events } })
+                .map(|part| Item {
+                    part,
+                    // it stays on screen for a whole round, so it is small
+                    detail: if part == Part::Status { Detail::Short } else { Detail::Full },
+                    show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events },
+                })
                 .into(),
             overlay_anchor: 0,
             overlay_margin: 24.0,
@@ -985,7 +998,7 @@ impl Config {
                     discord["show"] = "Off".into();
                     before.extend([part("TeamSpeak"), discord]);
                 }
-                Some("Messages") | None => {}
+                Some("Messages" | "Status") | None => {}
                 Some(name) => before.push(part(name)),
             }
         }
@@ -1326,7 +1339,7 @@ mod tests {
         // it saves only what it knows; the choice and the order survive that
         file.as_object_mut().unwrap().remove("overlay_parts");
         let back = Config::from_json(&file.to_string()).unwrap().overlay_items;
-        let without = |items: &[Item]| items.iter().filter(|i| i.part != Part::Messages).cloned().collect::<Vec<_>>();
+        let without = |items: &[Item]| items.iter().filter(|i| !matches!(i.part, Part::Messages | Part::Status)).cloned().collect::<Vec<_>>();
         assert_eq!(without(&back), without(&config.overlay_items));
     }
 

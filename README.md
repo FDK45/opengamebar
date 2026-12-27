@@ -41,7 +41,7 @@ The mixer shows how loud each program is and which rule is changing it. If you m
 
 ### Overlay
 
-A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
+A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. While the music is turned down, one small line keeps saying so, with the reason and whether Party Mode is on. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
 
 You choose the entries, how detailed they are, and the corner and size for each game. With a key for "Arrange the overlay" you can drag it into place while the game is running.
 

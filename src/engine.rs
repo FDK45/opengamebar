@@ -104,6 +104,8 @@ pub struct Live {
     pub listening: bool,
     /// Why the music is quieter right now
     pub music_reason: Option<When>,
+    /// The rules have paused the music
+    pub music_held: bool,
     /// The configured player is playing; only queried for Party Mode
     pub music_playing: bool,
     /// Party Mode is on and music is playing
@@ -1265,6 +1267,7 @@ impl Engine {
                 // without music there is nothing the game should step back for
                 party = self.music_on.update(Instant::now(), self.music.paused_by_us || s.live.music_playing) && config.party;
                 s.live.party = party;
+                s.live.music_held = self.music.paused_by_us;
                 s.live.music_reason = if config.auto_mix || party { rules::reason(config.rules_for(rule_set(&situation, party)), &situation, MUSIC) } else { None };
                 s.live.situation = situation.clone();
                 if let Some(change) = self.hearing.update(&s.live) {

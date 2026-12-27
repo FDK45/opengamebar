@@ -1,5 +1,5 @@
 //! The display on top of the game: normal, click-through windows. Nothing is injected into the game.
-use crate::config::{Config, Detail, Part, Show, app_label};
+use crate::config::{Config, Detail, Part, Show, When, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
 use crate::hearing::{Change, What};
 use crate::i18n::tr;
@@ -91,6 +91,34 @@ fn message(m: &Message) -> Row {
     Row::Text(Icon::Message, DARK.accent, title, detail)
 }
 
+/// Is the music turned down, why, and in which mode? Without `always` only while there is something
+/// to say.
+fn status(config: &Config, live: &Live, always: bool) -> Option<Row> {
+    let there = live.apps.iter().any(|a| a.app == config.music_player);
+    let why = live.music_reason.filter(|_| there || live.music_held).map(|when| match when {
+        When::ITalk => tr("You are talking", "Du sprichst"),
+        When::Playing => tr("The round is on", "Runde läuft"),
+        When::Tight => tr("It gets tight", "Es wird eng"),
+        When::Out => tr("Not in a round", "Nicht in der Runde"),
+        _ => tr("Someone is talking", "Jemand spricht"),
+    });
+    if why.is_none() && !live.party && !(always && there) {
+        return None;
+    }
+    let title = match why {
+        Some(_) if live.music_held => tr("Music paused", "Musik pausiert"),
+        Some(_) => tr("Music quieter", "Musik leiser"),
+        None => tr("Music normal", "Musik normal"),
+    };
+    let icon = match why {
+        _ if live.party => Icon::Party,
+        Some(_) if live.music_held => Icon::Pause,
+        _ => Icon::Music,
+    };
+    let details: Vec<_> = why.into_iter().chain(live.party.then(|| tr("Party Mode", "Party-Modus"))).collect();
+    Some(Row::Text(icon, if why.is_some() { DARK.accent } else { DARK.weak }, title.into(), details.join(" · ")))
+}
+
 /// The voice chat that is about right now: where someone talks, else where you are with others.
 /// Names are only known from TeamSpeak; no other program tells.
 fn voice_chat(live: &Live, always: bool) -> Option<Row> {
@@ -157,6 +185,11 @@ fn automatic(config: &Config, live: &Live, always: bool) -> Option<Vec<(Row, f32
 
 impl Content {
     pub fn new(config: &Config, live: &Live) -> Self {
+        Self::build(config, live, false)
+    }
+
+    /// `all`: also what gives way to another row, for the preview
+    fn build(config: &Config, live: &Live, all: bool) -> Self {
         let playing = live.over_game(config);
         let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off && (playing || !i.part.only_in_game())).flat_map(|item| {
             let always = item.show == Show::Always;
@@ -205,6 +238,9 @@ impl Content {
                     })
                 }
                 Part::VoiceChat => voice_chat(live, always).map(steady),
+                // the row for the volume is just saying the same in more words
+                Part::Status if !all && config.overlay_items.iter().any(|i| i.part == Part::Volume && i.show != Show::Off) && automatic(config, live, false).is_some() => None,
+                Part::Status => status(config, live, always).map(steady),
                 Part::Recording => live.recording.map(|t| steady(recording(t.elapsed()))),
                 Part::Performance => Some(steady(Row::Usage(live.perf))),
                 Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),
@@ -226,6 +262,8 @@ impl Content {
             alarm: 0.5,
             muted_apps: vec!["Discord".into(), "TeamSpeak".into()],
             mute_reason: format!("{} ({})", tr("You are talking in game", "Du sprichst im Spiel"), crate::keys::key_name(config.voice)),
+            apps: vec![volume.clone()],
+            music_reason: Some(When::Playing),
             mix_event: Some(((vec![volume], tr("The round is on", "Runde läuft")), now)),
             track_event: Some((track.clone(), now)),
             track: Some(track),
@@ -240,7 +278,7 @@ impl Content {
             ..Live::default()
         };
         // a still image, so no fading
-        Content(Content::new(config, &live).0.into_iter().map(|(row, _)| (row, 1.0)).collect())
+        Content(Content::build(config, &live, true).0.into_iter().map(|(row, _)| (row, 1.0)).collect())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1104,6 +1142,39 @@ mod tests {
         // it is missing on the desktop, so the short notice appears
         live.situation.in_game = false;
         assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Muted, ..)]));
+    }
+
+    #[test]
+    fn a_small_line_says_whether_the_music_is_turned_down() {
+        crate::i18n::set("en");
+        let config = Config::default();
+        let line = |live: &Live, always| match status(&config, live, always) {
+            Some(Row::Text(_, _, title, detail)) => format!("{title}|{detail}"),
+            _ => String::new(),
+        };
+        let mut live = Live { situation: crate::rules::Situation { in_game: true, ..Default::default() }, ..Live::default() };
+        assert_eq!((line(&live, false), line(&live, true)), (String::new(), String::new()), "no player");
+        live.music_reason = Some(When::Playing);
+        assert_eq!(line(&live, false), "", "nothing to turn down");
+        live.apps = vec![AppVolume { app: config.music_player.clone(), volume: 0.4, muted: false }];
+        assert_eq!(line(&live, false), "Music quieter|The round is on");
+        live.party = true;
+        live.music_reason = Some(When::SomeoneTalks);
+        assert_eq!(line(&live, false), "Music quieter|Someone is talking · Party Mode");
+        live.music_reason = None;
+        assert_eq!(line(&live, false), "Music normal|Party Mode");
+        live.party = false;
+        assert_eq!((line(&live, false).as_str(), line(&live, true).as_str()), ("", "Music normal|"));
+        live.apps.clear();
+        (live.music_held, live.music_reason) = (true, Some(When::Playing));
+        assert_eq!(line(&live, false), "Music paused|The round is on", "some players then disappear from the mixer");
+
+        // one short line by default, and not twice while the volume is changing
+        let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
+        assert!(matches!(rows(&live)[..], [Row::Line(Icon::Pause, ..)]));
+        let volume = AppVolume { app: config.music_player.clone(), volume: 0.4, muted: false };
+        live.mix_event = Some(((vec![volume], "The round is on"), Instant::now()));
+        assert!(matches!(rows(&live)[..], [Row::Volume(..)]));
     }
 
     #[test]

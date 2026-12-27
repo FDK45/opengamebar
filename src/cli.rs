@@ -528,7 +528,7 @@ mod tests {
         go(&mut c, &["overlay", "place", "dota2", "general"]).unwrap();
         assert!(!c.overlay_games.contains_key("dota2"));
         go(&mut c, &["overlay", "detail", "Music", "short"]).unwrap();
-        assert!(c.overlay_items.iter().all(|i| (i.detail == Detail::Short) == (i.part == Part::Music)));
+        assert!(c.overlay_items.iter().all(|i| (i.detail == Detail::Short) == matches!(i.part, Part::Music | Part::Status)));
     }
 
     #[test]

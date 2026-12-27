@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/FDK45/opengamebar/compare/v0.9.0...v0.10.0) (2026-12-27)
+
+
+### Features
+
+* a page for the games, and settings that suit any player ([#42](https://github.com/FDK45/opengamebar/issues/42)) ([b35af26](https://github.com/FDK45/opengamebar/commit/b35af263f89297b335b2d672c5a530c0edc596dd))
+
 ## [0.9.0](https://github.com/FDK45/opengamebar/compare/v0.8.1...v0.9.0) (2026-12-27)
 
 

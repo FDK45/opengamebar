@@ -925,10 +925,9 @@ impl App {
             match &s.live.cable {
                 Cable::Idle => {}
                 Cable::Working => hint(ui, tr("One moment, Windows is working on the driver …", "Einen Moment, Windows arbeitet am Treiber …")),
-                Cable::Restart => hint(
-                    ui,
-                    tr("The driver is installed. Restart the PC once so that Windows finds it", "Der Treiber ist installiert. Starte den PC einmal neu, damit Windows ihn findet"),
-                ),
+                Cable::Restart => {
+                    hint(ui, tr("Almost done. Restart the PC once so that Windows can finish it", "Fast fertig. Starte den PC einmal neu, damit Windows es abschließen kann"))
+                }
                 Cable::Failed(error) => {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }

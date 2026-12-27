@@ -406,15 +406,16 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         ["messages", ..] => Err("use messages list, messages add <app> or messages remove <app>".into()),
         ["cable", verb @ ("install" | "remove")] => {
             platform::init_thread();
-            let mut restart = false;
+            let restart;
             if *verb == "install" {
                 let done = crate::cable::install()?;
                 // whoever had it before keeps it when OpenGameBar is removed
                 config.cable_by_us |= done != crate::cable::Installed::Before;
                 restart = done == crate::cable::Installed::AfterRestart;
             } else {
-                crate::cable::remove()?;
-                config.cable_by_us = false;
+                restart = !crate::cable::remove()?;
+                config.cable_by_us = restart;
+                config.noise_filter = false;
             }
             Ok(json!({ "microphone": crate::filter::virtual_microphone(), "restart_needed": restart }))
         }

@@ -204,13 +204,7 @@ impl Content {
                         (Row::Text(icon, color, t.title, t.artist), alpha)
                     })
                 }
-                // if the part for the microphone is off, its changes show here
-                Part::VoiceChat if !always => {
-                    let told = config.overlay_items.iter().any(|i| i.part == Part::MicMuted && i.show != Show::Off);
-                    let change = || recent(&live.mute_event, 2500).filter(|_| !told).map(|(change, alpha)| (switched(change), alpha));
-                    voice_chat(live, false).map(steady).or_else(change)
-                }
-                Part::VoiceChat => voice_chat(live, true).map(steady),
+                Part::VoiceChat => voice_chat(live, always).map(steady),
                 Part::Recording => live.recording.map(|t| steady(recording(t.elapsed()))),
                 Part::Performance => Some(steady(Row::Usage(live.perf))),
                 Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),

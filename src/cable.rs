@@ -106,17 +106,26 @@ pub fn install() -> Result<Installed, String> {
     Ok(Installed::Now)
 }
 
-/// Removes the driver with everything its setup left behind.
-pub fn remove() -> Result<(), String> {
-    if !cfg!(windows) || filter::virtual_microphone().is_none() {
-        return Err(tr("The driver is not installed", "Der Treiber ist nicht installiert").into());
+/// Is the driver there, even if its devices are switched off or wait for a restart?
+fn present() -> bool {
+    let files = std::env::var("ProgramFiles").map(|folder| Path::new(&folder).join("VB/CABLE").join(SETUP));
+    filter::virtual_microphone().is_some() || files.is_ok_and(|setup| setup.is_file())
+}
+
+/// Removes the driver with everything its setup left behind. False if Windows needs a restart
+/// for that. Nothing to do if someone else already removed it.
+pub fn remove() -> Result<bool, String> {
+    if !cfg!(windows) {
+        return Err("only needed on Windows".into());
+    }
+    if !present() {
+        return Ok(true);
     }
     // its own copy under Program Files could not delete itself
     if !setup("-u -h")? {
         return Err(tr("The driver was not removed", "Der Treiber wurde nicht entfernt").into());
     }
-    devices(false);
-    Ok(())
+    Ok(devices(false))
 }
 
 /// In the background; the state tells how it goes. The caller may hold the lock.
@@ -125,23 +134,41 @@ pub fn start(state: &State, install_it: bool) {
     std::thread::spawn(move || {
         platform::init_thread();
         lock(&state).live.cable = Cable::Working;
-        let result = if install_it { install().map(Some) } else { remove().map(|_| None) };
-        let s = &mut *lock(&state);
-        s.live.cable = match result {
-            Ok(done) => {
-                s.config.cable_by_us = match done {
-                    Some(Installed::Before) => s.config.cable_by_us,
-                    Some(_) => true,
-                    None => false,
-                };
-                if done.is_none() {
-                    s.config.noise_filter = false;
-                }
-                if done == Some(Installed::AfterRestart) { Cable::Restart } else { Cable::Idle }
-            }
-            Err(error) => Cable::Failed(error),
-        };
+        let result = if install_it { set_up(&state) } else { take_away(&state) };
+        lock(&state).live.cable = result.unwrap_or_else(Cable::Failed);
     });
+}
+
+fn set_up(state: &State) -> Result<Cable, String> {
+    let before = lock(state).config.cable_by_us;
+    // noted first: the setup goes on even if the app is closed meanwhile
+    lock(state).config.cable_by_us = before || filter::virtual_microphone().is_none();
+    let done = install();
+    if matches!(done, Err(_) | Ok(Installed::Before)) {
+        lock(state).config.cable_by_us = before;
+    }
+    Ok(if done? == Installed::AfterRestart { Cable::Restart } else { Cable::Idle })
+}
+
+fn take_away(state: &State) -> Result<Cable, String> {
+    // Windows only lets go of a device that nobody uses
+    let filtered = std::mem::replace(&mut lock(state).config.noise_filter, false);
+    for _ in 0..30 {
+        if lock(state).live.filter == filter::Status::Off {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    match remove() {
+        Ok(gone) => {
+            lock(state).config.cable_by_us = !gone;
+            Ok(if gone { Cable::Idle } else { Cable::Restart })
+        }
+        Err(error) => {
+            lock(state).config.noise_filter = filtered;
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]

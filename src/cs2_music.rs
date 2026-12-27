@@ -93,9 +93,11 @@ pub fn hook(on: bool) -> Result<(), String> {
     if new == old {
         return Ok(());
     }
-    // never half a file: it may hold the user's own lines
-    let next = folder.join(format!("{AUTOEXEC}.new"));
-    let result = if new.is_empty() { std::fs::remove_file(&path) } else { std::fs::write(&next, new).and_then(|_| std::fs::rename(&next, &path)) };
+    // never half a file: it may hold the user's own lines. A link to it stays a link
+    let link = path.is_symlink();
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let next = path.with_extension("cfg.new");
+    let result = if new.is_empty() && !link { std::fs::remove_file(&path) } else { std::fs::write(&next, new).and_then(|_| std::fs::rename(&next, &path)) };
     result.map_err(|e| format!("{AUTOEXEC}: {e}"))
 }
 

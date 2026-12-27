@@ -84,6 +84,14 @@ fr.RemoveCable=Supprimer aussi le micro virtuel (VB-CABLE de VB-Audio) installé
 ru.RemoveCable=Удалить также виртуальный микрофон (VB-CABLE от VB-Audio), который настроил OpenGameBar?
 pl.RemoveCable=Usunąć też wirtualny mikrofon (VB-CABLE firmy VB-Audio) skonfigurowany przez OpenGameBar?
 tr.RemoveCable=OpenGameBar’ın kurduğu sanal mikrofon (VB-Audio VB-CABLE) da kaldırılsın mı?
+en.CableStays=The virtual microphone was not removed. Its own setup can do that: www.vb-cable.com
+de.CableStays=Das virtuelle Mikrofon wurde nicht entfernt. Das geht auch mit dem Installationsprogramm von www.vb-cable.com
+es.CableStays=El micrófono virtual no se quitó. Su propio instalador puede hacerlo: www.vb-cable.com
+pt.CableStays=O microfone virtual não foi removido. O próprio instalador dele pode fazer isso: www.vb-cable.com
+fr.CableStays=Le micro virtuel n’a pas été supprimé. Son propre programme d’installation peut le faire : www.vb-cable.com
+ru.CableStays=Виртуальный микрофон не удалён. Это может сделать его установщик: www.vb-cable.com
+pl.CableStays=Wirtualny mikrofon nie został usunięty. Może to zrobić jego własny instalator: www.vb-cable.com
+tr.CableStays=Sanal mikrofon kaldırılmadı. Kendi kurulum programı bunu yapabilir: www.vb-cable.com
 en.DeleteSettings=Also delete your settings, shortcuts and rules?
 de.DeleteSettings=Auch deine Einstellungen, Tastenkürzel und Regeln löschen?
 es.DeleteSettings=¿Borrar también tus ajustes, atajos y reglas?
@@ -261,7 +269,8 @@ begin
   end;
   if (Step = usUninstall) and CableIsOurs then
     if UninstallSilent or (MsgBox(CustomMessage('RemoveCable'), mbConfirmation, MB_YESNO) = IDYES) then
-      Exec(ExpandConstant('{app}\ogb.exe'), 'cable remove', '', SW_HIDE, ewWaitUntilTerminated, Code);
+      if (not Exec(ExpandConstant('{app}\ogb.exe'), 'cable remove', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0)) and not UninstallSilent then
+        MsgBox(CustomMessage('CableStays'), mbError, MB_OK);
   if Step <> usPostUninstall then
     Exit;
   { the switch in the app may have written it }

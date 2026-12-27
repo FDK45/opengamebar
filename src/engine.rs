@@ -166,7 +166,7 @@ pub enum Cable {
     Idle,
     /// The driver is being installed or removed
     Working,
-    /// Installed, Windows needs a restart to find it
+    /// Windows only finishes it with a restart
     Restart,
     Failed(String),
 }
@@ -285,8 +285,7 @@ struct Engine {
     voices: Vec<platform::Session>,
     voices_at: Instant,
     someone: Hold,
-    /// Voice chats and when they last made a sound
-    heard_from: BTreeMap<String, Instant>,
+    heard_from: hearing::Voices,
     /// levels for the balance
     voice_level: Loudness,
     game_level: Loudness,
@@ -559,7 +558,9 @@ impl Engine {
     /// Is someone talking in voice chat? Measured by the program's peak level, so it works with any client.
     fn someone_talks(&mut self, config: &Config) -> bool {
         let shown = config.overlay && config.overlay_items.iter().any(|i| i.part == config::Part::VoiceChat && i.show != config::Show::Off);
-        if !config.needs(When::SomeoneTalks) && !shown {
+        // what only the overlay wants to know must not change the mix
+        let needed = config.needs(When::SomeoneTalks);
+        if !needed && !shown {
             self.voices.clear();
             lock(&self.state).live.heard_from.clear();
             return false;
@@ -567,7 +568,7 @@ impl Engine {
         let now = Instant::now();
         if self.voices.is_empty() || now.duration_since(self.voices_at) > Duration::from_secs(1) {
             if now.duration_since(self.voices_at) < Duration::from_millis(500) {
-                return self.someone.update(now, false, config.pause());
+                return self.someone.update(now, false, config.pause()) && needed;
             }
             self.voices_at = now;
             let (game, all) = (lock(&self.state).live.situation.game.clone(), platform::sessions(false));
@@ -589,18 +590,17 @@ impl Engine {
                 self.company.notice(now, config::voice_app(&s.app), !audible(&s) || s.peak() > 0.01);
             }
         }
-        for s in self.voices.iter().filter(audible).filter(|s| s.peak() > 0.01) {
-            self.heard_from.insert(config::voice_app(&s.app), now);
+        let sounding = self.voices.iter().filter(audible).filter(|s| s.peak() > 0.01).map(|s| config::voice_app(&s.app)).collect();
+        {
+            let live = &mut lock(&self.state).live;
+            live.heard_from = self.heard_from.update(now, &live.chats, &sounding);
         }
-        // short pauses between words must not make it flicker
-        self.heard_from.retain(|_, last| now.duration_since(*last) < Duration::from_millis(900));
-        lock(&self.state).live.heard_from = self.heard_from.keys().cloned().collect();
         let peak = self.voices.iter().filter(audible).map(|s| s.peak()).fold(0.0, f32::max);
         let talking = self.someone.update(now, teamspeak || peak > 0.01, config.pause());
         if talking {
             self.voice_level.update(peak, 0.03);
         }
-        talking
+        talking && needed
     }
 
     /// Applies the mix rules: pause via the media controls, everything else via the volume.
@@ -1080,7 +1080,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         voices: Vec::new(),
         voices_at: now,
         someone: Hold::default(),
-        heard_from: BTreeMap::new(),
+        heard_from: hearing::Voices::default(),
         voice_level: Loudness::default(),
         game_level: Loudness::default(),
         goals: BTreeMap::new(),

@@ -694,6 +694,9 @@ impl Config {
             }
         }
         // the same for a part of the overlay
+        if let Some(parts) = given.remove("overlay_parts") {
+            given.insert("overlay_items".into(), parts);
+        }
         if let Some(Value::Array(all)) = given.get_mut("overlay_items") {
             join_voice_chats(all);
             all.retain(|item| serde_json::from_value::<Item>(item.clone()).is_ok());
@@ -971,6 +974,22 @@ impl Config {
         for b in all["bindings"].as_array_mut().into_iter().flatten().filter(|b| b["action"] == "Party") {
             b["action"] = "Drunk".into();
         }
+        // 0.7.0 drops all parts of the overlay as soon as it does not know one of them
+        all["overlay_parts"] = all["overlay_items"].take();
+        let mut before = Vec::new();
+        for item in all["overlay_parts"].as_array().into_iter().flatten() {
+            let part = |name: &str| serde_json::json!({ "part": name, "show": item["show"], "detail": item["detail"] });
+            match item["part"].as_str() {
+                Some("VoiceChat") => {
+                    let mut discord = part("Discord");
+                    discord["show"] = "Off".into();
+                    before.extend([part("TeamSpeak"), discord]);
+                }
+                Some("Messages") | None => {}
+                Some(name) => before.push(part(name)),
+            }
+        }
+        all["overlay_items"] = before.into();
         Ok(all)
     }
 
@@ -1285,6 +1304,30 @@ mod tests {
         config.warn_loud = true;
         let config = Config::from_json(&serde_json::to_string(&config).unwrap()).unwrap();
         assert_eq!((config.bindings[0].step, config.overlay_anchor, config.warn_loud), (50, 5, false));
+    }
+
+    #[test]
+    fn an_old_version_still_running_keeps_the_overlay() {
+        let mut config = Config::default();
+        config.overlay_items.reverse();
+        for item in &mut config.overlay_items {
+            item.detail = Detail::Short;
+            match item.part {
+                Part::VoiceChat => item.show = Show::Always,
+                Part::Messages => item.show = Show::Events,
+                _ => {}
+            }
+        }
+        let mut file = config.for_file().unwrap();
+        assert_eq!(Config::from_json(&file.to_string()).unwrap(), config);
+        let known = ["Loud", "MicMuted", "Volume", "Music", "TeamSpeak", "Discord", "Recording", "Performance", "Notices"];
+        let names: Vec<_> = file["overlay_items"].as_array().unwrap().iter().map(|i| i["part"].as_str().unwrap()).collect();
+        assert!(names.len() == known.len() && known.iter().all(|k| names.contains(k)), "{names:?}");
+        // it saves only what it knows; the choice and the order survive that
+        file.as_object_mut().unwrap().remove("overlay_parts");
+        let back = Config::from_json(&file.to_string()).unwrap().overlay_items;
+        let without = |items: &[Item]| items.iter().filter(|i| i.part != Part::Messages).cloned().collect::<Vec<_>>();
+        assert_eq!(without(&back), without(&config.overlay_items));
     }
 
     #[test]

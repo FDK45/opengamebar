@@ -1,9 +1,24 @@
 //! Who hears whom? Whoever is muted disturbs nobody: music and overlay act on that.
 use crate::config::{Config, app_label, can_mute};
 use crate::engine::Live;
+use crate::rules::Hold;
 use crate::teamspeak::Link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+
+/// In which voice chats someone talks right now, judged by the sound of the program.
+#[derive(Default)]
+pub struct Voices(BTreeMap<String, Hold>);
+
+impl Voices {
+    /// `chats`: programs in a call, `sounding`: programs that make a sound right now.
+    /// The ping of a message is no voice, neither outside a call nor within one.
+    pub fn update(&mut self, now: Instant, chats: &BTreeMap<String, bool>, sounding: &BTreeSet<String>) -> Vec<String> {
+        self.0.retain(|app, _| chats.contains_key(app));
+        // short pauses between words must not make it flicker
+        chats.keys().filter(|app| self.0.entry(app.to_string()).or_default().update(now, sounding.contains(*app), Duration::from_millis(900))).cloned().collect()
+    }
+}
 
 /// Is anyone still in the conversation at all? Only TeamSpeak tells. With the others you count as
 /// alone if nothing at all was heard from there for five minutes.
@@ -99,6 +114,23 @@ impl Watch {
 mod tests {
     use super::*;
     use crate::teamspeak::Status;
+
+    #[test]
+    fn a_ping_is_not_someone_talking() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let call = BTreeMap::from([("discord".to_string(), false)]);
+        let (sound, silence) = (BTreeSet::from(["discord".to_string()]), BTreeSet::new());
+        let mut voices = Voices::default();
+        for ms in [0, 200, 400] {
+            assert!(voices.update(at(ms), &BTreeMap::new(), &sound).is_empty(), "not in a call");
+        }
+        assert!(voices.update(at(1000), &call, &sound).is_empty() && voices.update(at(1100), &call, &silence).is_empty(), "too short");
+        voices.update(at(3000), &call, &sound);
+        assert_eq!(voices.update(at(3200), &call, &sound), ["discord"]);
+        assert_eq!(voices.update(at(3900), &call, &silence), ["discord"], "a breath");
+        assert!(voices.update(at(4200), &call, &silence).is_empty());
+    }
 
     fn teamspeak(mic_muted: bool, sound_muted: bool) -> Link {
         Link::Online(Status { mic_muted, sound_muted, ..Status::default() })

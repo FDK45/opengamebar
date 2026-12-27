@@ -3,10 +3,14 @@ use super::{ICON_SIZE, Native, Usage, icon};
 use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
+use crate::messages::Incoming;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::Media::Control::*;
+use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
+use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
@@ -213,6 +217,59 @@ unsafe fn device_sessions(device: &IMMDevice, found: &mut Vec<Session>) -> windo
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- Messages
+
+/// The notifications Windows keeps, through the interface made for reading them. Windows asks or
+/// decides by its privacy settings whether this app may.
+#[derive(Default)]
+pub struct Inbox {
+    listener: Option<UserNotificationListener>,
+    /// Those of the last look; None = the next look only finds out what is already there
+    seen: Option<HashSet<u32>>,
+}
+
+impl Inbox {
+    pub fn allowed(&mut self) -> bool {
+        if self.listener.is_none() {
+            self.listener = UserNotificationListener::Current().ok();
+            // once only: a refusal is not asked again until the user switches this off and on
+            let _ = self.listener.as_ref().map(|l| l.RequestAccessAsync().and_then(|o| o.join()));
+        }
+        self.listener.as_ref().is_some_and(|l| l.GetAccessStatus().is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed))
+    }
+
+    pub fn pause(&mut self) {
+        self.seen = None;
+    }
+
+    /// What is new since the last look. The content is only read if the sender is wanted.
+    pub fn read(&mut self, wanted: &dyn Fn(&str) -> bool) -> Vec<Incoming> {
+        let Some(listener) = &self.listener else { return Vec::new() };
+        let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|o| o.join()) else { return Vec::new() };
+        let all: Vec<(u32, UserNotification)> = all.into_iter().filter_map(|n| Some((n.Id().ok()?, n))).collect();
+        let before = self.seen.replace(all.iter().map(|(id, _)| *id).collect());
+        let Some(before) = before else { return Vec::new() };
+        let mut new: Vec<_> = all.into_iter().filter(|(id, _)| !before.contains(id)).collect();
+        new.sort_by_key(|(_, n)| n.CreationTime().map_or(0, |t| t.universal_time));
+        new.iter().filter_map(|(_, n)| content(n, wanted).ok().flatten()).collect()
+    }
+}
+
+fn content(notification: &UserNotification, wanted: &dyn Fn(&str) -> bool) -> windows::core::Result<Option<Incoming>> {
+    let app = notification.AppInfo()?.DisplayInfo()?.DisplayName()?.to_string_lossy();
+    if !wanted(&app) {
+        return Ok(None);
+    }
+    let binding = notification.Notification()?.Visual()?.GetBinding(&KnownNotificationBindings::ToastGeneric()?)?;
+    let mut lines = binding.GetTextElements()?.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string_lossy());
+    let title = lines.next().unwrap_or_default();
+    Ok(Some(Incoming { app, title, text: lines.collect::<Vec<_>>().join(" ") }))
+}
+
+pub fn open_notification_settings() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-notifications"), None, None, SW_SHOWNORMAL) };
 }
 
 // ---------------------------------------------------------------- Media

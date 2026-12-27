@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange)
+PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange messages)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -68,6 +68,10 @@ if [ $2 = party ] || [ $2 = music ]; then # a music player registered with the s
   cp "$T/spotify" "$T/dota2"; "$T/dota2" --playback /dev/zero 2>/dev/null &
   # the window of the same game: a report only counts for the game in front
   mkdir "$T/window"; cp "$(which xterm)" "$T/window/dota2"; ogb game add dota2 >/dev/null
+fi
+if [ $2 = messages ]; then # notifications travel over the session bus
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+  dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 & sleep 0.5
 fi
 if [ $2 = cs2music ]; then # fake Steam folder
   STEAM=$HOME/.local/share/Steam; KITS=$STEAM/steamapps/common/Counter-Strike\ Global\ Offensive/game/csgo/cfg/opengamebar_music.cfg; ACCOUNT=$STEAM/userdata/1
@@ -260,6 +264,30 @@ check "the game gets its own place" 1 setting overlay_games "['fakegame']['ancho
 xdotool key Return; check "Enter ends it" 0 windows arranging; check "the game is in front again" $GAME game_front
 check "once more" 1 open; sleep 1.5; check "it stays while it has the focus" 1 windows arranging
 xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going to another window ends it" 0 windows arranging
+kill $GAME
+;;
+messages) # what messengers send shows over the game, only from chosen programs
+for p in Loud MicMuted Volume Music TeamSpeak Recording Notices; do ogb overlay set $p off >/dev/null; done
+notify() { dbus-send --session --type=method_call --dest=org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Notify \
+  string:"$1" uint32:0 string: string:"$2" string:"$3" array:string: dict:string:string: int32:-1; }
+never() { # description, runs first
+  local i seen=0; "${@:2}"; for i in $(seq 20); do [ "$(windows Overlay)" = 0 ] || seen=1; sleep 0.1; done
+  if [ $seen = 0 ]; then echo "ok    $1"; else echo "FAILED $1"; FAILED=1; fi
+}
+monitors() { pgrep -c -P $APP dbus-monitor; }
+"$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front
+sleep 1.5; check "nothing listens by default" 0 monitors
+never "nothing shows by default" notify Signal Anna "Are you coming?"
+ogb messages add signal >/dev/null; check "chosen: listens" 1 monitors; sleep 1
+never "another program stays out" notify SignalRGB Lights "New effect"
+notify Signal Anna "Are you <b>coming</b>?"; check "a message shows" 1 windows Overlay
+sleep 0.5; [ -n "${PICTURES:-}" ] && import -window root "$PICTURES/messages.png"
+check "and the game stays in front" $GAME game_front; check "it goes by itself" 0 windows Overlay
+kill $GAME; check "without a game nothing listens" 0 monitors
+never "and nothing shows" notify Signal Anna "Desktop"
+"$T/fakegame" 2>/dev/null & GAME=$!; check "back in the game" $GAME game_front; check "listens again" 1 monitors
+ogb messages remove signal >/dev/null; check "switched off: stops at once" 0 monitors
+check "no message in the settings or the log" 0 sh -c "grep -rlE 'Anna|coming' '$OPENGAMEBAR_DIR' '$T/log' | wc -l"
 kill $GAME
 ;;
 cs2music) # music kits off while the user's own music is playing

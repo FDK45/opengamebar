@@ -34,6 +34,8 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   overlay place                     games with their own place for the overlay
   overlay place <process> anchor <corner> margin <0-300> scale <0.7-1.6> detail <icon|short|full|own>
   overlay place <process> general   the same place as everywhere
+  messages list                     messengers whose messages show over a game (none by default)
+  messages add|remove <app>         whatsapp, signal, telegram or any name as its notifications show it
   apps                              programs that have sound right now, for --app
   connect-cs2                       write the official Game State Integration file for CS2
   disconnect-cs2                    remove that file again
@@ -383,6 +385,15 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         }
         ["mute", ..] => Err("use mute list, mute add <app> or mute remove <app>".into()),
         ["overlay", rest @ ..] => overlay(config, rest),
+        ["messages", "list"] => Ok(json!(config.message_apps)),
+        ["messages", verb @ ("add" | "remove"), app] => {
+            if crate::messages::plain_name(app).is_empty() {
+                return Err("name a program, for example whatsapp".into());
+            }
+            config.set_messages(app, *verb == "add");
+            Ok(json!(config.message_apps))
+        }
+        ["messages", ..] => Err("use messages list, messages add <app> or messages remove <app>".into()),
         ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
         ["disconnect-cs2"] => gsi::uninstall(&config.gsi_token).map(|removed| json!({ "removed": removed })),
         ["restore"] => {
@@ -437,6 +448,15 @@ mod tests {
         assert_eq!(c.overlay_items[0], Item { part: Part::TeamSpeak, show: Show::Always, detail: Detail::Full });
         assert!(go(&mut c, &["overlay", "move", "Music", "99"]).is_err());
         assert!(go(&mut c, &["overlay", "set", "Loud", "always"]).is_err());
+    }
+
+    #[test]
+    fn messages_of_chosen_programs() {
+        let mut c = Config::default();
+        assert_eq!(go(&mut c, &["messages", "add", "WhatsApp"]).unwrap(), json!(["whatsapp"]));
+        assert!(crate::messages::wanted(&c) && go(&mut c, &["messages", "add", "?"]).is_err());
+        assert_eq!(go(&mut c, &["messages", "remove", "whatsapp"]).unwrap(), json!([]));
+        assert!(!crate::messages::wanted(&c));
     }
 
     #[test]

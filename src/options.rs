@@ -133,6 +133,12 @@ pub const OPTIONS: &[Opt] = &[
     ),
     opt("overlay_opacity", Kind::Number(0.3, 1.0), "Opacity of the overlay background."),
     opt(
+        "message_apps",
+        Kind::Special("Use `messages list`, `messages add <app>` and `messages remove <app>`."),
+        "Programs whose notifications the overlay shows over a game, for example whatsapp. Empty: no notification is read. Private; ask the user first.",
+    ),
+    opt("message_text", Kind::Switch, "Show the text of a message too. Off: only who writes."),
+    opt(
         "teamspeak_key",
         Kind::Secret,
         "API key for TeamSpeak 3, found in TeamSpeak under Tools > Options > Addons > ClientQuery > Settings. Lets the overlay show mute state and who is talking.",

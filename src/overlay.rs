@@ -3,6 +3,7 @@ use crate::config::{Config, Detail, Part, Show, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
 use crate::hearing::{Change, What};
 use crate::i18n::tr;
+use crate::messages::{self, Message};
 use crate::platform::{self, Usage};
 use crate::rules::Alarm;
 use crate::teamspeak::{Link, Status};
@@ -76,6 +77,17 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
     }
 }
 
+/// Who writes, below it where and what
+fn message(m: &Message) -> Row {
+    let app = messages::label(&m.app);
+    let (title, detail) = match (m.from.is_empty(), m.text.is_empty()) {
+        (true, _) => (app, m.text.clone()),
+        (_, true) => (m.from.clone(), app),
+        _ => (m.from.clone(), format!("{app}: {}", m.text)),
+    };
+    Row::Text(Icon::Message, DARK.accent, title, detail)
+}
+
 /// Is the new state shown in a row of its own anyway?
 fn lasts(config: &Config, change: &Change, playing: bool) -> bool {
     let shown = |part| config.overlay_items.iter().any(|i| i.part == part && i.show != Show::Off && (playing || !part.only_in_game()));
@@ -109,7 +121,7 @@ fn automatic(config: &Config, live: &Live, always: bool) -> Option<Vec<(Row, f32
 
 impl Content {
     pub fn new(config: &Config, live: &Live) -> Self {
-        let playing = live.situation.in_game || live.situation.playing || !config.overlay_only_in_game;
+        let playing = live.over_game(config);
         let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off && (playing || !i.part.only_in_game())).flat_map(|item| {
             let always = item.show == Show::Always;
             if item.part == Part::Volume
@@ -117,6 +129,12 @@ impl Content {
                 && let Some(rows) = automatic(config, live, always)
             {
                 return rows.into_iter().map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect::<Vec<_>>();
+            }
+            if item.part == Part::Messages {
+                // a program that was just switched off disappears at once
+                let shown = live.messages.iter().filter(|(m, _)| config.message_apps.contains(&m.app));
+                let rows = shown.filter_map(|(m, at)| recent(&Some((message(m), *at)), messages::STAYS.as_millis() as u64));
+                return rows.map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect();
             }
             let steady = |row: Row| (row, 1.0);
             let row = match item.part {
@@ -160,6 +178,7 @@ impl Content {
                 Part::Recording => live.recording.map(|t| steady(recording(t.elapsed()))),
                 Part::Performance => Some(steady(Row::Usage(live.perf))),
                 Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),
+                Part::Messages => None, // above, there can be several
             };
             row.into_iter().map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect()
         });
@@ -171,6 +190,8 @@ impl Content {
         let now = Instant::now();
         let track = Track { title: tr("Song title", "Songtitel").into(), artist: tr("Artist", "Künstler").into(), playing: true };
         let volume = AppVolume { app: config.music_player.clone(), volume: 0.45, muted: false };
+        let text = if config.message_text { tr("Are you coming?", "Kommst du?").into() } else { String::new() };
+        let message = config.message_apps.first().map(|app| (Message { app: app.clone(), from: "Ben".into(), text }, now));
         let live = Live {
             alarm: 0.5,
             muted_apps: vec!["Discord".into(), "TeamSpeak".into()],
@@ -184,6 +205,7 @@ impl Content {
             recording: Some(now),
             perf: Usage { cpu: 38.0, ram: 52.0, gpu: Some(71.0) },
             toast: Some((tr("Screenshot saved", "Screenshot gespeichert").into(), now)),
+            messages: message.into_iter().collect(),
             ..Live::default()
         };
         // a still image, so no fading
@@ -953,6 +975,23 @@ mod tests {
         live.situation.in_game = false;
         config.overlay_only_in_game = false;
         assert_eq!(Content::new(&config, &live).0.len(), 2);
+    }
+
+    #[test]
+    fn messages_only_over_a_game_and_only_from_chosen_programs() {
+        crate::i18n::set("en");
+        let new = |app: &str, from: &str| (Message { app: app.into(), from: from.into(), text: "Hi".into() }, Instant::now());
+        let mut live = Live { messages: vec![new("signal", "Ben"), new("whatsapp", "Anna")], ..Live::default() };
+        let mut config = Config::default();
+        config.set_messages("signal", true);
+        assert!(Content::new(&config, &live).is_empty(), "the desktop has its own notifications");
+        live.situation.in_game = true;
+        let row = Row::Text(Icon::Message, DARK.accent, "Ben".into(), "Signal: Hi".into());
+        assert_eq!(Content::new(&config, &live).0.into_iter().map(|(r, _)| r).collect::<Vec<_>>(), [row]);
+        config.set_messages("whatsapp", true);
+        assert_eq!(Content::new(&config, &live).0.len(), 2);
+        live.messages[0].1 = Instant::now() - messages::STAYS;
+        assert_eq!(Content::new(&config, &live).0.len(), 1);
     }
 
     #[test]

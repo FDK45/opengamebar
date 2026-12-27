@@ -108,6 +108,30 @@ Start-Sleep 1; Get-Picture 'overlay-again' | Out-Null
 & $ogb overlay set Performance off | Out-Null
 Test-That 'the overlay goes away' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
 
+# a message of another program, through the real notifications of Windows
+$send = {
+  param($title, $text)
+  $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+  $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
+  $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
+  $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$title</text><text>$text</text></binding></visual></toast>")
+  $id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+}
+function Send-Message($title, $text) { powershell.exe -NoProfile -Command $send -args $title, $text | Out-Host }
+foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Music', 'TeamSpeak', 'Recording', 'Notices') { & $ogb overlay set $part off | Out-Null }
+Send-Message 'Old' 'Sent before it was switched on'
+& $ogb messages add 'Windows PowerShell' | Out-Null
+$old = $false
+foreach ($i in 1..40) { [Windows.Forms.Application]::DoEvents(); if (Test-Shown (Get-Overlay)) { $old = $true }; Start-Sleep -Milliseconds 100 }
+Test-That 'older messages stay away' { -not $old }
+Send-Message 'Anna' 'Are you coming?'
+Test-That 'a new message shows in the overlay' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Overlay) }
+Start-Sleep -Milliseconds 500; Get-Picture 'message' | Out-Null
+Test-That 'and goes by itself' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
+& $ogb messages remove 'Windows PowerShell' | Out-Null
+foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Music', 'TeamSpeak', 'Recording', 'Notices') { & $ogb overlay set $part events | Out-Null }
+
 # arranging the overlay with the mouse, over the window in front
 function Get-Arranging { [Win]::FindWindow([NullString]::Value, 'OpenGameBar arranging') }
 function Move-Mouse($x, $y) { [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 60; [Windows.Forms.Application]::DoEvents() }

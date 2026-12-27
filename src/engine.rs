@@ -110,6 +110,10 @@ pub struct Live {
     /// what the mix sets to which volume on its own, and why
     pub mix_event: Option<((Vec<AppVolume>, &'static str), Instant)>,
     pub toast: Option<(String, Instant)>,
+    /// Messages for the overlay, the newest last
+    pub messages: Vec<(crate::messages::Message, Instant)>,
+    /// The system does not let this app read notifications
+    pub messages_blocked: bool,
     /// State of the game as the game reports it
     pub alive: Option<bool>,
     pub situation: Situation,
@@ -139,6 +143,13 @@ pub struct Live {
     pub cable: Cable,
     pub stopped: bool,
     pub quit: bool,
+}
+
+impl Live {
+    /// May the overlay show what only belongs over a game?
+    pub fn over_game(&self, config: &Config) -> bool {
+        self.situation.in_game || self.situation.playing || !config.overlay_only_in_game
+    }
 }
 
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -997,6 +1008,8 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
     });
     let query = state.clone();
     std::thread::spawn(move || watch_teamspeak(query));
+    let messages = state.clone();
+    std::thread::spawn(move || crate::messages::watch(messages));
     let update = state.clone();
     std::thread::spawn(move || crate::update::watch(update));
     let keys = (state.clone(), sender);

@@ -41,6 +41,19 @@ impl Media {
     pub fn previous(&mut self, _: &str) {}
 }
 
+#[derive(Default)]
+pub struct Inbox;
+impl Inbox {
+    pub fn allowed(&mut self) -> bool {
+        false
+    }
+    pub fn pause(&mut self) {}
+    pub fn read(&mut self, _: &dyn Fn(&str) -> bool) -> Vec<crate::messages::Incoming> {
+        Vec::new()
+    }
+}
+pub fn open_notification_settings() {}
+
 pub struct Perf;
 #[allow(clippy::new_without_default)]
 impl Perf {

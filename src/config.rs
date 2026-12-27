@@ -371,10 +371,12 @@ pub enum Part {
     Recording,
     Performance,
     Notices,
+    Messages,
 }
 
 impl Part {
-    pub const ALL: [Part; 9] = [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::TeamSpeak, Part::Discord, Part::Recording, Part::Performance, Part::Notices];
+    pub const ALL: [Part; 10] =
+        [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::TeamSpeak, Part::Discord, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -387,6 +389,7 @@ impl Part {
             Part::Recording => tr("Recording", "Aufnahme"),
             Part::Performance => tr("Performance", "Leistung"),
             Part::Notices => tr("Notices", "Hinweise"),
+            Part::Messages => tr("Messages", "Nachrichten"),
         }
     }
 
@@ -404,6 +407,7 @@ impl Part {
             Part::Recording => tr("Running time", "Laufende Zeit"),
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
+            Part::Messages => tr("From the messengers you choose below", "Von den Messengern, die du unten auswählst"),
         }
     }
 
@@ -415,7 +419,7 @@ impl Part {
     /// Parts that only exist on an event
     /// Without a game in front it is just in the way
     pub fn only_in_game(self) -> bool {
-        matches!(self, Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
+        matches!(self, Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance | Part::Messages)
     }
 
     pub fn has_always(self) -> bool {
@@ -552,6 +556,10 @@ pub struct Config {
     pub overlay_nudge: [f32; 2],
     /// Games with a place of their own
     pub overlay_games: BTreeMap<String, Look>,
+    /// Programs whose messages the overlay shows, names as from `messages::plain_name`. Empty: none are read
+    pub message_apps: Vec<String>,
+    /// Show the text too, not only who writes
+    pub message_text: bool,
     /// API key for TeamSpeak 3 (ClientQuery)
     pub teamspeak_key: String,
     /// Program name of the player that `MUSIC` refers to
@@ -622,7 +630,7 @@ impl Default for Config {
             overlay: true,
             overlay_only_in_game: true,
             overlay_items: Part::ALL
-                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Discord | Part::Performance) { Show::Off } else { Show::Events } })
+                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Discord | Part::Performance | Part::Messages) { Show::Off } else { Show::Events } })
                 .into(),
             overlay_anchor: 0,
             overlay_margin: 24.0,
@@ -631,6 +639,8 @@ impl Default for Config {
             overlay_nudge: [0.0; 2],
             // in CS2 the kill feed starts a little below the top right corner; one line fits above it
             overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short), nudge: [0.0; 2] })].into(),
+            message_apps: Vec::new(),
+            message_text: true,
             teamspeak_key: String::new(),
             language: "auto".into(),
             theme: "auto".into(),
@@ -662,6 +672,10 @@ impl Config {
             if all.iter().any(known) {
                 all.retain(known);
             }
+        }
+        // the same for a part of the overlay
+        if let Some(Value::Array(all)) = given.get_mut("overlay_items") {
+            all.retain(|item| serde_json::from_value::<Item>(item.clone()).is_ok());
         }
         let old = !given.contains_key("overlay_games");
         let mut merged = serde_json::to_value(Config::default()).ok()?;
@@ -758,6 +772,8 @@ impl Config {
         self.not_games.dedup();
         self.games.sort();
         self.games.dedup();
+        let mut seen = std::collections::BTreeSet::new();
+        self.message_apps = self.message_apps.iter().map(|a| crate::messages::plain_name(a)).filter(|a| !a.is_empty() && seen.insert(a.clone())).collect();
         self.loud_growth = self.loud_growth.clamp(2.0, 30.0);
         self.restore_seconds = self.restore_seconds.clamp(0.3, 5.0);
         // every part exactly once, also after an update with new ones
@@ -791,6 +807,19 @@ impl Config {
         self.loud_night_to = self.loud_night_to.min(23);
         // without calibration the warning would only be guessing
         self.warn_loud &= self.voice_profile.is_some();
+    }
+
+    /// Show messages of this program or not. The first one also switches on the part of the overlay.
+    pub fn set_messages(&mut self, app: &str, on: bool) {
+        let app = crate::messages::plain_name(app);
+        if app.is_empty() {
+            return;
+        }
+        self.message_apps.retain(|a| *a != app);
+        if on {
+            self.message_apps.push(app);
+            self.overlay_items.iter_mut().filter(|i| i.part == Part::Messages && i.show == Show::Off).for_each(|i| i.show = Show::Events);
+        }
     }
 
     /// The settings as they apply over this game: with its own place for the overlay, if it has one
@@ -1149,6 +1178,26 @@ mod tests {
         assert!(Config::from_json(r#"{"version": 1}"#).unwrap().voice_from_game);
         assert_eq!((config.voice, config.loud_limit, config.mute_apps.len()), (66, 1.0, 1));
         assert!(Config::from_json("{cut off").is_none());
+    }
+
+    #[test]
+    fn a_part_only_a_newer_version_knows_costs_just_this_part() {
+        let text = r#"{"overlay_items": [{"part":"Hologram","show":"Always"},{"part":"Music","show":"Always"}]}"#;
+        let items = Config::from_json(text).unwrap().overlay_items;
+        assert_eq!((items[0].part, items[0].show, items.len()), (Part::Music, Show::Always, Part::ALL.len()));
+    }
+
+    #[test]
+    fn messages_are_off_after_an_update_and_the_first_program_switches_them_on() {
+        let show = |c: &Config| c.overlay_items.iter().find(|i| i.part == Part::Messages).unwrap().show;
+        let mut config = Config::from_json(r#"{"overlay_items": [{"part":"Music","show":"Always"}]}"#).unwrap();
+        assert_eq!((show(&config), config.message_apps.len()), (Show::Off, 0));
+        config.set_messages("WhatsApp", true);
+        config.set_messages("whatsapp", true);
+        config.set_messages(" - ", true);
+        assert_eq!((show(&config), config.message_apps.as_slice()), (Show::Events, ["whatsapp".to_string()].as_slice()));
+        config.set_messages("WhatsApp", false);
+        assert!(config.message_apps.is_empty());
     }
 
     #[test]

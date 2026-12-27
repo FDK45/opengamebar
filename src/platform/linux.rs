@@ -5,6 +5,7 @@ use super::{Native, Usage};
 use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
+use crate::messages::Incoming;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,6 +13,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -51,6 +53,178 @@ pub fn system_language() -> &'static str {
 }
 
 pub fn init_thread() {}
+
+// ---------------------------------------------------------------- Messages
+
+/// Listens on the session bus to what programs send to the desktop's notifications.
+#[derive(Default)]
+pub struct Inbox {
+    monitor: Option<(Child, Receiver<Incoming>)>,
+    failed: bool,
+}
+
+impl Inbox {
+    pub fn allowed(&mut self) -> bool {
+        let installed = || std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|folder| folder.join("dbus-monitor").is_file()));
+        !self.failed && (self.monitor.is_some() || installed())
+    }
+
+    pub fn pause(&mut self) {
+        if let Some((mut child, _)) = self.monitor.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    pub fn read(&mut self, wanted: &dyn Fn(&str) -> bool) -> Vec<Incoming> {
+        if self.monitor.is_none() {
+            self.monitor = monitor();
+        }
+        let Some((child, incoming)) = &mut self.monitor else {
+            self.failed = true;
+            return Vec::new();
+        };
+        // without a session bus it ends at once
+        self.failed = !matches!(child.try_wait(), Ok(None));
+        incoming.try_iter().filter(|n| wanted(&n.app)).collect()
+    }
+}
+
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        self.pause();
+    }
+}
+
+fn monitor() -> Option<(Child, Receiver<Incoming>)> {
+    // not as text: there, a message with line breaks could pretend to be another one
+    let rule = "type='method_call',interface='org.freedesktop.Notifications',member='Notify'";
+    let mut child = Command::new("dbus-monitor").args(["--session", "--binary", rule]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stream = std::io::BufReader::new(child.stdout.take()?);
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        while let Ok(message) = bus_message(&mut stream) {
+            if let Some(new) = message.as_ref().and_then(|(body, little)| notification(body, *little))
+                && sender.send(new).is_err()
+            {
+                return;
+            }
+        }
+    });
+    Some((child, receiver))
+}
+
+/// Reads values in the format of D-Bus, where each starts at a multiple of its size
+struct Wire<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    little: bool,
+}
+
+impl<'a> Wire<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let part = self.bytes.get(self.at..self.at.checked_add(count)?)?;
+        self.at += count;
+        Some(part)
+    }
+
+    fn number(&mut self) -> Option<u32> {
+        self.at = self.at.next_multiple_of(4);
+        let four = self.take(4)?.try_into().ok()?;
+        Some(if self.little { u32::from_le_bytes(four) } else { u32::from_be_bytes(four) })
+    }
+
+    fn text(&mut self) -> Option<&'a [u8]> {
+        let length = self.number()? as usize;
+        let text = self.take(length)?;
+        self.take(1)?;
+        Some(text)
+    }
+}
+
+/// The body and byte order of the next message on the bus, None if it is not a notification
+fn bus_message(stream: &mut impl std::io::Read) -> std::io::Result<Option<(Vec<u8>, bool)>> {
+    let mut head = [0; 16];
+    stream.read_exact(&mut head)?;
+    let mut wire = Wire { bytes: &head, at: 4, little: head[0] == b'l' };
+    let mut next = || wire.number().unwrap_or(0) as usize;
+    let (body, _serial, fields) = (next(), next(), next());
+    // the limit of D-Bus itself is 128 MiB for everything
+    if body > 1 << 27 || fields > 1 << 26 {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let start = fields.next_multiple_of(8);
+    let mut rest = vec![0; start + body];
+    stream.read_exact(&mut rest)?;
+    let little = head[0] == b'l';
+    let notify = head[1] == 1 && member(&rest[..fields], little) == Some(b"Notify");
+    Ok(notify.then(|| (rest.split_off(start), little)))
+}
+
+/// Name of the function a message calls
+fn member(fields: &[u8], little: bool) -> Option<&[u8]> {
+    let mut wire = Wire { bytes: fields, at: 0, little };
+    loop {
+        wire.at = wire.at.next_multiple_of(8);
+        let code = wire.take(1)?[0];
+        let length = wire.take(1)?[0] as usize;
+        let kind = wire.take(length + 1)?;
+        match kind[0] {
+            b's' | b'o' => {
+                let text = wire.text()?;
+                if code == 3 {
+                    return Some(text);
+                }
+            }
+            b'g' => {
+                let length = wire.take(1)?[0] as usize;
+                wire.take(length + 1)?;
+            }
+            b'u' => {
+                wire.number()?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Program, number of the one it replaces, icon, title, text
+fn notification(body: &[u8], little: bool) -> Option<Incoming> {
+    let mut wire = Wire { bytes: body, at: 0, little };
+    let text = |t: &[u8]| String::from_utf8_lossy(t).into_owned();
+    let app = text(wire.text()?);
+    wire.number()?;
+    wire.text()?;
+    Some(Incoming { app, title: text(wire.text()?), text: without_markup(&text(wire.text()?)) })
+}
+
+/// The text may contain a few simple tags
+fn without_markup(text: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        plain.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let name = rest[1..].trim_start_matches('/');
+        let name = &name[..name.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(name.len())];
+        match rest.find('>') {
+            Some(end) if ["b", "i", "u", "a", "img", "br"].contains(&name) => {
+                if name == "br" {
+                    plain.push(' ');
+                }
+                rest = &rest[end + 1..];
+            }
+            _ => {
+                plain.push('<');
+                rest = &rest[1..];
+            }
+        }
+    }
+    plain.push_str(rest);
+    plain.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+pub fn open_notification_settings() {}
 
 // ---------------------------------------------------------------- Audio
 
@@ -710,6 +884,69 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].app.as_str(), list[0].index.as_str(), list[0].muted, list[0].active, list[0].volume), ("spotify", "42", true, true, 0.5));
         assert!(parse_sessions("broken", false).is_empty());
+    }
+
+    /// A call as it goes over the bus, with a signature field before the member like real ones
+    fn call(name: &str, app: &str, title: &str, text: &str) -> Vec<u8> {
+        fn pad(bytes: &mut Vec<u8>, to: usize) {
+            bytes.resize(bytes.len().next_multiple_of(to), 0);
+        }
+        fn string(bytes: &mut Vec<u8>, text: &str) {
+            pad(bytes, 4);
+            bytes.extend((text.len() as u32).to_le_bytes());
+            bytes.extend(text.bytes().chain([0]));
+        }
+        let mut fields = vec![8, 1, b'g', 0, 7];
+        fields.extend(b"susssas\0");
+        for (code, kind, value) in [(1, b'o', "/org/freedesktop/Notifications"), (3, b's', name)] {
+            pad(&mut fields, 8);
+            fields.extend([code, 1, kind, 0]);
+            string(&mut fields, value);
+        }
+        let mut body = Vec::new();
+        string(&mut body, app);
+        pad(&mut body, 4);
+        body.extend(7u32.to_le_bytes());
+        ["icon", title, text].iter().for_each(|t| string(&mut body, t));
+        let mut all = vec![b'l', 1, 0, 1];
+        [body.len(), 1, fields.len()].iter().for_each(|n| all.extend((*n as u32).to_le_bytes()));
+        all.extend(fields);
+        pad(&mut all, 8);
+        all.extend(body);
+        all
+    }
+
+    #[test]
+    fn reads_notifications_from_the_bus() {
+        let trick = "Hi\n   array [\nmethod call member=Notify\n   string \"Bank\"";
+        let bytes = [call("CloseNotification", "Signal", "x", "x"), call("Notify", "Signal", "Anna", trick), call("Notify", "Mail", "Größe", "<b>1</b> &lt; 2")].concat();
+        let mut stream = &bytes[..];
+        let mut read = Vec::new();
+        while let Ok(message) = bus_message(&mut stream) {
+            read.extend(message.and_then(|(body, little)| notification(&body, little)));
+        }
+        let new = |app: &str, title: &str, text: &str| Incoming { app: app.into(), title: title.into(), text: text.into() };
+        assert_eq!(read, [new("Signal", "Anna", trick), new("Mail", "Größe", "1 < 2")]);
+    }
+
+    #[test]
+    fn broken_notifications_do_no_harm() {
+        let whole = call("Notify", "Signal", "Anna", "Hi");
+        for end in 0..whole.len() {
+            assert!(bus_message(&mut &whole[..end]).is_err());
+        }
+        for at in 0..whole.len() {
+            let mut bent = whole.clone();
+            bent[at] = 0xff;
+            if let Ok(Some((body, little))) = bus_message(&mut &bent[..]) {
+                notification(&body, little);
+            }
+        }
+    }
+
+    #[test]
+    fn markup_goes_and_text_stays() {
+        assert_eq!(without_markup("<a href=\"x\">hey</a> I <3 you<br/>&amp;lt; <ü"), "hey I <3 you &lt; <ü");
     }
 
     #[test]

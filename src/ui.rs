@@ -3,6 +3,7 @@ use crate::config::{Action, Binding, Config, Detail, GAME, MUSIC, Only, PARTY, P
 use crate::engine::{self, Cable, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
+use crate::messages;
 use crate::overlay::{self, Content};
 use crate::platform;
 use crate::teamspeak::Link;
@@ -98,6 +99,8 @@ struct App {
     voice_at: Instant,
     /// None = not tried yet
     glass: Option<bool>,
+    /// Name of another program for messages, being typed
+    message_app: String,
     #[cfg(feature = "shots")]
     shots: usize,
 }
@@ -168,6 +171,7 @@ pub fn run() -> eframe::Result {
                 voice: VecDeque::new(),
                 voice_at: Instant::now(),
                 glass: None,
+                message_app: String::new(),
                 #[cfg(feature = "shots")]
                 shots: 0,
             }))
@@ -1564,6 +1568,50 @@ impl App {
             if let Some((a, b)) = swap {
                 c.overlay_items.swap(a, b);
             }
+        });
+        group(ui, tr("Messages over the game", "Nachrichten über dem Spiel"), |ui| {
+            let mut apps: Vec<String> = messages::KNOWN.iter().map(|(app, _)| app.to_string()).collect();
+            apps.extend(c.message_apps.iter().filter(|a| !messages::KNOWN.iter().any(|(k, _)| k == a)).cloned());
+            for app in apps {
+                let (name, mut on) = (messages::label(&app), c.message_apps.contains(&app));
+                row(ui, &name, "", |ui| {
+                    if switch(ui, &mut on, &name).changed() {
+                        c.set_messages(&app, on);
+                    }
+                });
+            }
+            row(ui, tr("Another program", "Anderes Programm"), tr("The name its notifications show", "Der Name, den seine Benachrichtigungen zeigen"), |ui| {
+                let add = ui.button(tr("Add", "Hinzufügen")).clicked();
+                let field = ui.add(egui::TextEdit::singleline(&mut self.message_app).desired_width(160.0));
+                if add || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    c.set_messages(&std::mem::take(&mut self.message_app), true);
+                }
+            });
+            line(ui);
+            let text = tr("Show the text", "Text anzeigen");
+            row(ui, text, tr("Off: only who writes", "Aus: nur, wer schreibt"), |ui| {
+                switch(ui, &mut c.message_text, text);
+            });
+            if s.live.messages_blocked && cfg!(windows) {
+                let detail = tr(
+                    "Allow desktop apps to access notifications in the Windows settings",
+                    "Erlaube Desktop-Apps in den Windows-Einstellungen den Zugriff auf Benachrichtigungen",
+                );
+                row(ui, tr("Windows blocks this", "Windows blockiert das"), detail, |ui| {
+                    if primary(ui, tr("Open settings", "Einstellungen öffnen")).clicked() {
+                        platform::open_notification_settings();
+                    }
+                });
+            } else if s.live.messages_blocked {
+                hint(ui, tr("Not possible: the program dbus-monitor or the session bus is missing", "Nicht möglich: Das Programm dbus-monitor oder der Sitzungsbus fehlt"));
+            }
+            hint(
+                ui,
+                tr(
+                    "Messages stay on this computer and are not saved. Others can see them when you share your screen or record.",
+                    "Nachrichten bleiben auf diesem Computer und werden nicht gespeichert. Andere sehen sie, wenn du deinen Bildschirm teilst oder aufnimmst.",
+                ),
+            );
         });
         group(ui, tr("Connect TeamSpeak", "TeamSpeak verbinden"), |ui| {
             let status = match &s.live.teamspeak {

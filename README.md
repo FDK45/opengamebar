@@ -42,6 +42,8 @@ Screenshots, recording, skip and pause are there as well. Everything can be swit
 
 **The overlay** says what just got quieter and why, whether you are muted, and in TeamSpeak also who is talking. It only shows up when something happens. Each part can be a full entry, one line or just an icon, and every game can have its own corner and size. Bind a key to “Arrange the overlay” and you move it right over the game with the mouse.
 
+It can also show who writes to you on WhatsApp, Signal, Telegram and others while you play. This is off until you pick the programs under Overlay. OpenGameBar then reads their notifications on your computer; it does not save or send them.
+
 ![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
 
 *Usually you see only one of these at a time.*
@@ -76,7 +78,7 @@ This is an early version. Get it from [Releases](https://github.com/FDK45/openga
 
 **Windows:** run `…-windows-x64-setup.exe`. It needs no administrator rights. The files are not signed yet, so Windows will probably warn you. If you would rather not install anything, the `.zip` runs from any folder.
 
-**Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak with its ClientQuery key. You also need `pactl`, `libxkbcommon-x11`, and `ffmpeg` for recording.
+**Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak with its ClientQuery key. You also need `pactl`, `libxkbcommon-x11`, `ffmpeg` for recording and `dbus-monitor` for messages over the game.
 
 **Noise filter on Windows:** the installer or a button in the app can set up [VB-CABLE](https://www.vb-cable.com). It is made by VB-Audio and is donationware, so please support them if you find it useful.
 

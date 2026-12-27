@@ -12,6 +12,7 @@ pub mod gsi;
 pub mod hearing;
 pub mod i18n;
 pub mod keys;
+pub mod messages;
 pub mod options;
 pub mod overlay;
 pub mod platform;

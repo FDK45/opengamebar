@@ -49,7 +49,7 @@ It can also show messages from WhatsApp, Signal, Telegram and others. This is of
 
 ![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
 
-*All entries at once, for the picture. In a game you usually see one.*
+*Several entries at once, for the picture. In a game you usually see one.*
 
 ### Voice
 

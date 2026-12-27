@@ -20,6 +20,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   public struct Spot { public int X, Y; }
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Spot p);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
 }
@@ -39,6 +40,11 @@ function Get-Overlay { [Win]::FindWindow([NullString]::Value, 'OpenGameBar Overl
 function Test-Shown($window) {
   $cloaked = 0; [void][Win]::DwmGetWindowAttribute($window, 14, [ref]$cloaked, 4)
   $window -ne [IntPtr]::Zero -and $cloaked -eq 0 -and [Win]::IsWindowVisible($window)
+}
+# Ctrl and a key, held as long as a finger does; SendKeys lets go at once and the app may miss it
+function Send-Shortcut($key) {
+  [Win]::keybd_event(0x11, 0, 0, 0); [Win]::keybd_event($key, 0, 0, 0); Start-Sleep -Milliseconds 120
+  [Win]::keybd_event($key, 0, 2, 0); [Win]::keybd_event(0x11, 0, 2, 0)
 }
 function Get-Picture($name) {
   $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -159,7 +165,7 @@ Test-That 'the overlay has no line at the top' { Test-Whole (Get-Overlay) }
 function Get-Menu { [Win]::FindWindow([NullString]::Value, 'OpenGameBar quick menu') }
 $game.Activate(); [Windows.Forms.Application]::DoEvents()
 & $ogb bind add Ctrl+F7 Menu | Out-Null; Start-Sleep 1
-[Windows.Forms.SendKeys]::SendWait('^{F7}')
+Send-Shortcut 0x76
 Test-That 'the shortcut opens the quick menu' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Menu) }
 Start-Sleep 1; Get-Picture 'menu' | Out-Null
 Test-That 'the quick menu has the keyboard' { [Windows.Forms.Application]::DoEvents(); [Win]::GetForegroundWindow() -eq (Get-Menu) }
@@ -172,7 +178,7 @@ Test-That 'and the game is in front again' { [Windows.Forms.Application]::DoEven
 function Get-Arranging { [Win]::FindWindow([NullString]::Value, 'OpenGameBar arranging') }
 function Move-Mouse($x, $y) { [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 60; [Windows.Forms.Application]::DoEvents() }
 & $ogb bind add Ctrl+F6 Arrange | Out-Null; Start-Sleep 1
-[Windows.Forms.SendKeys]::SendWait('^{F6}')
+Send-Shortcut 0x75
 Test-That 'the shortcut opens arranging' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Arranging) }
 Start-Sleep 1; Get-Picture 'arrange' | Out-Null
 $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds

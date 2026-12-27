@@ -1358,12 +1358,17 @@ impl Engine {
                 let music_playing = (config.party || self.music.paused_by_us) && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
                 self.music.notice(music_playing);
                 let kits_off = config.cs2_kits_off || config.party;
-                if (kits_off || !config.cs2_kits_saved.is_empty() || hooked != Some(false)) && kits_at.elapsed() > Duration::from_secs(5) {
+                if !kits_off && hooked != Some(false) && cs2_music::hook(false).is_ok() {
+                    hooked = Some(false);
+                }
+                if (kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
                     let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player), apps.iter().any(|a| a.app == "cs2"));
                     let result = result.and(cs2_music::hook(kits_off));
-                    hooked = Some(kits_off);
+                    if kits_off {
+                        hooked = Some(true);
+                    }
                     let unloaded = kits_off && result.is_ok() && cs2_music::loaded_at_start() == Some(false);
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();

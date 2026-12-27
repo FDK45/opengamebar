@@ -905,6 +905,31 @@ pub fn no_frame(title: &str) {
 
 // ---------------------------------------------------------------- System
 
+/// Numbers in the user's part of the registry. None: not set
+pub fn user_switches<const N: usize>(names: &[(&str, &str); N]) -> [Option<u32>; N] {
+    names.map(|(folder, name)| {
+        let (folder, name) = (HSTRING::from(folder), HSTRING::from(name));
+        let (mut value, mut size) = (0u32, 4u32);
+        let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, &folder, &name, RRF_RT_REG_DWORD, None, Some(&mut value as *mut u32 as *mut _), Some(&mut size)) };
+        found.is_ok().then_some(value)
+    })
+}
+
+pub fn set_user_switches<const N: usize>(names: &[(&str, &str); N], values: [Option<u32>; N]) -> Result<(), String> {
+    for ((folder, name), value) in names.iter().zip(values) {
+        let (folder, name) = (HSTRING::from(*folder), HSTRING::from(*name));
+        let result = match value {
+            Some(value) => unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &folder, &name, REG_DWORD.0, Some(&value as *const u32 as *const _), 4) },
+            None => match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &folder, &name) } {
+                ERROR_FILE_NOT_FOUND => ERROR_SUCCESS, // already gone
+                result => result,
+            },
+        };
+        result.ok().map_err(|e| e.message().to_string())?;
+    }
+    Ok(())
+}
+
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
 pub fn autostart() -> bool {

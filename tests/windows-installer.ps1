@@ -26,12 +26,22 @@ function Get-Target { if (Test-Path $link) { (New-Object -ComObject WScript.Shel
 function Get-Autostart { if (Test-Path $run) { (Get-Item $run).GetValue('OpenGameBar') } }
 function Get-App { Get-Process opengamebar -ErrorAction SilentlyContinue }
 
+# the switches of the Xbox Game Bar: controller button, recording, recording of games
+function Get-XboxBar {
+  $all = @(@('Software\Microsoft\GameBar', 'UseNexusForGameBarEnabled'), @('Software\Microsoft\Windows\CurrentVersion\GameDVR', 'AppCaptureEnabled'), @('System\GameConfigStore', 'GameDVR_Enabled'))
+  ($all | ForEach-Object { $key = Get-Item "HKCU:\$($_[0])" -ErrorAction SilentlyContinue; "$(if ($key) { $key.GetValue($_[1]) })" }) -join ','
+}
+New-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Force | Out-Null
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' AppCaptureEnabled 1
+$xbox = Get-XboxBar; "        Xbox Game Bar before: $xbox"
+
 Invoke-Quiet $Setup
 Test-That 'the programs are there' { (Test-Path "$app\opengamebar.exe") -and (& "$app\ogb.exe" version | ConvertFrom-Json).version -eq $version }
 Test-That 'the start menu opens them' { (Get-Target) -eq "$app\opengamebar.exe" }
 Test-That 'Windows lists the app' { (Get-ItemProperty $entry).DisplayVersion -eq $version }
 Test-That 'it does not start with Windows unasked' { -not (Get-Autostart) }
 Test-That 'a quiet installation opens nothing' { -not (Get-App) }
+Test-That 'and leaves the Xbox Game Bar alone' { (Get-XboxBar) -eq $xbox }
 
 & "$app\ogb.exe" set party on | Out-Null
 # software OpenGL, only there after the build for the tests
@@ -57,11 +67,16 @@ Test-That 'an update does not bring autostart back' { -not (Get-Autostart) }
 Set-ItemProperty $run OpenGameBar '"C:\old\opengamebar.exe" --tray'
 Invoke-Quiet $Setup
 Test-That 'autostart of another folder now uses the installed one' { (Get-Autostart) -eq "`"$app\opengamebar.exe`" --tray" }
+& "$app\ogb.exe" xbox-bar off | Out-Null
+Test-That 'the Xbox Game Bar is off when asked to' { (Get-XboxBar) -eq '0,0,0' }
+Invoke-Quiet $Setup
+Test-That 'and an update leaves it off' { (Get-XboxBar) -eq '0,0,0' }
 'mine' | Set-Content "$app\backup.old"; 'left' | Set-Content "$app\ogb.exe.old1"
 
 Start-Sleep 3
 Invoke-Quiet "$app\unins000.exe"
 Test-That 'removing quits the app' { -not (Get-App) }
+Test-That 'and the Xbox Game Bar is as it was before' { (Get-XboxBar) -eq $xbox }
 Test-That 'and removes programs, start menu, autostart and list entry' {
   -not (Test-Path "$app\opengamebar.exe") -and -not (Test-Path $link) -and -not (Get-Autostart) -and -not (Test-Path $entry)
 }

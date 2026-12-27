@@ -43,6 +43,14 @@ pub fn run_as_admin(_program: &std::path::Path, _arguments: &str) -> bool {
     false // only for the driver on Windows
 }
 
+pub fn user_switches<const N: usize>(_: &[(&str, &str); N]) -> [Option<u32>; N] {
+    [None; N]
+}
+
+pub fn set_user_switches<const N: usize>(_: &[(&str, &str); N], _: [Option<u32>; N]) -> Result<(), String> {
+    Err("only on Windows".into())
+}
+
 pub fn sound_devices() -> crate::cable::Devices {
     Default::default()
 }

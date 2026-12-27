@@ -34,6 +34,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
 | `ogb game list`, `ogb game add\|remove <process>` | Programs that count as a game |
 | `ogb connect-teamspeak` | Take over the ClientQuery key of TeamSpeak 3, to show who is talking. It is a secret: the command does not print it |
+| `ogb xbox-bar on\|off\|restore` | Windows: the Xbox Game Bar that comes with Windows. `off`: no recording, no controller button; Win+G still opens it. `restore` only acts if OpenGameBar has turned it off. Without a word it tells the state |
 | `ogb cable install\|remove` | Windows: set up or remove the virtual microphone for the noise filter. Windows asks the user for permission |
 | `ogb game report <process> <starting\|playing\|watching\|idle>` | Tell the running app what a game is doing; `starting` = alive, but the round has not begun; `watching` = out of the round, looking at the others |
 | `ogb overlay list` | Overlay parts, top to bottom |
@@ -43,7 +44,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb overlay place <process> anchor <corner> margin <n> scale <n> detail <icon\|short\|full\|own>` | Own place over one game; `general` instead of the values removes it. CS2 has one by default: top right, one line, above the kill feed |
 | `ogb messages list`, `ogb messages add\|remove <app>` | Messengers whose messages show over a game. They are private and others see them on a shared screen, so switch this on only when the user asks |
 | `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
-| `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same |
+| `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same. It also turns the Xbox Game Bar on again if OpenGameBar turned it off, which the next start does not do |
 | `ogb disconnect-cs2` | Removes that file again; uninstalling does this by itself |
 
 ### Settings
@@ -103,11 +104,11 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `auto_update` | on, off | Look for a new version on GitHub every six hours, never during a game |
 | `close_to_tray` | on, off | Windows: keep running when the window closes |
 | `bindings` | `ogb bind` | Shortcuts |
-| `voice_profile`, `cs2_kits_saved`, `tray_explained`, `cable_by_us`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
+| `voice_profile`, `cs2_kits_saved`, `xbox_bar_saved`, `tray_explained`, `cable_by_us`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
 Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`.
 
-Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
+Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (small symbols while the rules turn the music down or Party Mode is on: what and why; in words with `detail short`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
@@ -171,6 +172,7 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
 | `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
+| `src/xbox_bar.rs` | Turns the Xbox Game Bar off and on again |
 | `src/filter.rs`, `src/cable.rs` | Noise filter; the driver for its virtual microphone on Windows |
 | `src/voice.rs`, `src/effort.rs` | Hearing the voice; model that rates how loud it sounds |
 | `packaging/` | Installers for Windows and Linux; every release must have both |

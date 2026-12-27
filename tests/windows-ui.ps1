@@ -127,7 +127,7 @@ $send = {
   [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
 }
 function Send-Message($title, $text) { powershell.exe -NoProfile -Command $send -args $title, $text | Out-Host }
-foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Music', 'VoiceChat', 'Recording', 'Notices') { & $ogb overlay set $part off | Out-Null }
+foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Status', 'Music', 'VoiceChat', 'Recording', 'Notices') { & $ogb overlay set $part off | Out-Null }
 Send-Message 'Old' 'Sent before it was switched on'
 & $ogb messages add 'Windows PowerShell' | Out-Null
 $old = $false
@@ -152,7 +152,7 @@ if ($access -match '^refused') {
 }
 Test-That 'and goes by itself' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
 & $ogb messages remove 'Windows PowerShell' | Out-Null
-foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Music', 'VoiceChat', 'Recording', 'Notices') { & $ogb overlay set $part events | Out-Null }
+foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Status', 'Music', 'VoiceChat', 'Recording', 'Notices') { & $ogb overlay set $part events | Out-Null }
 
 # Windows must not have a row of pixels of its own at the top, it paints that white
 function Test-Whole($window) {

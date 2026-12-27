@@ -65,6 +65,14 @@ struct Editor {
     recording: bool,
 }
 
+/// What the settings know about the Xbox Game Bar of Windows
+#[derive(Default)]
+struct Xbox {
+    on: Option<bool>,
+    read: Option<Instant>,
+    error: Option<String>,
+}
+
 struct App {
     state: State,
     controls: Controls,
@@ -89,6 +97,7 @@ struct App {
     /// Name for the preset that is about to be saved
     preset_name: Option<String>,
     autostart: bool,
+    xbox: Xbox,
     visible: bool,
     /// Frames until the window is really hidden after a quiet start
     quiet: u8,
@@ -166,6 +175,7 @@ pub fn run() -> eframe::Result {
                 fonts_for: i18n::code(),
                 preset_name: None,
                 autostart: platform::autostart(),
+                xbox: Xbox::default(),
                 visible: !tray || !platform::TRAY,
                 quiet: if tray && platform::TRAY { 5 } else { 0 },
                 quitting: false,
@@ -1661,6 +1671,29 @@ impl App {
         );
     }
 
+    fn xbox_row(&mut self, ui: &mut Ui, c: &mut Config) {
+        let x = &mut self.xbox;
+        // also changed by `ogb` and in the Windows settings
+        if x.read.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+            (x.on, x.read) = (crate::xbox_bar::is_on(), Some(Instant::now()));
+        }
+        let Some(mut on) = x.on else { return };
+        line(ui);
+        let detail = tr(
+            "Off: it records nothing in the background and the controller button does not open it. Win+G still does",
+            "Aus: Sie nimmt nichts im Hintergrund auf, und die Controller-Taste öffnet sie nicht. Win+G öffnet sie weiterhin",
+        );
+        row(ui, tr("Xbox Game Bar of Windows", "Xbox Game Bar von Windows"), detail, |ui| {
+            if switch(ui, &mut on, "Xbox Game Bar").changed() {
+                x.error = crate::xbox_bar::set(on, &mut c.xbox_bar_saved).err();
+                x.read = None;
+            }
+        });
+        if let Some(error) = &x.error {
+            ui.label(format!("{}{error}", tr("That did not work: ", "Das hat nicht geklappt: ")));
+        }
+    }
+
     fn settings(&mut self, ui: &mut Ui, s: &mut Shared) {
         let c = &mut s.config;
         group(ui, "", |ui| {
@@ -1706,6 +1739,7 @@ impl App {
                     }
                 },
             );
+            self.xbox_row(ui, c);
             line(ui);
             row(ui, tr("Show in the start menu", "Im Startmenü anzeigen"), "", |ui| {
                 if switch(ui, &mut c.menu_entry, tr("Start menu", "Startmenü")).changed() {

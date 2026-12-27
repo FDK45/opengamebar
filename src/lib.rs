@@ -25,3 +25,4 @@ pub mod ui;
 pub mod update;
 pub mod voice;
 pub mod widgets;
+pub mod xbox_bar;

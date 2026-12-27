@@ -375,10 +375,13 @@ pub enum Part {
     Performance,
     Notices,
     Messages,
+    /// Whether the music is turned down right now, why, and in which mode
+    Status,
 }
 
 impl Part {
-    pub const ALL: [Part; 9] = [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::VoiceChat, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
+    pub const ALL: [Part; 10] =
+        [Part::Loud, Part::MicMuted, Part::Volume, Part::Status, Part::Music, Part::VoiceChat, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -391,6 +394,7 @@ impl Part {
             Part::Performance => tr("Performance", "Leistung"),
             Part::Notices => tr("Notices", "Hinweise"),
             Part::Messages => tr("Messages", "Nachrichten"),
+            Part::Status => tr("Status of the music", "Status der Musik"),
         }
     }
 
@@ -411,6 +415,10 @@ impl Part {
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
             Part::Messages => tr("From the messengers you choose below", "Von den Messengern, die du unten auswählst"),
+            Part::Status => tr(
+                "Small symbols: whether the music is turned down right now, why, and whether Party Mode is on. Always: also when it is normal",
+                "Kleine Symbole: ob die Musik gerade leiser ist, warum, und ob der Party-Modus an ist. Immer: auch wenn sie normal läuft",
+            ),
         }
     }
 
@@ -422,11 +430,11 @@ impl Part {
     /// Parts that only exist on an event
     /// Without a game in front it is just in the way
     pub fn only_in_game(self) -> bool {
-        matches!(self, Part::Music | Part::VoiceChat | Part::Performance | Part::Messages)
+        matches!(self, Part::Music | Part::VoiceChat | Part::Performance | Part::Messages | Part::Status)
     }
 
     pub fn has_always(self) -> bool {
-        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Performance)
+        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Performance | Part::Status)
     }
 }
 
@@ -524,6 +532,8 @@ pub struct Config {
     pub casual_rounds: bool,
     /// Music kit volumes as the user had them
     pub cs2_kits_saved: BTreeMap<String, String>,
+    /// How the Xbox Game Bar was set before OpenGameBar turned it off
+    pub xbox_bar_saved: crate::xbox_bar::Saved,
     /// Programs that count as a game (process names)
     pub games: Vec<String>,
     /// Detect games automatically
@@ -603,8 +613,9 @@ impl Default for Config {
                 Binding::new(0, 0x22, Action::VolumeDown, MUSIC, 10, true),
                 Binding::new(0, 0x23, Action::AutoMix, "", 5, true),
                 Binding::new(ALT, 0x47, Action::Menu, "", 5, false),
-                Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false),
-                Binding::new(ALT, 0x79, Action::Record, "", 5, false),
+                // free in the overlays of NVIDIA (Alt+F9, Alt+F10), AMD (Ctrl+Shift+...) and Steam (Ctrl+F11, Ctrl+F12)
+                Binding::new(CTRL, 0x78, Action::Screenshot, "", 5, false),
+                Binding::new(CTRL, 0x79, Action::Record, "", 5, false),
             ],
             voice: 0x56,
             voice_from_game: true,
@@ -625,6 +636,7 @@ impl Default for Config {
             cs2_kits_off: false,
             casual_rounds: false,
             cs2_kits_saved: BTreeMap::new(),
+            xbox_bar_saved: BTreeMap::new(),
             games: crate::games::ALL.iter().map(|g| g.process.into()).collect(),
             detect_games: true,
             not_games: Vec::new(),
@@ -649,7 +661,12 @@ impl Default for Config {
             overlay: true,
             overlay_only_in_game: true,
             overlay_items: Part::ALL
-                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events } })
+                .map(|part| Item {
+                    part,
+                    // it stays on screen for a whole round, so it is small
+                    detail: if part == Part::Status { Detail::Icon } else { Detail::Full },
+                    show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events },
+                })
                 .into(),
             overlay_anchor: 0,
             overlay_margin: 24.0,
@@ -807,6 +824,15 @@ impl Config {
         self.restore_seconds = self.restore_seconds.clamp(0.3, 5.0);
         // every part exactly once, also after an update with new ones
         let mut items: Vec<Item> = Vec::new();
+        // the state of the music came with 0.9.0: next to its volume, and off where that is off
+        let volume = self.overlay_items.iter().position(|i| i.part == Part::Volume);
+        if let Some(at) = volume.filter(|_| !self.overlay_items.iter().any(|i| i.part == Part::Status)) {
+            let mut status = Config::default().overlay_items.into_iter().find(|i| i.part == Part::Status).unwrap();
+            if self.overlay_items[at].show == Show::Off {
+                status.show = Show::Off;
+            }
+            self.overlay_items.insert(at + 1, status);
+        }
         for item in self.overlay_items.drain(..).chain(Config::default().overlay_items) {
             if !items.iter().any(|i| i.part == item.part) {
                 items.push(item);
@@ -856,7 +882,9 @@ impl Config {
         if let Some(look) = game.and_then(|g| self.overlay_games.get(g)).copied() {
             self.set_look(None, look);
             if let Some(detail) = look.detail {
-                self.overlay_items.iter_mut().for_each(|i| i.detail = detail);
+                // symbols stay symbols, they are not a shorter form of the other parts
+                let symbols = |i: &Item| i.part == Part::Status && i.detail == Detail::Icon;
+                self.overlay_items.iter_mut().filter(|i| !symbols(i)).for_each(|i| i.detail = detail);
             }
         }
         self
@@ -985,7 +1013,7 @@ impl Config {
                     discord["show"] = "Off".into();
                     before.extend([part("TeamSpeak"), discord]);
                 }
-                Some("Messages") | None => {}
+                Some("Messages" | "Status") | None => {}
                 Some(name) => before.push(part(name)),
             }
         }
@@ -1076,6 +1104,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_shortcuts_are_free_in_other_overlays_and_own_ones_stay() {
+        let keys = |c: &Config| c.bindings.iter().map(|b| (b.mods, b.key)).collect::<Vec<_>>();
+        // NVIDIA: Alt+F1, F7 to F10, F12, R, Z; Steam: F12, Ctrl+F11, Ctrl+F12; AMD: Alt+R, Alt+Z
+        let taken = [(ALT, 0x70), (ALT, 0x76), (ALT, 0x77), (ALT, 0x78), (ALT, 0x79), (ALT, 0x7B), (ALT, 0x52), (ALT, 0x5A), (0, 0x7B), (CTRL, 0x7A), (CTRL, 0x7B)];
+        assert!(keys(&Config::default()).iter().all(|k| !taken.contains(k)));
+        let old = Config { bindings: vec![Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false)], ..Config::default() };
+        let back = Config::from_json(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert_eq!(keys(&back), [(ALT, 0x78)], "an update does not move a key one is used to");
+    }
+
+    #[test]
+    fn the_state_of_the_music_does_not_appear_in_an_overlay_without_volume() {
+        for (show, expected) in [(Show::Events, Show::Events), (Show::Off, Show::Off)] {
+            let mut config = Config::default();
+            config.overlay_items.retain(|i| i.part != Part::Status);
+            config.overlay_items.reverse();
+            config.overlay_items.iter_mut().filter(|i| i.part == Part::Volume).for_each(|i| i.show = show);
+            config.clamp();
+            let at = config.overlay_items.iter().position(|i| i.part == Part::Volume).unwrap();
+            let status = &config.overlay_items[at + 1];
+            assert_eq!((status.part, status.show), (Part::Status, expected));
+        }
+    }
+
+    #[test]
     fn exact_combination_wins() {
         let list = vec![Binding::new(0, 0x77, Action::PlayPause, "", 5, false), Binding::new(CTRL, 0x77, Action::Next, "", 5, false)];
         assert_eq!(find(&list, 0x77, CTRL, true).unwrap().action, Action::Next);
@@ -1144,7 +1197,7 @@ mod tests {
         assert_eq!(config.clone().over(None), config);
         let cs2 = config.over(Some("cs2"));
         assert_eq!((cs2.overlay_anchor, cs2.overlay_margin, cs2.overlay_scale), (2, 10.0, 0.9));
-        assert!(cs2.overlay_items.iter().all(|i| i.detail == Detail::Short));
+        assert!(cs2.overlay_items.iter().all(|i| i.detail == if i.part == Part::Status { Detail::Icon } else { Detail::Short }));
         // a place chosen before games had their own stays, over CS2 too
         assert!(Config::from_json(r#"{"overlay_anchor": 3}"#).unwrap().overlay_games.is_empty());
         assert!(!Config::from_json("{}").unwrap().overlay_games.is_empty());
@@ -1326,7 +1379,7 @@ mod tests {
         // it saves only what it knows; the choice and the order survive that
         file.as_object_mut().unwrap().remove("overlay_parts");
         let back = Config::from_json(&file.to_string()).unwrap().overlay_items;
-        let without = |items: &[Item]| items.iter().filter(|i| i.part != Part::Messages).cloned().collect::<Vec<_>>();
+        let without = |items: &[Item]| items.iter().filter(|i| !matches!(i.part, Part::Messages | Part::Status)).cloned().collect::<Vec<_>>();
         assert_eq!(without(&back), without(&config.overlay_items));
     }
 
@@ -1339,8 +1392,8 @@ mod tests {
         };
         for (teamspeak, discord, show) in [("Always", "Off", Show::Always), ("Events", "Always", Show::Always), ("Off", "Off", Show::Off)] {
             let items = load(teamspeak, discord);
-            assert_eq!(items[1], Item { part: Part::VoiceChat, show, detail: Detail::Short });
-            assert_eq!((items[0].part, items[2].part, items.len()), (Part::Volume, Part::Loud, Part::ALL.len()));
+            assert_eq!(items[2], Item { part: Part::VoiceChat, show, detail: Detail::Short });
+            assert_eq!((items[0].part, items[3].part, items.len()), (Part::Volume, Part::Loud, Part::ALL.len()));
         }
     }
 

@@ -1,5 +1,5 @@
 //! ogb: change everything the app can change. Output is always JSON.
-use crate::config::{Action, Binding, Config, Detail, Item, MUSIC, Only, PARTY, Part, Preset, Rule, Shipped, Show, When, app_label, can_mute, conflict, file, voice_app};
+use crate::config::{Action, Binding, Config, Detail, Item, MUSIC, Only, PARTY, Part, Preset, Rule, Shipped, Show, When, app_label, conflict, file, voice_app};
 use crate::keys::{chord_name, parse_chord};
 use crate::options::{self, OPTIONS};
 use crate::{gsi, i18n, platform};
@@ -25,8 +25,10 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   game list
   game add|remove <process>         programs that count as a game (found automatically; remove = never)
   game report <process> <starting|playing|watching|idle>  tell the running app what a game is doing (repeat every 20 s)
+  game voice <process> <key|general>  the key held to talk in this game, if it is not the one for all games
+  dictation list|add <app>|remove <app>  programs the user dictates to; voice chats are muted meanwhile
   mute list                         voice chats muted while talking in game
-  mute add|remove <app>             discord, teamspeak, mumble, steam or any other
+  mute add|remove <app>             any program that uses the microphone
   overlay list
   overlay set <part> <off|events|always>
   overlay move <part> <position from 1>
@@ -220,14 +222,25 @@ fn game(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     match arguments {
         ["list"] => {}
         [verb @ ("add" | "remove"), name] => config.set_game(name, *verb == "add"),
+        ["voice", name, "general"] => {
+            config.game_voice.remove(&voice_app(name));
+        }
+        ["voice", name, key] => {
+            let (mods, key) = parse_chord(key)?;
+            if mods != 0 {
+                return Err("name one key without Ctrl, Alt or Shift".into());
+            }
+            config.game_voice.insert(voice_app(name), key);
+        }
         ["report", name, state @ ("starting" | "playing" | "watching" | "idle")] => {
             gsi::send(&config.gsi_token, name, state).map_err(|e| format!("the app did not accept the report; is it running? ({e})"))?;
             return Ok(json!({ "reported": state, "valid_seconds": 25 }));
         }
-        _ => return Err("use game list, add, remove or report <process> <starting|playing|watching|idle>".into()),
+        _ => return Err("use game list, add, remove, voice <process> <key|general> or report <process> <starting|playing|watching|idle>".into()),
     }
     config.clamp();
-    Ok(json!({ "games": config.games, "never": config.not_games }))
+    let keys: serde_json::Map<String, Value> = config.game_voice.iter().map(|(game, key)| (game.clone(), crate::keys::key_name(*key).into())).collect();
+    Ok(json!({ "games": config.games, "never": config.not_games, "own_voice_key": keys }))
 }
 
 fn overlay(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
@@ -283,7 +296,8 @@ fn overlay(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     Ok(json!(config.overlay_items))
 }
 
-fn check(config: &Config) -> Value {
+/// `has_teamspeak`: TeamSpeak 3 is set up on this computer
+fn check(config: &Config, has_teamspeak: bool) -> Value {
     let mut todo = Vec::new();
     let mut need = |who: &str, what: String| todo.push(json!({ "who": who, "what": what }));
     let cs2 = gsi::installed(&config.gsi_token);
@@ -296,9 +310,6 @@ fn check(config: &Config) -> Value {
     if (config.cs2_kits_off || config.party) && crate::cs2_music::loaded_at_start() == Some(false) {
         need("user", format!("to mute the CS2 music kits, add the launch option `{}` to CS2 in Steam and restart the game", crate::cs2_music::LAUNCH_OPTION));
     }
-    if config.voice_profile.is_none() {
-        need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (a few seconds of normal talking)".into());
-    }
     if config.noise_filter {
         need(
             "user",
@@ -308,9 +319,18 @@ fn check(config: &Config) -> Value {
             },
         );
     }
+    if config.mutes_any() && crate::games::voice_keys(config, None).0.is_empty() && config.game_voice.is_empty() {
+        need(
+            "user",
+            "voice chats are to be muted while the user talks in a game, but the key for that is unknown: `set voice <key>`, or `game voice <process> <key>` for one game".into(),
+        );
+    }
     let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::VoiceChat && i.show != Show::Off);
-    if config.overlay && teamspeak && config.teamspeak_key.is_empty() {
-        need("user", "to see in the overlay who is talking in TeamSpeak, click \"Find it for me\" in OpenGameBar > Overlay > Connect TeamSpeak, or run `connect-teamspeak`".into());
+    if config.overlay && teamspeak && config.teamspeak_key.is_empty() && has_teamspeak {
+        need(
+            "user",
+            "optional: to see in the overlay who is talking in TeamSpeak, click \"Find it for me\" in OpenGameBar > Voice > Connect TeamSpeak, or run `connect-teamspeak`".into(),
+        );
     }
     let hook = config.bindings.iter().any(|b| b.enabled && matches!(b.key, crate::config::VOLUME_DOWN | crate::config::VOLUME_UP));
     json!({
@@ -387,12 +407,22 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         ["mute", "list"] => Ok(mutes(config)),
         ["mute", verb @ ("add" | "remove"), app] => {
             let app = voice_app(app);
-            if !can_mute(&app) {
-                return Err(format!("\"{app}\" cannot be muted; name a voice chat such as discord"));
+            if !config.mutable(&app) {
+                return Err(format!("\"{app}\" is never muted; name the program of a voice chat, see `apps`"));
             }
             config.set_mute(&app, *verb == "add");
             config.clamp();
             Ok(mutes(config))
+        }
+        ["dictation", rest @ ..] => {
+            match rest {
+                ["list"] => {}
+                ["add", app] => config.dictation_apps.push(voice_app(app)),
+                ["remove", app] => config.dictation_apps.retain(|a| *a != voice_app(app)),
+                _ => return Err("use dictation list, dictation add <app> or dictation remove <app>".into()),
+            }
+            config.clamp();
+            Ok(json!({ "dictation_apps": config.dictation_apps }))
         }
         ["mute", ..] => Err("use mute list, mute add <app> or mute remove <app>".into()),
         ["overlay", rest @ ..] => overlay(config, rest),
@@ -460,7 +490,7 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             let told = |result: Result<(), String>| result.err().unwrap_or("ok".into());
             Ok(json!({ "volumes_restored": crate::engine::repair(), "cs2_music_kits": told(kits), "xbox_game_bar": told(xbox) }))
         }
-        ["check"] => Ok(check(config)),
+        ["check"] => Ok(check(config, crate::teamspeak::find_key().is_some())),
         ["apps"] => {
             platform::init_thread();
             let mut names: Vec<String> = platform::sessions(false).into_iter().map(|s| s.app).filter(|a| !a.is_empty()).collect();
@@ -565,7 +595,7 @@ mod tests {
         assert!(!c.voice_from_game, "a key that was set must count");
         assert_eq!((c.voice, c.overlay_scale), (5, 1.5));
         go(&mut c, &["reset", "voice"]).unwrap();
-        assert_eq!(c.voice, 0x56);
+        assert_eq!(c.voice, 0);
         assert!(go(&mut c, &["set", "voice"]).is_err());
         assert!(go(&mut c, &["nonsense"]).is_err());
         assert_eq!(go(&mut c, &["get"]).unwrap().as_object().unwrap().len(), OPTIONS.len());
@@ -601,6 +631,15 @@ mod tests {
         assert!(go(&mut c, &["rule", "remove", "0"]).is_err());
         go(&mut c, &["game", "add", "Dota2.exe"]).unwrap();
         assert_eq!(c.games, ["cs2", "dota2"]);
+        go(&mut c, &["game", "voice", "dota2", "X"]).unwrap();
+        assert_eq!(c.game_voice["dota2"], 0x58);
+        assert!(go(&mut c, &["game", "voice", "dota2", "Ctrl+X"]).is_err());
+        go(&mut c, &["game", "voice", "dota2", "general"]).unwrap();
+        assert!(c.game_voice.is_empty());
+        go(&mut c, &["dictation", "add", "Dragon.exe"]).unwrap();
+        assert_eq!(c.dictation_apps, ["dragon"]);
+        go(&mut c, &["dictation", "remove", "dragon"]).unwrap();
+        assert!(c.dictation_apps.is_empty());
         go(&mut c, &["game", "remove", "dota2"]).unwrap();
         assert_eq!((c.games.len(), c.not_games.join("")), (1, "dota2".into()));
     }
@@ -620,7 +659,11 @@ mod tests {
     fn check_names_next_steps() {
         let mut c = Config { gsi_token: "does-not-exist".into(), ..Config::default() };
         c.rules[0].enabled = true;
-        let text = check(&c).to_string();
-        assert!(text.contains("connect-cs2") && text.contains("calibrate") && text.contains("connect-teamspeak"));
+        let text = check(&c, true).to_string();
+        assert!(text.contains("connect-cs2") && text.contains("connect-teamspeak") && !text.contains("set voice"));
+        c.mute_all = true;
+        c.voice_from_game = false;
+        let text = check(&c, false).to_string();
+        assert!(text.contains("set voice") && !text.contains("connect-teamspeak"));
     }
 }

@@ -102,9 +102,9 @@ fn status(config: &Config, live: &Live, always: bool, detail: Detail) -> Vec<Row
     let why = live.music_reason.filter(|_| quieter || live.music_held).map(|when| match when {
         When::ITalk => (Icon::Voice, tr("You are talking", "Du sprichst")),
         When::Playing if live.situation.starting => (Icon::Round, tr("The round is about to start", "Die Runde beginnt gleich")),
-        When::Playing => (Icon::Round, tr("The round is on", "Runde läuft")),
+        When::Playing => (Icon::Round, tr("You are playing", "Du spielst")),
         When::Tight => (Icon::Tight, tr("It gets tight", "Es wird eng")),
-        When::Out => (Icon::Watching, tr("Not in a round", "Nicht in der Runde")),
+        When::Out => (Icon::Watching, tr("Not playing right now", "Gerade nicht am Spielen")),
         _ => (Icon::Person, tr("Someone is talking", "Jemand spricht")),
     });
     if why.is_none() && !live.party && !(always && there && live.music_heard) {
@@ -272,21 +272,29 @@ impl Content {
         let volume = AppVolume { app: config.music_player.clone(), volume: 0.45, muted: false };
         let text = if config.message_text { tr("Are you coming?", "Kommst du?").into() } else { String::new() };
         let message = config.message_apps.first().map(|app| (Message { app: app.clone(), from: "Ben".into(), text }, now));
+        // the chats the user chose, not somebody else's
+        let mut chosen: Vec<String> = config.mute_apps.iter().take(2).map(|a| app_label(a)).collect();
+        if chosen.is_empty() {
+            chosen.push(tr("Voice chat", "Voice-Chat").into());
+        }
+        let first = chosen[0].clone();
+        let named = !config.teamspeak_key.is_empty();
+        let key = if config.voice == 0 { String::new() } else { format!(" ({})", crate::keys::key_label(config.voice)) };
         let live = Live {
             alarm: 0.5,
-            muted_apps: vec!["Discord".into(), "TeamSpeak".into()],
-            mute_reason: format!("{} ({})", tr("You are talking in game", "Du sprichst im Spiel"), crate::keys::key_name(config.voice)),
+            muted_apps: chosen,
+            mute_reason: format!("{}{key}", tr("You are talking in game", "Du sprichst im Spiel")),
             apps: vec![volume.clone()],
             mixed: [(config.music_player.clone(), 1.0)].into(),
             music_heard: true,
             music_reason: Some(When::Playing),
-            mix_event: Some(((vec![volume], tr("The round is on", "Runde läuft")), now)),
+            mix_event: Some(((vec![volume], tr("You are playing", "Du spielst")), now)),
             track_event: Some((track.clone(), now)),
             track: Some(track),
             situation: crate::rules::Situation { in_game: true, ..Default::default() },
-            teamspeak: Link::Online(Status { talking: vec!["Anna".into()], ..Status::default() }),
-            chats: [("discord".to_string(), true)].into(),
-            mute_event: Some((Change { apps: vec!["Discord".into()], what: What::Mic, muted: true }, now)),
+            teamspeak: if named { Link::Online(Status { talking: vec!["Anna".into()], ..Status::default() }) } else { Link::NoKey },
+            heard_from: if named { Vec::new() } else { vec![config.mute_apps.first().cloned().unwrap_or_else(|| tr("Voice chat", "Voice-Chat").into())] },
+            mute_event: Some((Change { apps: vec![first], what: What::Mic, muted: true }, now)),
             recording: Some(now),
             perf: Usage { cpu: 38.0, ram: 52.0, gpu: Some(71.0) },
             toast: Some((tr("Screenshot saved", "Screenshot gespeichert").into(), now)),
@@ -1037,9 +1045,9 @@ mod tests {
     #[test]
     fn less_detail_keeps_what_matters() {
         crate::i18n::set("en");
-        let spotify = |muted| Row::Volume(AppVolume { app: "spotify".into(), volume: 0.32, muted }, "The round is on");
+        let spotify = |muted| Row::Volume(AppVolume { app: "spotify".into(), volume: 0.32, muted }, "You are playing");
         assert_eq!(shorten(spotify(false), Detail::Full), spotify(false));
-        assert_eq!(shorten(spotify(false), Detail::Short), Row::Line(Icon::Sound, DARK.accent, "Spotify 32 %".into(), "The round is on".into()));
+        assert_eq!(shorten(spotify(false), Detail::Short), Row::Line(Icon::Sound, DARK.accent, "Spotify 32 %".into(), "You are playing".into()));
         assert_eq!(shorten(spotify(false), Detail::Icon), Row::Icon(Icon::Sound, DARK.accent, "32 %".into()));
         assert_eq!(shorten(spotify(true), Detail::Icon), Row::Icon(Icon::Silent, DARK.warning, "muted".into()));
         let muted = Row::Text(Icon::Muted, DARK.warning, "Discord".into(), "why".into());
@@ -1180,7 +1188,7 @@ mod tests {
         live.music_heard = true;
         assert_eq!(line(&live, false), "", "started again by the user at its own volume");
         live.mixed = [(config.music_player.clone(), 1.0)].into();
-        assert_eq!(line(&live, false), "Music quieter|The round is on");
+        assert_eq!(line(&live, false), "Music quieter|You are playing");
         live.apps[0].muted = true;
         assert_eq!(line(&live, false), "", "nothing can be heard");
         live.apps[0].muted = false;
@@ -1197,7 +1205,7 @@ mod tests {
         assert_eq!((line(&live, false).as_str(), line(&live, true).as_str()), ("", "Music plays|"));
         live.apps.clear();
         (live.music_held, live.music_reason) = (true, Some(When::Playing));
-        assert_eq!(line(&live, false), "Music paused|The round is on", "some players then disappear from the mixer");
+        assert_eq!(line(&live, false), "Music paused|You are playing", "some players then disappear from the mixer");
 
         // symbols by default, and not twice while the volume is changing
         let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
@@ -1205,7 +1213,7 @@ mod tests {
         let volume = AppVolume { app: config.music_player.clone(), volume: 0.4, muted: false };
         live.music_held = false;
         (live.apps, live.music_heard) = (vec![volume.clone()], true);
-        live.mix_event = Some(((vec![volume], "The round is on"), Instant::now()));
+        live.mix_event = Some(((vec![volume], "You are playing"), Instant::now()));
         assert!(matches!(rows(&live)[..], [Row::Volume(..)]));
         // only the game changes: that says nothing about the music
         let game = AppVolume { app: "cs2".into(), volume: 0.3, muted: false };

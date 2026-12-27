@@ -196,6 +196,8 @@ pub enum Icon {
     Notice,
     /// speech bubble
     Message,
+    /// a gamepad
+    Games,
     /// a note and an arrow down
     Quieter,
     /// a person who can be heard
@@ -274,6 +276,7 @@ impl Icon {
                 Line(&[(12.0, 17.0), (12.0, 20.5)]),
                 Line(&[(4.5, 4.0), (19.5, 19.5)]),
             ],
+            Icon::Games => &[Box(2.5, 6.5, 19.0, 11.5), Line(&[(7.5, 9.8), (7.5, 14.8)]), Line(&[(5.0, 12.3), (10.0, 12.3)]), Disc(15.0, 13.8, 1.2), Disc(17.8, 10.8, 1.2)],
             Icon::Party => &[
                 Line(&[(12.0, 2.5), (12.0, 6.0)]),
                 Ring(12.0, 13.5, 7.5),

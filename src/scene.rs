@@ -17,6 +17,8 @@ pub struct Seen<'a> {
     pub others: bool,
     /// A pause in speech this long still counts as talking
     pub pause: Duration,
+    /// Games that can report the rounds themselves are set up to do so
+    pub connected: bool,
 }
 
 #[derive(Default)]
@@ -68,7 +70,7 @@ impl Scene {
             self.pause = if key { seen.pause } else { seen.pause.saturating_sub(Duration::from_millis(500)) };
         }
         let situation = Situation {
-            playing: games::playing(seen.front, last),
+            playing: games::playing(seen.front, last, seen.connected),
             out: last.is_some_and(|r| r.told.playing == Some(false)),
             tight: last.is_some_and(|r| r.told.tight),
             watching: last.is_some_and(|r| r.told.watching),
@@ -102,7 +104,7 @@ mod tests {
 
     impl Evening {
         fn new(preset: Preset) -> Self {
-            Evening { scene: Scene::default(), now: Instant::now(), seen: Seen { front: Some("cs2"), ..Seen::default() }, preset }
+            Evening { scene: Scene::default(), now: Instant::now(), seen: Seen { front: Some("cs2"), connected: true, ..Seen::default() }, preset }
         }
 
         fn cs2(&mut self, phase: &str, activity: &str, player: &str, health: u32) -> &mut Self {
@@ -177,7 +179,7 @@ mod tests {
             );
             let mut scene = Scene::default();
             scene.report(games::report(text.as_bytes(), "t").unwrap().settle(rules, true), Instant::now());
-            let now = scene.look(Seen { front: Some("cs2"), others, ..Seen::default() }, Instant::now()).0;
+            let now = scene.look(Seen { front: Some("cs2"), connected: true, others, ..Seen::default() }, Instant::now()).0;
             let music = mix(&Preset::Standard.rules(), &now).get(MUSIC).copied();
             (music.unwrap_or(100), crate::rules::full_music(music, &now))
         };
@@ -197,7 +199,7 @@ mod tests {
             );
             let mut scene = Scene::default();
             scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false, between), Instant::now());
-            let now = scene.look(Seen { front: Some("cs2"), ..Seen::default() }, Instant::now()).0;
+            let now = scene.look(Seen { front: Some("cs2"), connected: true, ..Seen::default() }, Instant::now()).0;
             let music = mix(&Preset::Standard.rules(), &now).get(MUSIC).copied();
             (music.unwrap_or(100), now.starting, crate::rules::full_music(music, &now))
         };
@@ -227,7 +229,7 @@ mod tests {
                 r#"{{"map":{{"phase":"{phase}"}},"round":{round},"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"{player}","activity":"playing","state":{{"health":{health}}}}}}}"#
             );
             scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false, true), now);
-            scene.look(Seen { front: Some("cs2"), others, ..Seen::default() }, now).0
+            scene.look(Seen { front: Some("cs2"), connected: true, others, ..Seen::default() }, now).0
         };
         let live = r#"{"phase":"live"}"#;
         let bomb = r#"{"phase":"live","bomb":"planted"}"#;
@@ -248,7 +250,7 @@ mod tests {
             assert_eq!(party(preset, &Situation { game: Some("cs2".into()), ..Situation::default() }), (100, 100), "on the desktop");
         }
         // not connected: nobody knows whether you are alive, so the game stays loud
-        let silent = Scene::default().look(Seen { front: Some("cs2"), ..Seen::default() }, now).0;
+        let silent = Scene::default().look(Seen { front: Some("cs2"), connected: true, ..Seen::default() }, now).0;
         assert_eq!(party(Preset::MusicFirst, &silent), (100, 100), "no report from the game");
         assert_eq!(party(Preset::FiftyFifty, &look("live", live, "me", 100, false)), (65, 65));
     }
@@ -358,6 +360,8 @@ mod tests {
         e.seen.front = None;
         assert_eq!(e.music().0, 100);
         e.seen.front = Some("cs2");
-        assert_eq!(e.music().0, 100, "CS2 not connected: nobody knows whether you are alive");
+        assert_eq!(e.music().0, 100, "CS2 will report by itself");
+        e.seen.connected = false;
+        assert_eq!(e.music().0, 40, "not connected: a game like any other");
     }
 }

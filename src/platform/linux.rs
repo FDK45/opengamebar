@@ -530,6 +530,11 @@ pub fn key_down(vk: u32) -> bool {
     x.down(&keymap(x), vk)
 }
 
+/// The character on this key; unknown here
+pub fn key_char(_: u32) -> Option<char> {
+    None
+}
+
 pub fn modifiers() -> u8 {
     let Some(x) = x() else { return 0 };
     let keys = keymap(x);

@@ -83,11 +83,11 @@ pub fn why(now: &Situation) -> &'static str {
     } else if now.starting {
         tr("The round is about to start", "Die Runde beginnt gleich")
     } else if now.playing {
-        tr("The round is on", "Runde läuft")
+        tr("You are playing", "Du spielst")
     } else if now.in_game && now.watching {
         tr("You are watching", "Du schaust zu")
     } else if now.in_game && now.out {
-        tr("Not in a round", "Nicht in der Runde")
+        tr("Not playing right now", "Gerade nicht am Spielen")
     } else {
         tr("Back to normal", "Wieder normal")
     }

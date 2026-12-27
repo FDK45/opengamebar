@@ -37,20 +37,21 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "music_watching",
         Kind::Switch,
-        "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this, such as Counter-Strike 2.",
+        "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this: Counter-Strike 2, or any game through `game report`.",
     ),
     opt(
         "music_between_rounds",
         Kind::Switch,
-        "Before a round begins (freeze time in Counter-Strike 2) the music keeps playing and gets quieter slowly, over about 12 seconds; once the round is decided it is back up, even if the user is still alive. Off: the round rules count as long as the user is alive.",
+        "Before a round begins, if the game reports it, the music keeps playing and gets quieter slowly, over about 12 seconds; once the round is decided it is back up, even if the user is still alive. Off: the round rules count as long as the user is alive.",
     ),
     opt("restore_seconds", Kind::Number(0.3, 5.0), "Seconds from the last word until everything is back at its normal volume. Also how long the fades between rounds take."),
     opt("music_watching_volume", Kind::Number(0.0, 1.0), "Volume of the music then, 1 = full. Volume shortcuts used while watching change this."),
     opt(
         "music_player",
         Kind::Text,
-        "Process name of the music player, e.g. `spotify` or `vlc`. The app name `music` in rules and shortcuts means this player; it can be paused if the system's media controls know it.",
+        "Process name of the music player, e.g. `spotify` or `vlc`, or `auto`: whichever known player runs. The app name `music` in rules and shortcuts means this player; it can be paused if the system's media controls know it.",
     ),
+    opt("music_player_auto", Kind::Special("Use `set music_player auto`, or name a player."), "The player was not chosen by the user and follows the one that runs."),
     opt(
         "rules",
         Kind::Special("Use `rule list`, `rule preset`, `rule add`, `rule remove`, `rule enable` and `rule disable`."),
@@ -64,11 +65,15 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "party",
         Kind::Switch,
-        "Party Mode: while music plays, `party_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the CS2 music kits.",
+        "Party Mode: while music plays, `party_rules` replace all other mix rules. The music comes first, the game steps back, and the music drops sharply when someone talks or it gets tight. Also mutes the music kits in Counter-Strike 2.",
     ),
     opt("party_rules", Kind::Special("Use the `rule` commands with `--party` in front, e.g. `rule --party preset FiftyFifty`."), "Mix rules of the Party Mode."),
     opt("own_presets", Kind::Special("Use `rule save <name>`, `rule preset <name>` and `rule forget <name>`."), "Mixes the user saved under a name."),
-    opt("casual_rounds", Kind::Switch, "Use the round rules in warmup, deathmatch and arms race too. Off: the music stays even there and only talking lowers it."),
+    opt(
+        "casual_rounds",
+        Kind::Switch,
+        "Use the round rules also where nothing is at stake, for example warmup and deathmatch. Off: the music stays even there and only talking lowers it.",
+    ),
     opt(
         "cs2_kits_off",
         Kind::Switch,
@@ -85,9 +90,9 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "games",
         Kind::Special("Use `game list`, `game add <process>` and `game remove <process>`."),
-        "Programs that count as a game. CS2 reports its state itself; for others, being in front counts as playing unless something reports with `game report`.",
+        "Programs that count as a game. Being in front counts as playing, unless the game (Counter-Strike 2, once connected) or a script (`game report`) reports its state.",
     ),
-    opt("voice", Kind::Key, "The key the player holds to talk in the game (their in-game bind). Needed for mute_apps."),
+    opt("voice", Kind::Key, "The key the player holds to talk in games. It counts as talking for the mix rules and mutes the chosen voice chats. Not set until the user names it."),
     opt(
         "mute_apps",
         Kind::Special("Use `mute list`, `mute add <app>` and `mute remove <app>`."),
@@ -96,7 +101,7 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "noise_filter",
         Kind::Switch,
-        "Remove fans, typing, blowing and whistling from the microphone. Windows needs a virtual audio cable such as VB-CABLE first, which the installer offers. Voice chats then have to use the microphone named CABLE Output (Windows) or OpenGameBar Microphone (Linux).",
+        "Remove fans, typing, blowing and whistling from the microphone. Windows needs a virtual microphone first: `cable install`. Every voice chat and game then has to use the microphone OpenGameBar Microphone; `check` tells its exact name.",
     ),
     opt("voice_from_game", Kind::Switch, "Read the in-game voice key from the settings of the game, if OpenGameBar knows how (CS2). Otherwise `voice` applies."),
     opt("microphone", Kind::Text, "Name of the real microphone, used by the noise filter and the loudness warning. Empty: the system default. Windows only."),
@@ -111,7 +116,12 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Keep the microphone closed in voice chats and open it only while the user talks. Applies to the chosen voice chats, or to all if none is chosen. The very first sound of a sentence can get lost.",
     ),
-    opt("mute_on_claude", Kind::Switch, "Mute the same voice chats also while the Claude app uses the microphone."),
+    opt(
+        "dictation_apps",
+        Kind::Special("Use `dictation list`, `dictation add <app>` and `dictation remove <app>`."),
+        "Programs the user dictates to. The same voice chats are muted while one of them uses the microphone.",
+    ),
+    opt("game_voice", Kind::Special("Use `game voice <process> <key|general>`."), "Games in which the user holds another key to talk."),
     opt("warn_loud", Kind::Switch, "Warn when the player talks too loudly for the room. Only possible after the user calibrated their voice in the app."),
     opt("loud_limit", Kind::Number(0.1, 1.8), "When to warn: 0 = normal voice, 1 = loud, 2 = very loud. Lower warns earlier."),
     opt("loud_night", Kind::Number(0.0, 1.0), "How much lower the limit is at night. 0 = the same all day."),
@@ -227,6 +237,14 @@ pub fn write(config: &mut Config, option: &Opt, text: &str) -> Result<(), String
         return Err("warn_loud needs a calibrated voice first. Ask the user to open OpenGameBar > Voice > Calibrate (a few seconds of normal talking).".into());
     }
     let mut all = serde_json::to_value(&*config).map_err(|e| e.to_string())?;
+    if option.key == "music_player" {
+        let auto = text.eq_ignore_ascii_case("auto");
+        all["music_player_auto"] = json!(auto);
+        if auto {
+            *config = serde_json::from_value(all).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+    }
     all[option.key] = value;
     *config = serde_json::from_value(all).map_err(|e| e.to_string())?;
     Ok(())

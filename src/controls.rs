@@ -16,9 +16,9 @@ pub fn music_status(live: &Live, player: &str) -> Option<String> {
     };
     let why = match live.music_reason? {
         When::ITalk => tr("you are talking", "du sprichst").into(),
-        When::Playing => tr("you are in a round", "du lebst in der Runde").into(),
+        When::Playing => tr("you are playing", "du spielst").into(),
         When::Tight => tr("it gets tight", "es wird eng").into(),
-        When::Out => tr("you are out", "du bist draußen").into(),
+        When::Out => tr("you are not playing right now", "du spielst gerade nicht").into(),
         _ => talking,
     };
     let what = format!("{} {}", app_label(player), tr("is quieter", "ist leiser"));

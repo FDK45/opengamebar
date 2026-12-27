@@ -68,12 +68,8 @@ struct Editor {
 /// What the settings know about the Xbox Game Bar of Windows
 #[derive(Default)]
 struct Xbox {
-    state: Option<crate::xbox_bar::State>,
+    on: Option<bool>,
     read: Option<Instant>,
-    processor: Option<String>,
-    /// Clicked once; the second click removes it
-    sure: Option<Instant>,
-    work: Option<std::thread::JoinHandle<Result<(), String>>>,
     error: Option<String>,
 }
 
@@ -129,7 +125,6 @@ const CONTENT: f32 = 760.0;
 pub fn run() -> eframe::Result {
     let config = Config::load();
     i18n::set(&config.language);
-    crate::xbox_bar::tidy();
     // the folder may have moved; tests and development leave the start menu alone
     if !cfg!(debug_assertions) && std::env::var_os("OPENGAMEBAR_DIR").is_none() {
         platform::set_menu_entry(config.menu_entry);
@@ -1676,80 +1671,24 @@ impl App {
         );
     }
 
-    /// The Xbox Game Bar of Windows: turn off, remove, bring back
-    fn xbox_rows(&mut self, ui: &mut Ui, c: &mut Config) {
-        use crate::xbox_bar::{State, bring_back, needed_by, remove, set};
+    fn xbox_row(&mut self, ui: &mut Ui, c: &mut Config) {
         let x = &mut self.xbox;
         // also changed by `ogb` and in the Windows settings
         if x.read.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
-            (x.state, x.read) = (crate::xbox_bar::state(), Some(Instant::now()));
+            (x.on, x.read) = (crate::xbox_bar::is_on(), Some(Instant::now()));
         }
-        let Some(now) = x.state.filter(|now| *now != State::Removed || c.xbox_bar_saved.contains_key("removed")) else { return };
-        let busy = x.work.as_ref().is_some_and(|w| !w.is_finished());
-        if !busy && let Some(work) = x.work.take() {
-            x.error = work.join().unwrap_or_else(|_| Err(String::new())).err();
-            x.read = None;
-        }
-        let start = |x: &mut Xbox, work: fn(&mut crate::xbox_bar::Saved) -> Result<(), String>| {
-            let state = self.state.clone();
-            (x.sure, x.error) = (None, None);
-            // takes seconds; the window and the mix go on meanwhile
-            x.work = Some(std::thread::spawn(move || {
-                platform::init_thread();
-                let mut saved = lock(&state).config.xbox_bar_saved.clone();
-                let result = work(&mut saved);
-                lock(&state).config.xbox_bar_saved = saved;
-                result
-            }));
-        };
-        let name = tr("Xbox Game Bar of Windows", "Xbox Game Bar von Windows");
+        let Some(mut on) = x.on else { return };
         line(ui);
-        if now == State::Removed {
-            row(ui, name, tr("Removed. Win+G does nothing", "Entfernt. Win+G tut nichts mehr"), |ui| {
-                if busy {
-                    ui.label(tr("One moment…", "Einen Moment …"));
-                } else if ui.button(tr("Bring back", "Zurückholen")).clicked() {
-                    start(x, |saved| {
-                        if !bring_back(saved)? {
-                            platform::open_store();
-                        }
-                        Ok(())
-                    });
-                }
-            });
-        } else {
-            let detail = tr(
-                "Off: it records nothing in the background and the controller button does not open it",
-                "Aus: Sie nimmt nichts im Hintergrund auf, und die Controller-Taste öffnet sie nicht",
-            );
-            row(ui, name, detail, |ui| {
-                let mut on = now == State::On;
-                if switch(ui, &mut on, "Xbox Game Bar").changed() && !busy {
-                    x.error = set(on, &mut c.xbox_bar_saved).err();
-                    x.read = None;
-                }
-            });
-            line(ui);
-            let detail = if needed_by(x.processor.get_or_insert_with(platform::processor)) {
-                tr(
-                    "This processor uses it to run games on its faster cores. Better keep it",
-                    "Dieser Prozessor nutzt sie, um Spiele auf die schnelleren Kerne zu legen. Besser behalten",
-                )
-            } else {
-                tr(
-                    "Win+G then no longer opens it. Its recordings, widgets and Xbox chat go with it. It can be brought back, if need be from the Microsoft Store",
-                    "Dann öffnet auch Win+G sie nicht mehr. Ihre Aufnahmefunktion, Widgets und der Xbox-Chat fallen weg. Sie lässt sich zurückholen, notfalls aus dem Microsoft Store",
-                )
-            };
-            row(ui, tr("Remove the Xbox Game Bar", "Xbox Game Bar entfernen"), detail, |ui| {
-                let sure = x.sure.is_some_and(|at| at.elapsed() < Duration::from_secs(6));
-                if busy {
-                    ui.label(tr("One moment…", "Einen Moment …"));
-                } else if ui.button(if sure { tr("Really remove it?", "Wirklich entfernen?") } else { tr("Remove", "Entfernen") }).clicked() {
-                    if sure { start(x, remove) } else { x.sure = Some(Instant::now()) }
-                }
-            });
-        }
+        let detail = tr(
+            "Off: it records nothing in the background and the controller button does not open it. Win+G still does",
+            "Aus: Sie nimmt nichts im Hintergrund auf, und die Controller-Taste öffnet sie nicht. Win+G öffnet sie weiterhin",
+        );
+        row(ui, tr("Xbox Game Bar of Windows", "Xbox Game Bar von Windows"), detail, |ui| {
+            if switch(ui, &mut on, "Xbox Game Bar").changed() {
+                x.error = crate::xbox_bar::set(on, &mut c.xbox_bar_saved).err();
+                x.read = None;
+            }
+        });
         if let Some(error) = &x.error {
             ui.label(format!("{}{error}", tr("That did not work: ", "Das hat nicht geklappt: ")));
         }
@@ -1800,7 +1739,7 @@ impl App {
                     }
                 },
             );
-            self.xbox_rows(ui, c);
+            self.xbox_row(ui, c);
             line(ui);
             row(ui, tr("Show in the start menu", "Im Startmenü anzeigen"), "", |ui| {
                 if switch(ui, &mut c.menu_entry, tr("Start menu", "Startmenü")).changed() {

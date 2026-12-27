@@ -168,8 +168,8 @@ ogb set mute_all off >/dev/null; ogb mute add discord >/dev/null; sleep 0.6
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1
 xdotool keydown v; sleep 0.5; xdotool keyup v; sleep 0.6; check "the user's own mute stays" True muted discord
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 0
-press alt+F9; check "screenshot" 1 sh -c "ls '$HOME'/Pictures/OpenGameBar/*.png 2>/dev/null | wc -l"
-press alt+F10; check "recording starts" 1 sh -c "ls '$HOME'/Videos/OpenGameBar/*.mp4 2>/dev/null | wc -l"; sleep 2; press alt+F10; sleep 1
+press ctrl+F9; check "screenshot" 1 sh -c "ls '$HOME'/Pictures/OpenGameBar/*.png 2>/dev/null | wc -l"
+press ctrl+F10; check "recording starts" 1 sh -c "ls '$HOME'/Videos/OpenGameBar/*.mp4 2>/dev/null | wc -l"; sleep 2; press ctrl+F10; sleep 1
 check "recording has video and audio" "audio video" sh -c "ffprobe -v error -show_entries stream=codec_type -of csv=p=0 '$HOME'/Videos/OpenGameBar/*.mp4 | sort | xargs"
 ;;
 crash)

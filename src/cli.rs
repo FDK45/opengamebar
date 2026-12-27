@@ -37,7 +37,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   messages list                     messengers whose messages show over a game (none by default)
   messages add|remove <app>         whatsapp, signal, telegram or any name as its notifications show it
   apps                              programs that have sound right now, for --app
-  xbox-bar [on|off|remove|restore]  Windows: the Xbox Game Bar that comes with Windows; restore = as before OpenGameBar
+  xbox-bar [on|off|restore]         Windows: the Xbox Game Bar that comes with Windows; restore = as before OpenGameBar
   cable install|remove              Windows: the virtual microphone for the noise filter (driver VB-CABLE); Windows asks the user
   connect-cs2                       write the official Game State Integration file for CS2
   connect-teamspeak                 take over the ClientQuery key of TeamSpeak 3, to show who is talking; never prints it
@@ -436,18 +436,10 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             match rest {
                 [] => {}
                 ["on"] => crate::xbox_bar::set(true, saved)?,
-                ["remove"] => {
-                    platform::init_thread();
-                    crate::xbox_bar::remove(saved)?
-                }
-                ["off"] => crate::xbox_bar::set(false, saved)?,
-                ["restore"] => {
-                    platform::init_thread();
-                    crate::xbox_bar::give_back(saved)?
-                }
-                _ => return Err("use xbox-bar alone or with on, off, remove or restore".into()),
+                ["restore"] => crate::xbox_bar::give_back(saved)?,
+                _ => return Err("use xbox-bar alone or with on, off or restore".into()),
             }
-            Ok(json!({ "xbox_game_bar": crate::xbox_bar::state().map(|s| format!("{s:?}").to_lowercase()) }))
+            Ok(json!({ "xbox_game_bar": crate::xbox_bar::is_on() }))
         }
         ["cable", ..] => Err("use cable install or cable remove".into()),
         ["connect-teamspeak"] => {

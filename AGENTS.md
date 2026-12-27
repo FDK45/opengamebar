@@ -34,7 +34,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
 | `ogb game list`, `ogb game add\|remove <process>` | Programs that count as a game |
 | `ogb connect-teamspeak` | Take over the ClientQuery key of TeamSpeak 3, to show who is talking. It is a secret: the command does not print it |
-| `ogb xbox-bar on\|off\|remove\|restore` | Windows: the Xbox Game Bar that comes with Windows. `off`: no recording, no controller button; Win+G still opens it. `remove`: uninstalled for this user, Win+G does nothing; ask first, its recordings, widgets and Xbox chat go with it. `restore` undoes what OpenGameBar did; if Windows no longer has the files, the bar must be installed from the Microsoft Store. Without a word it tells the state |
+| `ogb xbox-bar on\|off\|restore` | Windows: the Xbox Game Bar that comes with Windows. `off`: no recording, no controller button; Win+G still opens it. `restore` only acts if OpenGameBar has turned it off. Without a word it tells the state |
 | `ogb cable install\|remove` | Windows: set up or remove the virtual microphone for the noise filter. Windows asks the user for permission |
 | `ogb game report <process> <starting\|playing\|watching\|idle>` | Tell the running app what a game is doing; `starting` = alive, but the round has not begun; `watching` = out of the round, looking at the others |
 | `ogb overlay list` | Overlay parts, top to bottom |
@@ -44,7 +44,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb overlay place <process> anchor <corner> margin <n> scale <n> detail <icon\|short\|full\|own>` | Own place over one game; `general` instead of the values removes it. CS2 has one by default: top right, one line, above the kill feed |
 | `ogb messages list`, `ogb messages add\|remove <app>` | Messengers whose messages show over a game. They are private and others see them on a shared screen, so switch this on only when the user asks |
 | `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
-| `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same. It also brings back the Xbox Game Bar if OpenGameBar turned it off or removed it, which the next start does not do |
+| `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same. It also turns the Xbox Game Bar on again if OpenGameBar turned it off, which the next start does not do |
 | `ogb disconnect-cs2` | Removes that file again; uninstalling does this by itself |
 
 ### Settings
@@ -172,7 +172,7 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
 | `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
-| `src/xbox_bar.rs` | Turns off or removes the Xbox Game Bar, and undoes it |
+| `src/xbox_bar.rs` | Turns the Xbox Game Bar off and on again |
 | `src/filter.rs`, `src/cable.rs` | Noise filter; the driver for its virtual microphone on Windows |
 | `src/voice.rs`, `src/effort.rs` | Hearing the voice; model that rates how loud it sounds |
 | `packaging/` | Installers for Windows and Linux; every release must have both |

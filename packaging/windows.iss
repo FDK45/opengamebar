@@ -52,38 +52,6 @@ fr.Autostart=Démarrer avec Windows, discrètement près de l’horloge
 ru.Autostart=Запускать вместе с Windows, незаметно рядом с часами
 pl.Autostart=Uruchamiaj z Windows, dyskretnie obok zegara
 tr.Autostart=Windows ile başlat, saatin yanında sessizce
-en.XboxBar=Xbox Game Bar of Windows:
-en.XboxRemove=Remove it, so that Win+G no longer opens it (without its recording, widgets and Xbox chat; it can come back in the settings or from the Microsoft Store)
-en.XboxOff=Only turn off its recording and controller button
-en.XboxKeep=Leave it as it is
-de.XboxBar=Xbox Game Bar von Windows:
-de.XboxRemove=Entfernen, damit Win+G sie nicht mehr öffnet (ihre Aufnahme, Widgets und der Xbox-Chat fallen weg; zurück geht es in den Einstellungen oder über den Microsoft Store)
-de.XboxOff=Nur Aufnahme und Controller-Taste ausschalten
-de.XboxKeep=So lassen, wie sie ist
-es.XboxBar=Xbox Game Bar de Windows:
-es.XboxRemove=Quitarla, para que Win+G ya no la abra (sin su grabación, widgets ni chat de Xbox; se recupera en los ajustes o desde Microsoft Store)
-es.XboxOff=Desactivar solo la grabación y el botón del mando
-es.XboxKeep=Dejarla como está
-pt.XboxBar=Xbox Game Bar do Windows:
-pt.XboxRemove=Remover, para que Win+G não a abra mais (sem gravação, widgets e chat do Xbox; volta pelas configurações ou pela Microsoft Store)
-pt.XboxOff=Desligar só a gravação e o botão do controle
-pt.XboxKeep=Deixar como está
-fr.XboxBar=Xbox Game Bar de Windows :
-fr.XboxRemove=La supprimer, pour que Win+G ne l’ouvre plus (sans son enregistrement, ses widgets et le chat Xbox ; retour possible dans les réglages ou depuis le Microsoft Store)
-fr.XboxOff=Désactiver seulement l’enregistrement et le bouton de la manette
-fr.XboxKeep=La laisser telle quelle
-ru.XboxBar=Xbox Game Bar в Windows:
-ru.XboxRemove=Удалить, чтобы Win+G её больше не открывала (без записи, виджетов и чата Xbox; вернуть можно в настройках или из Microsoft Store)
-ru.XboxOff=Выключить только запись и кнопку геймпада
-ru.XboxKeep=Оставить как есть
-pl.XboxBar=Xbox Game Bar systemu Windows:
-pl.XboxRemove=Usuń, aby Win+G już go nie otwierało (bez nagrywania, widżetów i czatu Xbox; powrót w ustawieniach lub z Microsoft Store)
-pl.XboxOff=Wyłącz tylko nagrywanie i przycisk kontrolera
-pl.XboxKeep=Zostaw bez zmian
-tr.XboxBar=Windows'un Xbox Game Bar'ı:
-tr.XboxRemove=Kaldır, böylece Win+G artık onu açmaz (kaydı, widget'ları ve Xbox sohbeti de gider; ayarlardan veya Microsoft Store'dan geri gelir)
-tr.XboxOff=Yalnızca kaydı ve oyun kolu düğmesini kapat
-tr.XboxKeep=Olduğu gibi bırak
 en.Filter=Noise filter for the microphone (optional):
 de.Filter=Rauschfilter für das Mikrofon (freiwillig):
 es.Filter=Filtro de ruido para el micrófono (opcional):
@@ -136,10 +104,6 @@ tr.DeleteSettings=Ayarların, kısayolların ve kuralların da silinsin mi?
 [Tasks]
 Name: autostart; Description: "{cm:Autostart}"; Flags: unchecked
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
-; see CurPageChanged for when the last one is chosen
-Name: xboxremove; Description: "{cm:XboxRemove}"; GroupDescription: "{cm:XboxBar}"; Check: MayAskXboxBar; Flags: exclusive
-Name: xboxoff; Description: "{cm:XboxOff}"; GroupDescription: "{cm:XboxBar}"; Check: MayAskXboxBar; Flags: exclusive unchecked
-Name: xboxkeep; Description: "{cm:XboxKeep}"; GroupDescription: "{cm:XboxBar}"; Check: MayAskXboxBar; Flags: exclusive unchecked
 Name: cable; Description: "{cm:Cable}"; GroupDescription: "{cm:Filter}"; Flags: unchecked; Check: CableIsMissing
 
 [Files]
@@ -161,9 +125,6 @@ Name: "{userdesktop}\OpenGameBar"; Filename: "{app}\opengamebar.exe"; WorkingDir
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OpenGameBar"; ValueData: """{app}\opengamebar.exe"" --tray"; Tasks: autostart
 
 [Run]
-; the app remembers how it was
-Filename: "{app}\ogb.exe"; Parameters: "xbox-bar remove"; Flags: runhidden waituntilterminated; Tasks: xboxremove
-Filename: "{app}\ogb.exe"; Parameters: "xbox-bar off"; Flags: runhidden waituntilterminated; Tasks: xboxoff
 ; without a window; Windows asks for permission and names VB-Audio's setup
 Filename: "{app}\ogb.exe"; Parameters: "cable install"; Flags: runhidden waituntilterminated; Tasks: cable
 Filename: "{app}\opengamebar.exe"; Description: "{cm:LaunchProgram,OpenGameBar}"; Flags: nowait postinstall skipifsilent
@@ -191,7 +152,6 @@ const
   RUN_KEY = 'Software\Microsoft\Windows\CurrentVersion\Run';
 var
   WasRunning: Boolean;
-  XboxBarAsked: Boolean;
 
 function IsUsed(Folder: String): Boolean;
 begin
@@ -228,49 +188,6 @@ begin
     if IsUsed(Folder) then
       Result := Folder;
   except
-  end;
-end;
-
-function XboxBarIsThere: Boolean;
-var
-  Names: TArrayOfString;
-  I: Integer;
-begin
-  Result := False;
-  if RegGetSubkeyNames(HKCU, 'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages', Names) then
-    for I := 0 to GetArrayLength(Names) - 1 do
-      if Pos('microsoft.xboxgamingoverlay_', Lowercase(Names[I])) = 1 then
-        Result := True;
-end;
-
-{ One of them is chosen beforehand, so a quiet installation or update leaves them out unless named. }
-function MayAskXboxBar: Boolean;
-begin
-  if WizardSilent then
-    Result := Pos('xbox', Lowercase(ExpandConstant('{param:TASKS}'))) > 0
-  else
-    Result := XboxBarIsThere;
-end;
-
-{ An update does not ask to change what was decided before. The Ryzen 9 with 3D cache has two
-  kinds of cores, and its driver learns from the bar what a game is. }
-function BetterKeepXboxBar: Boolean;
-var
-  Processor: String;
-begin
-  Result := RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0F6D3B-5C0E-4E52-9A2D-0C1F4E7B8A35}_is1');
-  if RegQueryStringValue(HKLM, 'HARDWARE\DESCRIPTION\System\CentralProcessor\0', 'ProcessorNameString', Processor) then
-    if (Pos('Ryzen 9', Processor) > 0) and (Pos('X3D', Processor) > 0) then
-      Result := True;
-end;
-
-procedure CurPageChanged(Page: Integer);
-begin
-  if (Page = wpSelectTasks) and not XboxBarAsked then
-  begin
-    XboxBarAsked := True;
-    if BetterKeepXboxBar and MayAskXboxBar then
-      WizardSelectTasks('xboxkeep');
   end;
 end;
 

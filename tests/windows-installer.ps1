@@ -35,30 +35,6 @@ New-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Force | Out-
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' AppCaptureEnabled 1
 $xbox = Get-XboxBar; "        Xbox Game Bar before: $xbox"
 
-# the choice for the Xbox Game Bar, which the runner does not have: an entry as if it were there
-$fake = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\Microsoft.XboxGamingOverlay_1.0.0.0_x64__8wekyb3d8bbwe'
-New-Item $fake -Force | Out-Null
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
-New-Item -ItemType Directory pictures -Force | Out-Null
-foreach ($language in 'de', 'en') {
-  $wizard = Start-Process $Setup -ArgumentList '/SP-', "/LANG=$language" -PassThru
-  $window = $null
-  foreach ($i in 1..100) { $window = Get-Process | Where-Object { $_.ProcessName -like '*-setup.tmp' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($window) { break }; Start-Sleep -Milliseconds 100 }
-  foreach ($page in 1..2) {
-    Start-Sleep 1
-    $null = [Win.Api]::SetForegroundWindow($window.MainWindowHandle)
-    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $picture = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
-    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
-    $picture.Save("$PWD\pictures\setup-$language-$page.png")
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-  }
-  $window | Stop-Process -Force; $wizard | Stop-Process -Force -ErrorAction SilentlyContinue
-}
-Remove-Item $fake -Recurse
-Test-That 'looking at the setup installs nothing' { -not (Test-Path "$app\opengamebar.exe") }
-
 Invoke-Quiet $Setup
 Test-That 'the programs are there' { (Test-Path "$app\opengamebar.exe") -and (& "$app\ogb.exe" version | ConvertFrom-Json).version -eq $version }
 Test-That 'the start menu opens them' { (Get-Target) -eq "$app\opengamebar.exe" }
@@ -91,42 +67,16 @@ Test-That 'an update does not bring autostart back' { -not (Get-Autostart) }
 Set-ItemProperty $run OpenGameBar '"C:\old\opengamebar.exe" --tray'
 Invoke-Quiet $Setup
 Test-That 'autostart of another folder now uses the installed one' { (Get-Autostart) -eq "`"$app\opengamebar.exe`" --tray" }
-Invoke-Quiet $Setup @('/TASKS=xboxoff')
+& "$app\ogb.exe" xbox-bar off | Out-Null
 Test-That 'the Xbox Game Bar is off when asked to' { (Get-XboxBar) -eq '0,0,0' }
 Invoke-Quiet $Setup
 Test-That 'and an update leaves it off' { (Get-XboxBar) -eq '0,0,0' }
-# the runner has no Xbox Game Bar: here only that Win+G leads nowhere, and below another package
-$links = 'ms-gamebar', 'ms-gamebarservices', 'ms-gamingoverlay' | ForEach-Object { "HKCU:\Software\Classes\$_" }
-"        Xbox Game Bar: $((& "$app\ogb.exe" xbox-bar) -join '')"
-Invoke-Quiet $Setup @('/TASKS=xboxremove')
-Test-That 'without the Xbox Game Bar Win+G does not ask for an app' { @($links | Where-Object { (Get-Item "$_\shell\open\command" -ErrorAction SilentlyContinue).GetValue('') -match 'systray' }).Count -eq 3 }
 'mine' | Set-Content "$app\backup.old"; 'left' | Set-Content "$app\ogb.exe.old1"
 
 Start-Sleep 3
 Invoke-Quiet "$app\unins000.exe"
 Test-That 'removing quits the app' { -not (Get-App) }
-Test-That 'and the Xbox Game Bar is as it was before' { (Get-XboxBar) -eq $xbox -and -not (Test-Path $links[0]) -and -not (Test-Path $links[2]) }
-
-# removing a package of this user, with an empty one made here
-$package = Join-Path ([IO.Path]::GetTempPath()) "ogb package $PID"; New-Item -ItemType Directory $package | Out-Null
-Copy-Item "$PSScriptRoot/../docs/menu.png" "$package\logo.png"
-Copy-Item "$env:SystemRoot\System32\systray.exe" "$package\app.exe"
-@'
-<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
-  <Identity Name="OpenGameBar.Test" Publisher="CN=Test" Version="1.0.0.0" ProcessorArchitecture="x64" />
-  <Properties><DisplayName>Test</DisplayName><PublisherDisplayName>Test</PublisherDisplayName><Logo>logo.png</Logo></Properties>
-  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
-  <Resources><Resource Language="en-us" /></Resources>
-  <Applications><Application Id="App" Executable="app.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Test" Description="Test" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" /></Application></Applications>
-  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
-</Package>
-'@ | Set-Content "$package\AppxManifest.xml" -Encoding utf8
-reg.exe add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f | Out-Null
-$env:OPENGAMEBAR_TEST_PACKAGE = "$(powershell.exe -NoProfile -Command "Add-AppxPackage -Register '$package\AppxManifest.xml'; (Get-AppxPackage OpenGameBar.Test).PackageFamilyName")".Trim()
-$removed = cargo test --locked --lib windows_removes_a_package -- --ignored 2>&1 | Out-String
-Test-That 'Windows lets the app remove a package' { $removed -match '1 passed' }
-if ($removed -notmatch '1 passed') { "package: $env:OPENGAMEBAR_TEST_PACKAGE"; $removed }
+Test-That 'and the Xbox Game Bar is as it was before' { (Get-XboxBar) -eq $xbox }
 Test-That 'and removes programs, start menu, autostart and list entry' {
   -not (Test-Path "$app\opengamebar.exe") -and -not (Test-Path $link) -and -not (Get-Autostart) -and -not (Test-Path $entry)
 }

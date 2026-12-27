@@ -613,8 +613,9 @@ impl Default for Config {
                 Binding::new(0, 0x22, Action::VolumeDown, MUSIC, 10, true),
                 Binding::new(0, 0x23, Action::AutoMix, "", 5, true),
                 Binding::new(ALT, 0x47, Action::Menu, "", 5, false),
-                Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false),
-                Binding::new(ALT, 0x79, Action::Record, "", 5, false),
+                // free in the overlays of NVIDIA (Alt+F9, Alt+F10), AMD (Ctrl+Shift+...) and Steam (Ctrl+F11, Ctrl+F12)
+                Binding::new(CTRL, 0x78, Action::Screenshot, "", 5, false),
+                Binding::new(CTRL, 0x79, Action::Record, "", 5, false),
             ],
             voice: 0x56,
             voice_from_game: true,
@@ -1099,6 +1100,17 @@ pub fn app_label(app: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_shortcuts_are_free_in_other_overlays_and_own_ones_stay() {
+        let keys = |c: &Config| c.bindings.iter().map(|b| (b.mods, b.key)).collect::<Vec<_>>();
+        // NVIDIA: Alt+F1, F7 to F10, F12, R, Z; Steam: F12, Ctrl+F11, Ctrl+F12; AMD: Alt+R, Alt+Z
+        let taken = [(ALT, 0x70), (ALT, 0x76), (ALT, 0x77), (ALT, 0x78), (ALT, 0x79), (ALT, 0x7B), (ALT, 0x52), (ALT, 0x5A), (0, 0x7B), (CTRL, 0x7A), (CTRL, 0x7B)];
+        assert!(keys(&Config::default()).iter().all(|k| !taken.contains(k)));
+        let old = Config { bindings: vec![Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false)], ..Config::default() };
+        let back = Config::from_json(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert_eq!(keys(&back), [(ALT, 0x78)], "an update does not move a key one is used to");
+    }
 
     #[test]
     fn the_state_of_the_music_does_not_appear_in_an_overlay_without_volume() {

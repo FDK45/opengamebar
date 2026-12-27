@@ -359,6 +359,7 @@
  "That was too loud": "刚才太大声",
  "The background service stopped. Please restart OpenGameBar.": "后台服务已停止，请重启 OpenGameBar。",
  "The bars are your voice, red ones are above the line. Drag the line, or talk and then tell the app how it was.": "条形表示你的声音，红色的超过了线。拖动这条线，或者说几句话再告诉应用感觉如何。",
+ "The driver is there, but Windows does not show it. Restart the PC, or turn on “CABLE Output” in the Windows sound settings": "驱动已安装，但 Windows 没有显示它。请重启电脑，或在 Windows 声音设置中启用“CABLE Output”",
  "The driver was not installed": "驱动未安装成功",
  "The driver was not removed": "驱动未能移除",
  "The file is not the one I know. Please use the website": "文件与预期不符，请从网站下载",

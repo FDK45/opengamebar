@@ -359,6 +359,7 @@
  "That was too loud": "C’était trop fort",
  "The background service stopped. Please restart OpenGameBar.": "Le service d’arrière-plan s’est arrêté. Redémarre OpenGameBar.",
  "The bars are your voice, red ones are above the line. Drag the line, or talk and then tell the app how it was.": "Les barres sont ta voix, les rouges dépassent la ligne. Déplace la ligne, ou parle puis dis à l’appli comment c’était.",
+ "The driver is there, but Windows does not show it. Restart the PC, or turn on “CABLE Output” in the Windows sound settings": "Le pilote est là, mais Windows ne l’affiche pas. Redémarre le PC ou active « CABLE Output » dans les paramètres de son de Windows",
  "The driver was not installed": "Le pilote n’a pas été installé",
  "The driver was not removed": "Le pilote n’a pas été supprimé",
  "The file is not the one I know. Please use the website": "Le fichier n’est pas celui attendu. Passe par le site",

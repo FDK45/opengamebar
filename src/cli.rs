@@ -413,9 +413,20 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 config.cable_by_us |= done != crate::cable::Installed::Before;
                 restart = done == crate::cable::Installed::AfterRestart;
             } else {
-                restart = !crate::cable::remove()?;
-                config.cable_by_us = restart;
-                config.noise_filter = false;
+                // Windows only lets go of a device that nobody uses, so the app has to stop first
+                let filtered = std::mem::replace(&mut config.noise_filter, false);
+                let save = |config: &Config| config.save().map_err(|e| e.to_string());
+                if filtered && platform::is_running() {
+                    save(config)?;
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+                let gone = crate::cable::remove();
+                if gone.is_err() && filtered {
+                    config.noise_filter = true;
+                    save(config)?;
+                }
+                restart = !gone?;
+                config.cable_by_us &= restart;
             }
             Ok(json!({ "microphone": crate::filter::virtual_microphone(), "restart_needed": restart }))
         }

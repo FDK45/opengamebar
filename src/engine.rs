@@ -1033,6 +1033,7 @@ fn watch_teamspeak(state: State) {
 
 pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
     platform::init_thread();
+    crate::cable::forget_if_gone(&state);
     let token = lock(&state).config.gsi_token.clone();
     let gsi_sender = sender.clone();
     let port_busy = gsi::serve(token.clone(), move |report| {

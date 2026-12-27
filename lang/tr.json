@@ -359,6 +359,7 @@
  "That was too loud": "Bu fazla yüksekti",
  "The background service stopped. Please restart OpenGameBar.": "Arka plan hizmeti durdu. Lütfen OpenGameBar'ı yeniden başlat.",
  "The bars are your voice, red ones are above the line. Drag the line, or talk and then tell the app how it was.": "Çubuklar senin sesin, kırmızılar çizginin üstünde. Çizgiyi sürükle ya da konuş ve sonra uygulamaya nasıl olduğunu söyle.",
+ "The driver is there, but Windows does not show it. Restart the PC, or turn on “CABLE Output” in the Windows sound settings": "Sürücü var ama Windows göstermiyor. Bilgisayarı yeniden başlat veya Windows ses ayarlarında “CABLE Output” cihazını aç",
  "The driver was not installed": "Sürücü kurulmadı",
  "The driver was not removed": "Sürücü kaldırılmadı",
  "The file is not the one I know. Please use the website": "Bu, bildiğim dosya değil. Lütfen web sitesini kullan",

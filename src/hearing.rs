@@ -12,7 +12,7 @@ pub struct Voices(BTreeMap<String, Hold>);
 
 impl Voices {
     /// `chats`: programs in a call, `sounding`: programs that make a sound right now.
-    /// The ping of a message is no voice, neither outside a call nor within one.
+    /// Outside a call every sound is a notification, within one a single short sound still is.
     pub fn update(&mut self, now: Instant, chats: &BTreeMap<String, bool>, sounding: &BTreeSet<String>) -> Vec<String> {
         self.0.retain(|app, _| chats.contains_key(app));
         // short pauses between words must not make it flicker

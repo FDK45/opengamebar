@@ -96,11 +96,21 @@ pub fn install() -> Result<Installed, String> {
     if filter::virtual_microphone().is_some() {
         return Ok(Installed::Before);
     }
+    let before = present();
     if !setup("-i -h")? {
         return Err(tr("The driver was not installed", "Der Treiber wurde nicht installiert").into());
     }
-    if !devices(true) {
-        return Ok(Installed::AfterRestart);
+    match (devices(true), before) {
+        (true, false) => {}
+        (true, true) => return Ok(Installed::Before),
+        (false, false) => return Ok(Installed::AfterRestart),
+        (false, true) => {
+            let text = tr(
+                "The driver is there, but Windows does not show it. Restart the PC, or turn on “CABLE Output” in the Windows sound settings",
+                "Der Treiber ist da, aber Windows zeigt ihn nicht. Starte den PC neu oder schalte „CABLE Output“ in den Windows-Soundeinstellungen ein",
+            );
+            return Err(text.into());
+        }
     }
     name_devices();
     Ok(Installed::Now)
@@ -128,6 +138,14 @@ pub fn remove() -> Result<bool, String> {
     Ok(devices(false))
 }
 
+/// On start: whoever removed the driver without us may set up their own later, and that is not ours.
+pub fn forget_if_gone(state: &State) {
+    let ours = lock(state).config.cable_by_us;
+    if ours && !present() {
+        lock(state).config.cable_by_us = false;
+    }
+}
+
 /// In the background; the state tells how it goes. The caller may hold the lock.
 pub fn start(state: &State, install_it: bool) {
     let state = state.clone();
@@ -142,7 +160,7 @@ pub fn start(state: &State, install_it: bool) {
 fn set_up(state: &State) -> Result<Cable, String> {
     let before = lock(state).config.cable_by_us;
     // noted first: the setup goes on even if the app is closed meanwhile
-    lock(state).config.cable_by_us = before || filter::virtual_microphone().is_none();
+    lock(state).config.cable_by_us = before || !present();
     let done = install();
     if matches!(done, Err(_) | Ok(Installed::Before)) {
         lock(state).config.cable_by_us = before;
@@ -161,7 +179,7 @@ fn take_away(state: &State) -> Result<Cable, String> {
     }
     match remove() {
         Ok(gone) => {
-            lock(state).config.cable_by_us = !gone;
+            lock(state).config.cable_by_us &= !gone;
             Ok(if gone { Cable::Idle } else { Cable::Restart })
         }
         Err(error) => {

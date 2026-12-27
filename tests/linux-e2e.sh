@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages)
+PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages gallery)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -168,9 +168,9 @@ ogb set mute_all off >/dev/null; ogb mute add discord >/dev/null; sleep 0.6
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 1
 xdotool keydown v; sleep 0.5; xdotool keyup v; sleep 0.6; check "the user's own mute stays" True muted discord
 pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 0
-press ctrl+F9; check "screenshot" 1 sh -c "ls '$HOME'/Pictures/OpenGameBar/*.png 2>/dev/null | wc -l"
-press ctrl+F10; check "recording starts" 1 sh -c "ls '$HOME'/Videos/OpenGameBar/*.mp4 2>/dev/null | wc -l"; sleep 2; press ctrl+F10; sleep 1
-check "recording has video and audio" "audio video" sh -c "ffprobe -v error -show_entries stream=codec_type -of csv=p=0 '$HOME'/Videos/OpenGameBar/*.mp4 | sort | xargs"
+press ctrl+F9; check "screenshot in the folder of the game" 1 sh -c "ls '$HOME'/Pictures/OpenGameBar/Fakegame/*.png 2>/dev/null | wc -l"
+press ctrl+F10; check "recording starts" 1 sh -c "ls '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4 2>/dev/null | wc -l"; sleep 2; press ctrl+F10; sleep 1
+check "recording has video and audio" "audio video" sh -c "ffprobe -v error -show_entries stream=codec_type -of csv=p=0 '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4 | sort | xargs"
 ;;
 crash)
 "$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
@@ -316,6 +316,30 @@ volumes 0.16 0.2; check "restored: nothing left to do" "" kits
 volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "one slider changed in game: the other still comes back" "mvp 0.5 roundend 0.2" kits; check "and the autoexec is as before" "bind x y" cat "${KITS%/*}/autoexec.cfg"
 volumes 0.5 0.2; sleep 6; ogb set cs2_kits_off on >/dev/null; check "switched on again" "mvp 0 roundend 0" kits; volumes 0 0
 kill $APP; wait $APP 2>/dev/null; check "app quit: music kits come back" "mvp 0.5 roundend 0.2" kits
+;;
+gallery) # screenshots and clips of Steam, and parts of videos
+export TMPDIR=$T/tmp; ACCOUNT=$HOME/.local/share/Steam/userdata/1; CLIP=$ACCOUNT/gamerecordings/clips/clip_44_20260101_200000; PIECES=$CLIP/video/bg_44
+mkdir -p "$TMPDIR" "$PIECES" "$ACCOUNT/760/remote/730/screenshots" "$HOME/.local/share/Steam/steamapps" "$HOME/Videos/OpenGameBar/Some Game"
+printf '"appid" "730"\n"name" "Counter-Strike 2"\n' > "$HOME/.local/share/Steam/steamapps/appmanifest_730.acf"
+sound=(-f lavfi -i sine=frequency=440:sample_rate=48000); picture=(-f lavfi -i testsrc2=size=640x360:rate=30)
+ffmpeg -v error "${picture[@]}" -frames:v 1 "$ACCOUNT/760/remote/730/screenshots/1.jpg"
+ffmpeg -v error "${picture[@]}" "${sound[@]}" -t 6 -c:v libx264 -preset ultrafast -c:a aac "$HOME/Videos/OpenGameBar/Some Game/a.mp4"
+(cd "$PIECES" && ffmpeg -v error "${picture[@]}" "${sound[@]}" -t 9 -c:v libx264 -preset fast -bf 2 -g 60 -c:a aac -f dash -seg_duration 2 -use_template 1 -use_timeline 0 \
+  -init_seg_name 'init-stream$RepresentationID$.m4s' -media_seg_name 'chunk-stream$RepresentationID$-$Number%05d$.m4s' session.mpd)
+sed -i -E 's/mediaPresentationDuration="[^"]*"/mediaPresentationDuration="PT5S"/; s/(<Period[^>]*start=)"[^"]*"/\1"PT1.5S"/' "$PIECES/session.mpd"
+state() { find "$HOME/.local/share/Steam" -type f -printf '%p %s %T@\n' | sort | md5sum; }; BEFORE=$(state)
+seconds() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" | cut -c1-3; }
+written() { ogb gallery clip "$@" | python3 -c "import json,sys; print(json.load(sys.stdin)['written'])"; }
+check "all games are found" "['Counter-Strike 2', 'Some Game', 'Steam 44']" sh -c "'$BIN/ogb' gallery | python3 -c \"import json,sys; print(sorted(g['game'] for g in json.load(sys.stdin)))\""
+NEW=$(written "$HOME/Videos/OpenGameBar/Some Game/a.mp4" 1.5 4); check "a part of a recording" 2.5 seconds "$NEW"
+check "goes into the folder of the game" "Some Game" sh -c "basename \"\$(dirname '$NEW')\""; check "the original stays" 6.0 seconds "$HOME/Videos/OpenGameBar/Some Game/a.mp4"
+NEW=$(written "$CLIP" 0 0:03); check "a part of a Steam clip" 3.0 seconds "$NEW"
+ALL=$TMPDIR/opengamebar-clips/clip_44_20260101_200000.mp4; check "the whole clip is as long as Steam says" 5.0 seconds "$ALL"
+check "every picture and sound in it can be decoded" "" ffmpeg -v error -i "$ALL" -f null -
+check "it begins where Steam says" same sh -c "ffmpeg -v error -i '$ALL' -frames:v 1 '$T/a.png'; ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -ss 1.5 -frames:v 1 '$T/b.png'; ffmpeg -i '$T/a.png' -i '$T/b.png' -lavfi ssim -f null - 2>&1 | grep -oE 'All:[0-9.]+' | awk -F: '{print (\$2 > 0.95) ? \"same\" : \"other \" \$2}'"
+check "a file outside is refused" 1 sh -c "'$BIN/ogb' gallery clip /etc/passwd 0 1 2>/dev/null; echo \$?"
+check "nothing half done is left" 0 sh -c "find '$T' -name '*.part.*' | wc -l"; check "Steam's files are untouched" "$BEFORE" state
+xdotool search --name '^OpenGameBar$' >/dev/null 2>&1; sleep 0.2
 ;;
 esac
 check "output device unchanged" "$OUTPUT" output

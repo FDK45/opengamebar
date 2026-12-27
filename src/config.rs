@@ -597,6 +597,8 @@ pub struct Config {
     pub mute_except: Vec<String>,
     /// Programs one dictates to: voice chats are muted while they listen, they themselves never are
     pub dictation_apps: Vec<String>,
+    /// More folders with screenshots and videos for the gallery
+    pub gallery_folders: Vec<String>,
     /// The microphone is only open in voice chat while you are talking
     pub voice_gate: bool,
     /// Noise filter for the microphone via a virtual microphone
@@ -700,6 +702,7 @@ impl Default for Config {
             mute_all: false,
             mute_except: Vec::new(),
             dictation_apps: Vec::new(),
+            gallery_folders: Vec::new(),
             voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
@@ -862,6 +865,10 @@ impl Config {
         let games = std::mem::take(&mut self.games);
         self.games = games.iter().map(|g| voice_app(g)).filter(|g| !g.is_empty()).collect();
         self.dictation_apps = std::mem::take(&mut self.dictation_apps).iter().map(|a| voice_app(a)).filter(|a| !a.is_empty() && !self.games.contains(a)).collect();
+        // a whole drive would take forever
+        self.gallery_folders.retain(|f| std::path::Path::new(f).is_absolute() && std::path::Path::new(f).parent().is_some());
+        self.gallery_folders.sort();
+        self.gallery_folders.dedup();
         self.dictation_apps.sort();
         self.dictation_apps.dedup();
         let listens = &self.dictation_apps;

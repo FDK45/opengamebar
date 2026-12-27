@@ -114,6 +114,7 @@ struct App {
     preset_name: Option<String>,
     autostart: bool,
     xbox: Xbox,
+    gallery: crate::gallery_ui::Gallery,
     visible: bool,
     /// Frames until the window is really hidden after a quiet start
     quiet: u8,
@@ -197,6 +198,7 @@ pub fn run() -> eframe::Result {
                 preset_name: None,
                 autostart: platform::autostart(),
                 xbox: Xbox::default(),
+                gallery: Default::default(),
                 visible: !tray || !platform::TRAY,
                 quiet: if tray && platform::TRAY { 5 } else { 0 },
                 quitting: false,
@@ -1605,36 +1607,37 @@ impl App {
     fn capture(&mut self, ui: &mut Ui, s: &mut Shared) {
         let keys = |action| s.config.bindings.iter().find(|b| b.enabled && b.action == action).map(|b| chord_parts(b.mods, b.key));
         let (shot, record) = (keys(Action::Screenshot), keys(Action::Record));
-        for (video, title, detail, button, action, chord) in [
-            (
-                false,
-                "Screenshot",
-                tr("Saves the screen with the game as PNG", "Speichert den Bildschirm mit dem Spiel als PNG"),
-                tr("Take now", "Jetzt aufnehmen"),
-                Action::Screenshot,
-                shot,
-            ),
-            (
-                true,
-                tr("Video", "Video"),
-                tr("Records the screen at 60 fps with game sound, without your microphone", "Nimmt den Bildschirm mit 60 Bildern und Spielton auf, ohne dein Mikrofon"),
-                if s.live.recording.is_some() { tr("Stop", "Stoppen") } else { tr("Record", "Aufnehmen") },
-                Action::Record,
-                record,
-            ),
-        ] {
-            group(ui, title, |ui| {
-                hint(ui, detail);
-                ui.horizontal(|ui| {
+        let running = s.live.recording.is_some();
+        group(ui, "", |ui| {
+            for (video, name, button, action, chord, detail) in [
+                (
+                    false,
+                    "Screenshot",
+                    tr("Take now", "Jetzt aufnehmen"),
+                    Action::Screenshot,
+                    shot,
+                    tr("Saves the screen with the game as PNG", "Speichert den Bildschirm mit dem Spiel als PNG"),
+                ),
+                (
+                    true,
+                    tr("Video", "Video"),
+                    if running { tr("Stop", "Stoppen") } else { tr("Record", "Aufnehmen") },
+                    Action::Record,
+                    record,
+                    tr("Records the screen at 60 fps with game sound, without your microphone", "Nimmt den Bildschirm mit 60 Bildern und Spielton auf, ohne dein Mikrofon"),
+                ),
+            ] {
+                if video {
+                    line(ui);
+                }
+                row(ui, name, detail, |ui| {
                     if primary(ui, button).clicked() {
                         self.controls.act(action);
                     }
-                    if ui.button(tr("Open folder", "Ordner öffnen")).clicked() {
+                    if ui.button(tr("Folder", "Ordner")).clicked() {
                         platform::open_folder(video);
                     }
                     if let Some(chord) = &chord {
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(tr("or", "oder")).color(colors(ui).weak));
                         keycaps(ui, chord);
                     }
                     if let (true, Some(since)) = (video, s.live.recording) {
@@ -1642,8 +1645,9 @@ impl App {
                         ui.label(RichText::new(format!("{:02}:{:02}", t / 60, t % 60)).strong().color(colors(ui).danger));
                     }
                 });
-            });
-        }
+            }
+        });
+        self.gallery.show(ui, s);
     }
 
     /// Small screen for clicking the position
@@ -2090,6 +2094,7 @@ impl eframe::App for App {
         overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref().filter(|_| self.page == Page::Overlay));
         menu::window(ctx, &self.state, &self.controls);
         ctx.request_repaint_after(Duration::from_millis(if self.visible { 50 } else { 100 }));
+        self.gallery.rest();
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
     }
@@ -2235,7 +2240,7 @@ impl App {
         const WAIT: usize = 12;
         let number = self.shots / WAIT;
         let pages = Page::ALL.len();
-        if number > 2 * pages + 6 {
+        if number > 2 * pages + 8 {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -2274,11 +2279,16 @@ impl App {
                 })
                 .collect();
         }
+        self.gallery.demo(ctx, (number as i32 - 2 * pages as i32 - 6).clamp(0, 2) as u8);
         self.overlay_of = (number > 2 * pages + 4).then(|| "cs2".into());
         if number > 2 * pages + 4 {
             // the long pages from top to bottom
             self.page = if number == 2 * pages + 5 { Page::Overlay } else { Page::Voice };
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(940.0, 1650.0)));
+        }
+        if number > 2 * pages + 6 {
+            self.page = Page::Capture;
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(940.0, 700.0)));
         }
         if number == 2 * pages {
             self.page = Page::Shortcuts;

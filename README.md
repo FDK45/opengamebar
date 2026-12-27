@@ -39,6 +39,10 @@ The mixer shows how loud each program is and which rule is changing it. If you m
 
 ![The quick menu over a game](docs/menu.png)
 
+### Screenshots, recordings and clips
+
+One page shows them all, sorted by game: those of OpenGameBar and those that Steam, the Xbox Game Bar and other programs saved on the same computer. You can look at pictures, play videos, copy both for a chat, and cut a part out of a video as a new clip. Clips from Steam's own recorder work too and can be saved as an ordinary MP4. The original files are never changed, and nothing is uploaded.
+
 ### Overlay
 
 A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. While the music is turned down, small symbols stay in the corner: quieter or paused, the reason, and Party Mode if it is on. They can be words instead, or off. If you want CPU, memory and graphics load on screen all the time, you can switch that on.

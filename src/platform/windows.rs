@@ -543,15 +543,26 @@ unsafe fn gpu_usage(query: PDH_HQUERY, counter: PDH_HCOUNTER) -> Option<f32> {
 
 // ---------------------------------------------------------------- Files
 
-pub fn target_folder(video: bool) -> Result<PathBuf, String> {
-    let base = unsafe {
-        let id = if video { &FOLDERID_Videos } else { &FOLDERID_Pictures };
+fn known_folder(id: &windows::core::GUID) -> Result<PathBuf, String> {
+    unsafe {
         let path = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(|e| e.to_string())?;
         let text = path.to_string().unwrap_or_default();
         CoTaskMemFree(Some(path.0 as *const _));
-        PathBuf::from(text)
-    };
-    let folder = base.join("OpenGameBar");
+        Ok(PathBuf::from(text))
+    }
+}
+
+pub fn places() -> crate::gallery::Places {
+    let place = |id| known_folder(id).ok();
+    let (videos, pictures) = (place(&FOLDERID_Videos), place(&FOLDERID_Pictures));
+    let captures = place(&FOLDERID_AppCaptures).or_else(|| videos.as_ref().map(|v| v.join("Captures")));
+    crate::gallery::Places { videos, pictures, documents: place(&FOLDERID_Documents), captures }
+}
+
+/// Our folder, with one of its own for each game
+pub fn target_folder(video: bool, game: Option<&str>) -> Result<PathBuf, String> {
+    let base = known_folder(if video { &FOLDERID_Videos } else { &FOLDERID_Pictures })?;
+    let folder = base.join("OpenGameBar").join(crate::gallery::folder_name(game.unwrap_or("")));
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     Ok(folder)
 }
@@ -562,16 +573,72 @@ pub fn file_name(extension: &str) -> String {
 }
 
 pub fn open_folder(video: bool) {
-    if let Ok(path) = target_folder(video) {
-        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_path()), None, None, SW_SHOWNORMAL) };
+    if let Ok(path) = target_folder(video, None) {
+        open_file(&path);
+    }
+}
+
+/// Opens a file with the program the user chose for it
+pub fn open_file(path: &Path) {
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL) };
+}
+
+/// Shows a file selected in its folder
+pub fn show_in_folder(path: &Path) {
+    let arguments = HSTRING::from(format!("/select,\"{}\"", path.display().to_string().replace('/', "\\")));
+    unsafe { ShellExecuteW(None, w!("open"), w!("explorer.exe"), &arguments, None, SW_SHOWNORMAL) };
+}
+
+/// Year, month, day, hour, minute, second where the user is
+pub fn local_time(time: std::time::SystemTime) -> [u16; 6] {
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    // Windows counts from 1601 in steps of 100 ns
+    let ticks = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64 / 100 + 116_444_736_000_000_000;
+    let file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut utc, mut t) = Default::default();
+    let _ = unsafe { FileTimeToSystemTime(&file, &mut utc).and_then(|()| SystemTimeToTzSpecificLocalTime(None, &utc, &mut t)) };
+    [t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond]
+}
+
+/// The file lies in a cloud and would have to be downloaded to read it
+pub fn only_online(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const RECALL: u32 = 0x40_0000 | 0x1000;
+    std::fs::metadata(path).is_ok_and(|m| m.file_attributes() & RECALL != 0)
+}
+
+/// Small picture of a file as the Explorer shows it: width, height, RGBA
+pub fn thumbnail(path: &Path, width: u32, height: u32) -> Option<(usize, usize, Vec<u8>)> {
+    init_thread();
+    let path = HSTRING::from(path.to_string_lossy().replace('/', "\\"));
+    unsafe {
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&path, None).ok()?;
+        let bitmap = factory.GetImage(SIZE { cx: width as i32, cy: height as i32 }, SIIGBF_THUMBNAILONLY).ok()?;
+        let mut about = BITMAP::default();
+        GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut about as *mut _ as *mut _));
+        let (w, h) = (about.bmWidth.clamp(1, 4096), about.bmHeight.abs().clamp(1, 4096));
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let screen = GetDC(None);
+        let lines = GetDIBits(screen, bitmap, 0, h as u32, Some(pixels.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, screen);
+        let _ = DeleteObject(bitmap.into());
+        for p in pixels.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            p[3] = 255;
+        }
+        (lines == h).then_some((w as usize, h as usize, pixels))
     }
 }
 
 /// Saves the screen with the game as PNG.
-pub fn screenshot() -> Result<PathBuf, String> {
+pub fn screenshot(game: Option<&str>) -> Result<PathBuf, String> {
     let r = monitor_rect(game_monitor()).ok_or("monitor")?;
     let (width, height) = (r.right - r.left, r.bottom - r.top);
-    let path = target_folder(false)?.join(file_name("png"));
+    let path = target_folder(false, game)?.join(file_name("png"));
     let mut pixels = vec![0u8; (width * height * 4) as usize];
     unsafe {
         let screen = GetDC(None);

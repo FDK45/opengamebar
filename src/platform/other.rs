@@ -68,7 +68,10 @@ impl Perf {
 
 pub struct Recorder;
 impl Recorder {
-    pub fn start() -> Result<Self, String> {
+    pub fn path(&self) -> &std::path::Path {
+        std::path::Path::new("")
+    }
+    pub fn start(_: Option<&str>) -> Result<Self, String> {
         Err("not supported on this system yet".into())
     }
     pub fn stop(self) -> Result<PathBuf, String> {
@@ -76,7 +79,7 @@ impl Recorder {
     }
 }
 
-pub fn screenshot() -> Result<PathBuf, String> {
+pub fn screenshot(_: Option<&str>) -> Result<PathBuf, String> {
     Err("not supported on this system yet".into())
 }
 pub fn hour() -> u8 {
@@ -159,6 +162,32 @@ pub fn set_menu_entry(_: bool) {}
 pub fn refresh_installed_version(_: &str) {}
 pub fn beep(_: u32, _: u32) {}
 pub fn open_folder(_: bool) {}
+pub fn open_file(_: &std::path::Path) {}
+pub fn show_in_folder(_: &std::path::Path) {}
+pub fn places() -> crate::gallery::Places {
+    Default::default()
+}
+pub fn target_folder(_: bool, _: Option<&str>) -> Result<PathBuf, String> {
+    Err("not supported on this system yet".into())
+}
+pub fn local_time(_: std::time::SystemTime) -> [u16; 6] {
+    [0; 6]
+}
+pub fn only_online(_: &std::path::Path) -> bool {
+    false
+}
+pub fn thumbnail(_: &std::path::Path, _: u32, _: u32) -> Option<(usize, usize, Vec<u8>)> {
+    None
+}
+pub fn video_length(_: &std::path::Path) -> Result<std::time::Duration, String> {
+    Err("not supported on this system yet".into())
+}
+pub fn video_frame(_: &std::path::Path, _: std::time::Duration, _: u32) -> Result<Vec<u8>, String> {
+    Err("not supported on this system yet".into())
+}
+pub fn cut_video(_: &std::path::Path, _: std::time::Duration, _: std::time::Duration, _: &std::path::Path) -> Result<(), String> {
+    Err("not supported on this system yet".into())
+}
 pub fn remove_tray() {}
 pub fn is_running() -> bool {
     false

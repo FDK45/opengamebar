@@ -76,6 +76,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: run `ogb cable install` once. Then every voice chat and game must use the microphone `OpenGameBar Microphone`; `ogb check` tells the exact name |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
 | `dictation_apps` | `ogb dictation list`, `add`, `remove` | Programs the user dictates to. The chosen voice chats are muted while one of them listens, and it is never muted itself |
+| `gallery_folders` | `ogb gallery folders list`, `add <path>`, `remove <path>` | More folders with screenshots and videos for the gallery; one folder per game inside is recognised |
 | `game_voice` | `ogb game voice <process> <key\|general>` | Games in which the user holds another key to talk |
 | `music_player_auto` | `ogb set music_player auto` | Nobody chose the player, so it follows the one that runs |
 | `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
@@ -174,6 +175,8 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `src/ui.rs`, `src/menu.rs`, `src/overlay.rs`, `src/widgets.rs` | Window, quick menu, overlay and warning, look |
 | `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
 | `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
+| `src/gallery.rs`, `src/gallery_ui.rs` | Screenshots, recordings and clips per game: finding, cutting, the page. Files of other programs are only read |
+| `src/steam.rs`, `src/steam_clip.rs` | Libraries and game names of Steam; a clip of Steam as one MP4 |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
 | `src/xbox_bar.rs` | Turns the Xbox Game Bar off and on again |
 | `src/filter.rs`, `src/cable.rs` | Noise filter; the driver for its virtual microphone on Windows |

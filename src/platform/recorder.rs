@@ -32,31 +32,36 @@ const AUDIO_DELAY_MS: u64 = 120;
 
 pub struct Recorder {
     stop: Arc<AtomicBool>,
+    path: PathBuf,
     thread: std::thread::JoinHandle<std::result::Result<PathBuf, String>>,
 }
 
 impl Recorder {
-    pub fn start() -> std::result::Result<Self, String> {
+    pub fn start(game: Option<&str>) -> std::result::Result<Self, String> {
+        let folder = target_folder(true, game)?;
         let stop = Arc::new(AtomicBool::new(false));
         let (ready, started) = channel();
         let flag = stop.clone();
         let thread = std::thread::spawn(move || {
             init_thread();
-            let folder = target_folder(true)?;
             let name = file_name("mp4");
-            record(&folder, &name, flag, || {
-                let _ = ready.send(());
+            record(&folder, &name, flag, |path| {
+                let _ = ready.send(path);
             })
-            .map_err(|e| e.to_string())?;
-            Ok(folder.join(name))
+            .map_err(|e| e.to_string())
         });
         match started.recv_timeout(Duration::from_secs(8)) {
-            Ok(()) => Ok(Recorder { stop, thread }),
+            Ok(path) => Ok(Recorder { stop, path, thread }),
             Err(_) => {
                 stop.store(true, Ordering::Relaxed);
                 if thread.is_finished() { Err(thread.join().ok().and_then(|r| r.err()).unwrap_or_default()) } else { Err("timeout".into()) }
             }
         }
+    }
+
+    /// The file that is being written
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     pub fn stop(self) -> std::result::Result<PathBuf, String> {
@@ -150,7 +155,7 @@ fn wait_until(start: Instant, micros: u64) {
     }
 }
 
-fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: impl FnOnce()) -> Result<()> {
+fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: impl FnOnce(PathBuf)) -> Result<PathBuf> {
     let (monitor, _) = capture_monitor();
     let (device, context) = unsafe {
         let (mut device, mut context) = (None, None);
@@ -272,10 +277,12 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
     if !job.CanTranscode()? {
         return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("encoder: {:?}", job.FailureReason()?)));
     }
-    ready();
+    // with a name that was taken, Windows chose another
+    let path = PathBuf::from(file.Path()?.to_os_string());
+    ready(path.clone());
     let result = job.TranscodeAsync()?.join();
     session.Close()?;
     pool.Close()?;
     stream.Close()?;
-    result
+    result.map(|_| path)
 }

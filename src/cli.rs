@@ -27,6 +27,10 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   game report <process> <starting|playing|watching|idle>  tell the running app what a game is doing (repeat every 20 s)
   game voice <process> <key|general>  the key held to talk in this game, if it is not the one for all games
   dictation list|add <app>|remove <app>  programs the user dictates to; voice chats are muted meanwhile
+  gallery                           games with screenshots, recordings and clips, also those of Steam and other programs
+  gallery list [--game <name>] [--kind <picture|video>] [--limit <n>]  the files, newest first
+  gallery clip <file> <from> <to>   cut a part out of a video from the list as a new file; seconds or mm:ss
+  gallery folders list|add <path>|remove <path>  more folders to look in
   mute list                         voice chats muted while talking in game
   mute add|remove <app>             any program that uses the microphone
   overlay list
@@ -111,6 +115,68 @@ fn bind(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     }
     config.clamp();
     Ok(json!(config.bindings.iter().map(binding).collect::<Vec<_>>()))
+}
+
+fn gallery(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
+    use crate::gallery::{self, Kind};
+    let when = |t| {
+        let [y, m, d, h, min, s] = platform::local_time(t);
+        format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}")
+    };
+    let picture = |i: &gallery::Item| i.kind == Kind::Picture;
+    match arguments {
+        [] => {
+            let all = gallery::all(&config.gallery_folders, None);
+            let games = gallery::games(&all).into_iter().map(|(key, name)| {
+                let of: Vec<_> = all.iter().filter(|i| gallery::game_key(&i.game) == key).collect();
+                let pictures = of.iter().filter(|i| picture(i)).count();
+                json!({ "game": name, "pictures": pictures, "videos": of.len() - pictures, "newest": when(of[0].time) })
+            });
+            Ok(json!(games.collect::<Vec<_>>()))
+        }
+        ["list", rest @ ..] => {
+            let (mut game, mut kind, mut limit) = (None, None, 50);
+            for pair in rest.chunks(2) {
+                match pair {
+                    ["--game", name] => game = Some(gallery::game_key(name)),
+                    ["--kind", "picture"] => kind = Some(true),
+                    ["--kind", "video"] => kind = Some(false),
+                    ["--limit", n] => limit = n.parse().map_err(|_| "--limit needs a number")?,
+                    _ => return Err("use gallery list [--game <name>] [--kind <picture|video>] [--limit <n>]".into()),
+                }
+            }
+            let mut all = gallery::all(&config.gallery_folders, None);
+            all.retain(|i| game.as_ref().is_none_or(|g| gallery::game_key(&i.game) == *g) && kind.is_none_or(|k| picture(i) == k));
+            let files = all.iter().take(limit).map(|i| {
+                let source = if i.source.is_empty() { "own folder" } else { i.source };
+                json!({ "file": i.path, "game": i.game, "kind": if picture(i) { "picture" } else { "video" }, "from": source, "time": when(i.time), "bytes": i.size })
+            });
+            Ok(json!({ "total": all.len(), "files": files.collect::<Vec<_>>() }))
+        }
+        ["clip", file, from, to] => {
+            let (from, to) = (gallery::parse_time(from).ok_or("from: use seconds or mm:ss")?, gallery::parse_time(to).ok_or("to: use seconds or mm:ss")?);
+            let all = gallery::all(&config.gallery_folders, None);
+            let item = all.iter().find(|i| i.path == std::path::Path::new(file) && !picture(i)).ok_or("this is no video of the gallery; see `gallery list --kind video`")?;
+            gallery::cut(item, from, to).map(|new| json!({ "written": new }))
+        }
+        ["folders", rest @ ..] => {
+            match rest {
+                ["list"] => {}
+                ["add", path] => {
+                    let before = config.gallery_folders.len();
+                    config.gallery_folders.push(path.to_string());
+                    config.clamp();
+                    if config.gallery_folders.len() == before && !config.gallery_folders.iter().any(|f| f == path) {
+                        return Err("use the whole path of a folder, not of a drive".into());
+                    }
+                }
+                ["remove", path] => config.gallery_folders.retain(|f| f != path),
+                _ => return Err("use gallery folders list, add <path> or remove <path>".into()),
+            }
+            Ok(json!({ "gallery_folders": config.gallery_folders }))
+        }
+        _ => Err("use gallery, gallery list, gallery clip or gallery folders; see `help`".into()),
+    }
 }
 
 fn rest_has_app(arguments: &[&str]) -> bool {
@@ -404,6 +470,7 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         ["bind", rest @ ..] => bind(config, rest),
         ["rule", rest @ ..] => rules(config, rest),
         ["game", rest @ ..] => game(config, rest),
+        ["gallery", rest @ ..] => gallery(config, rest),
         ["mute", "list"] => Ok(mutes(config)),
         ["mute", verb @ ("add" | "remove"), app] => {
             let app = voice_app(app);

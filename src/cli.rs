@@ -37,6 +37,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   messages list                     messengers whose messages show over a game (none by default)
   messages add|remove <app>         whatsapp, signal, telegram or any name as its notifications show it
   apps                              programs that have sound right now, for --app
+  xbox-bar [on|off|remove|restore]  Windows: the Xbox Game Bar that comes with Windows; restore = as before OpenGameBar
   cable install|remove              Windows: the virtual microphone for the noise filter (driver VB-CABLE); Windows asks the user
   connect-cs2                       write the official Game State Integration file for CS2
   connect-teamspeak                 take over the ClientQuery key of TeamSpeak 3, to show who is talking; never prints it
@@ -430,6 +431,24 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             }
             Ok(json!({ "microphone": crate::filter::virtual_microphone(), "restart_needed": restart }))
         }
+        ["xbox-bar", rest @ ..] => {
+            let saved = &mut config.xbox_bar_saved;
+            match rest {
+                [] => {}
+                ["on"] => crate::xbox_bar::set(true, saved)?,
+                ["remove"] => {
+                    platform::init_thread();
+                    crate::xbox_bar::remove(saved)?
+                }
+                ["off"] => crate::xbox_bar::set(false, saved)?,
+                ["restore"] => {
+                    platform::init_thread();
+                    crate::xbox_bar::give_back(saved)?
+                }
+                _ => return Err("use xbox-bar alone or with on, off, remove or restore".into()),
+            }
+            Ok(json!({ "xbox_game_bar": crate::xbox_bar::state().map(|s| format!("{s:?}").to_lowercase()) }))
+        }
         ["cable", ..] => Err("use cable install or cable remove".into()),
         ["connect-teamspeak"] => {
             config.teamspeak_key = crate::teamspeak::find_key().ok_or("no key found; TeamSpeak 3 must have been started once with the ClientQuery addon")?;
@@ -443,7 +462,10 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             }
             platform::init_thread();
             let kits = crate::cs2_music::give_back(&mut config.cs2_kits_saved).and(crate::cs2_music::hook(false));
-            Ok(json!({ "volumes_restored": crate::engine::repair(), "cs2_music_kits": kits.err().unwrap_or("ok".into()) }))
+            // also here, because the uninstaller of older versions knows nothing else
+            let xbox = crate::xbox_bar::give_back(&mut config.xbox_bar_saved);
+            let told = |result: Result<(), String>| result.err().unwrap_or("ok".into());
+            Ok(json!({ "volumes_restored": crate::engine::repair(), "cs2_music_kits": told(kits), "xbox_game_bar": told(xbox) }))
         }
         ["check"] => Ok(check(config)),
         ["apps"] => {
@@ -528,7 +550,7 @@ mod tests {
         go(&mut c, &["overlay", "place", "dota2", "general"]).unwrap();
         assert!(!c.overlay_games.contains_key("dota2"));
         go(&mut c, &["overlay", "detail", "Music", "short"]).unwrap();
-        assert!(c.overlay_items.iter().all(|i| (i.detail == Detail::Short) == matches!(i.part, Part::Music | Part::Status)));
+        assert!(c.overlay_items.iter().all(|i| (i.detail == Detail::Short) == (i.part == Part::Music)));
     }
 
     #[test]

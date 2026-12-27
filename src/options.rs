@@ -80,6 +80,7 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Special("Managed by OpenGameBar, see `cable`."),
         "OpenGameBar set up the driver for the virtual microphone and removes it again when it is uninstalled.",
     ),
+    opt("xbox_bar_saved", Kind::Special("Managed by OpenGameBar."), "How the Xbox Game Bar was set before `ogb xbox-bar off`."),
     opt("cs2_kits_saved", Kind::Special("Managed by OpenGameBar."), "The music kit volumes the user had before."),
     opt(
         "games",

@@ -108,6 +108,8 @@ pub struct Live {
     pub music_held: bool,
     /// The configured player is playing; only queried for Party Mode
     pub music_playing: bool,
+    /// Music can be heard, going by the player or else by its sound
+    pub music_heard: bool,
     /// Party Mode is on and music is playing
     pub party: bool,
     pub volume_event: Option<(AppVolume, Instant)>,
@@ -276,6 +278,7 @@ struct Engine {
     player: String,
     detector: Detector,
     music_on: Linger,
+    music_heard: Linger,
     hearing: hearing::Watch,
     company: hearing::Company,
     gate: Gate,
@@ -1073,6 +1076,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         player: Config::default().music_player,
         detector: Detector::default(),
         music_on: Linger::default(),
+        music_heard: Linger::default(),
         hearing: hearing::Watch::default(),
         company: hearing::Company::default(),
         gate: Gate::default(),
@@ -1321,6 +1325,7 @@ impl Engine {
                 let mut apps: Vec<AppVolume> = Vec::new();
                 let sessions = platform::sessions(false);
                 self.silence(&sessions);
+                let sounds = sessions.iter().any(|s| s.app == config.music_player && s.active);
                 for s in sessions {
                     if !matches!(s.app.as_str(), "" | "opengamebar" | "parec") && !apps.iter().any(|a| a.app == s.app) {
                         apps.push(AppVolume { app: s.app.clone(), volume: s.volume, muted: s.muted });
@@ -1359,7 +1364,10 @@ impl Engine {
                 mic_apps.dedup();
                 let track = self.media.track(&config.music_player, false);
                 // a video in the browser is not the music that should be in front
-                let music_playing = (config.party || self.music.paused_by_us) && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
+                let plays = self.media.track(&config.music_player, true).map(|t| t.playing);
+                let music_playing = (config.party || self.music.paused_by_us) && plays == Some(true);
+                // not every player tells; a short gap between two songs does not count
+                let music_heard = self.music_heard.update(Instant::now(), plays.unwrap_or(sounds));
                 self.music.notice(music_playing);
                 let kits_off = config.cs2_kits_off || config.party;
                 if !kits_off && hooked != Some(false) && cs2_music::hook(false).is_ok() {
@@ -1390,6 +1398,7 @@ impl Engine {
                 }
                 s.live.track = track;
                 s.live.music_playing = music_playing;
+                s.live.music_heard = music_heard;
                 s.live.chats = chats;
                 s.live.mic_apps = mic_apps;
                 s.live.chatting = chatting;

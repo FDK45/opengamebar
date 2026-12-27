@@ -905,6 +905,107 @@ pub fn no_frame(title: &str) {
 
 // ---------------------------------------------------------------- System
 
+/// Numbers in the user's part of the registry. None: not set
+pub fn user_switches<const N: usize>(names: &[(&str, &str); N]) -> [Option<u32>; N] {
+    names.map(|(folder, name)| {
+        let (folder, name) = (HSTRING::from(folder), HSTRING::from(name));
+        let (mut value, mut size) = (0u32, 4u32);
+        let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, &folder, &name, RRF_RT_REG_DWORD, None, Some(&mut value as *mut u32 as *mut _), Some(&mut size)) };
+        found.is_ok().then_some(value)
+    })
+}
+
+pub fn set_user_switches<const N: usize>(names: &[(&str, &str); N], values: [Option<u32>; N]) -> Result<(), String> {
+    for ((folder, name), value) in names.iter().zip(values) {
+        let (folder, name) = (HSTRING::from(*folder), HSTRING::from(*name));
+        let result = match value {
+            Some(value) => unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &folder, &name, REG_DWORD.0, Some(&value as *const u32 as *const _), 4) },
+            None => match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &folder, &name) } {
+                ERROR_FILE_NOT_FOUND => ERROR_SUCCESS, // already gone
+                result => result,
+            },
+        };
+        result.ok().map_err(|e| e.message().to_string())?;
+    }
+    Ok(())
+}
+
+/// Installed for this user, from the Store or with Windows; by its family name
+fn packages(family: &str) -> Vec<HSTRING> {
+    use windows::Win32::Storage::Packaging::Appx::GetPackagesByPackageFamily;
+    let family = HSTRING::from(family);
+    let (mut count, mut length) = (0, 0);
+    let _ = unsafe { GetPackagesByPackageFamily(&family, &mut count, None, &mut length, None) };
+    let (mut names, mut text) = (vec![PWSTR::null(); count as usize], vec![0u16; length as usize]);
+    if count == 0 || unsafe { GetPackagesByPackageFamily(&family, &mut count, Some(names.as_mut_ptr()), &mut length, Some(PWSTR(text.as_mut_ptr()))) }.is_err() {
+        return Vec::new();
+    }
+    names.iter().take(count as usize).filter_map(|n| unsafe { n.to_hstring().into() }).collect()
+}
+
+pub fn package_there(family: &str) -> bool {
+    !packages(family).is_empty()
+}
+
+/// Only for this user, the way the Windows settings do it
+pub fn remove_package(family: &str) -> Result<(), String> {
+    let remove = |name: &HSTRING| windows::Management::Deployment::PackageManager::new()?.RemovePackageAsync(name)?.join();
+    packages(family).iter().try_for_each(|name| remove(name).map(|_| ())).map_err(|e| e.message().to_string())
+}
+
+/// Works as long as Windows still keeps the files
+pub fn register_package(family: &str) -> Result<(), String> {
+    use windows::Management::Deployment::{DeploymentOptions, PackageManager};
+    let register = || PackageManager::new()?.RegisterPackageByFamilyNameAndOptionalPackagesAsync(&HSTRING::from(family), None, DeploymentOptions::None, None, None)?.join();
+    register().map_err(|e| e.message().to_string())?;
+    if package_there(family) { Ok(()) } else { Err("not there".into()) }
+}
+
+/// A program of Windows that does nothing and shows nothing
+const NOTHING: &str = "%SystemRoot%\\System32\\systray.exe";
+
+/// Links that Windows opens on its own lead nowhere for this user, instead of asking for an app.
+/// Only takes back what was set here.
+pub fn silence_links(links: &[&str], silent: bool) -> Result<(), String> {
+    let text = |folder: &HSTRING, name: &HSTRING, kind: REG_VALUE_TYPE, value: &str| {
+        let value: Vec<u16> = value.encode_utf16().chain([0]).collect();
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, folder, name, kind.0, Some(value.as_ptr() as *const _), value.len() as u32 * 2) }.ok()
+    };
+    for link in links {
+        let folder = HSTRING::from(format!("Software\\Classes\\{link}"));
+        let command = HSTRING::from(format!("Software\\Classes\\{link}\\shell\\open\\command"));
+        let mut buffer = [0u16; 300];
+        let mut size = size_of_val(&buffer) as u32;
+        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+        let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, &command, None, flags, None, Some(buffer.as_mut_ptr() as *mut _), Some(&mut size)) }.is_ok();
+        let ours = found && String::from_utf16_lossy(&buffer).trim_end_matches('\0') == NOTHING;
+        let result = match silent {
+            true if found => Ok(()), // someone else answers
+            true => text(&folder, &HSTRING::new(), REG_SZ, &format!("URL:{link}"))
+                .and_then(|_| text(&folder, &"URL Protocol".into(), REG_SZ, ""))
+                .and_then(|_| text(&folder, &"NoOpenWith".into(), REG_SZ, ""))
+                .and_then(|_| text(&command, &HSTRING::new(), REG_EXPAND_SZ, NOTHING)),
+            false if ours => unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &folder) }.ok(),
+            false => Ok(()),
+        };
+        result.map_err(|e| e.message().to_string())?;
+    }
+    Ok(())
+}
+
+/// The page of the Xbox Game Bar in the Microsoft Store
+pub fn open_store() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("ms-windows-store://pdp/?ProductId=9NZKPSTSNW4P"), None, None, SW_SHOWNORMAL) };
+}
+
+pub fn processor() -> String {
+    let mut buffer = [0u16; 200];
+    let mut size = size_of_val(&buffer) as u32;
+    let folder = w!("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0");
+    let _ = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, folder, w!("ProcessorNameString"), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr() as *mut _), Some(&mut size)) };
+    String::from_utf16_lossy(&buffer).trim_end_matches('\0').to_string()
+}
+
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
 pub fn autostart() -> bool {

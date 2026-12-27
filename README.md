@@ -84,7 +84,7 @@ On Windows, it notices friends by the sound of the voice chat, so the Discord an
 
 This is an early version. Get it from [Releases](https://github.com/FDK45/opengamebar/releases).
 
-**Windows:** run `…-windows-x64-setup.exe`. It needs no administrator rights. The files are not signed yet, so Windows will probably warn you. The `.zip` runs from any folder without installing.
+**Windows:** run `…-windows-x64-setup.exe`. It needs no administrator rights. The files are not signed yet, so Windows will probably warn you. The `.zip` runs from any folder without installing. On the first installation the setup also offers to remove the Xbox Game Bar that comes with Windows, and has that selected; you can keep it or only turn it off. The settings can bring it back, if need be through the Microsoft Store.
 
 **Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak with its ClientQuery key. You also need `pactl`, `libxkbcommon-x11`, `ffmpeg` for recording and `dbus-monitor` for messages over the game.
 

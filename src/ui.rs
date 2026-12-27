@@ -1,9 +1,11 @@
 //! The main window.
-use crate::config::{Action, Binding, Config, Detail, GAME, MUSIC, Only, PARTY, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
+use crate::config::{
+    Action, Binding, Config, Detail, GAME, MUSIC, Only, PARTY, PLAYERS, Preset, Rule, Shipped, Show, VOICE_CHATS, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict,
+};
 use crate::controls::{Controls, percent};
 use crate::engine::{self, Cable, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
-use crate::keys::{chord_parts, key_name};
+use crate::keys::{chord_parts, key_label};
 use crate::overlay::{self, Content};
 use crate::platform;
 use crate::teamspeak::Link;
@@ -23,13 +25,14 @@ enum Page {
     Shortcuts,
     Voice,
     Rules,
+    Games,
     Capture,
     Overlay,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 8] = [Page::Home, Page::Mixer, Page::Rules, Page::Shortcuts, Page::Voice, Page::Overlay, Page::Capture, Page::Settings];
+    const ALL: [Page; 9] = [Page::Home, Page::Mixer, Page::Rules, Page::Games, Page::Shortcuts, Page::Voice, Page::Overlay, Page::Capture, Page::Settings];
 
     fn name(self) -> &'static str {
         match self {
@@ -38,6 +41,7 @@ impl Page {
             Page::Shortcuts => tr("Shortcuts", "Tastenkürzel"),
             Page::Voice => tr("Voice", "Stimme"),
             Page::Rules => tr("Mix rules", "Mix-Regeln"),
+            Page::Games => tr("Games", "Spiele"),
             Page::Capture => tr("Capture", "Aufnahme"),
             Page::Overlay => "Overlay",
             Page::Settings => tr("Settings", "Einstellungen"),
@@ -51,6 +55,7 @@ impl Page {
             Page::Shortcuts => Icon::Keys,
             Page::Voice => Icon::Voice,
             Page::Rules => Icon::Rules,
+            Page::Games => Icon::Games,
             Page::Capture => Icon::Camera,
             Page::Overlay => Icon::Overlay,
             Page::Settings => Icon::Settings,
@@ -81,9 +86,18 @@ struct App {
     editor: Option<Editor>,
     /// Game whose rules are being edited; None = all
     rules_of: Option<String>,
+    /// Game shown on the page of the games; None = all
+    games_of: Option<String>,
+    /// Voice keys of that game, read from its files now and then
+    game_keys: Option<(Instant, String, Vec<u32>, bool)>,
+    /// Page of the last picture
+    page_before: Page,
+    /// Voice chats shown since the start, so that switching one off does not remove its row
+    seen_chats: std::collections::BTreeSet<String>,
     /// Microphone names, read when the page is opened
     microphones: Option<Vec<String>>,
-    recording_voice_key: bool,
+    /// Waiting for the key to talk: for all games (Some(None)) or for one
+    recording_voice_key: Option<Option<String>>,
     /// Voice chats that were selected when muting was turned off on the home page
     muted_before: Option<(bool, Vec<String>)>,
     /// Tab and rules that a preset replaced last
@@ -92,6 +106,8 @@ struct App {
     /// Game whose place for the overlay is being edited; None = all others
     overlay_of: Option<String>,
     no_teamspeak_key: bool,
+    /// TeamSpeak 3 is set up on this computer; looked up once
+    has_teamspeak: Option<bool>,
     /// Language the fonts were loaded for
     fonts_for: &'static str,
     /// Name for the preset that is about to be saved
@@ -165,13 +181,18 @@ pub fn run() -> eframe::Result {
                 page: Page::Home,
                 editor: None,
                 rules_of: None,
+                games_of: None,
+                game_keys: None,
+                page_before: Page::Home,
+                seen_chats: Default::default(),
                 microphones: None,
-                recording_voice_key: false,
+                recording_voice_key: None,
                 muted_before: None,
                 own_mix: None,
                 preview: None,
                 overlay_of: None,
                 no_teamspeak_key: false,
+                has_teamspeak: None,
                 fonts_for: i18n::code(),
                 preset_name: None,
                 autostart: platform::autostart(),
@@ -192,18 +213,26 @@ pub fn run() -> eframe::Result {
     )
 }
 
-/// One switch for all voice chats, individual ones below: known ones, selected ones and all
+/// Voice chats that are there: running, or chosen before
+fn chats(config: &Config, live: &Live) -> Vec<String> {
+    let running = live.apps.iter().map(|a| crate::config::voice_app(&a.app)).filter(|a| VOICE_CHATS.contains(&a.as_str()));
+    let mut seen = std::collections::BTreeSet::new();
+    config.mute_apps.iter().chain(&config.mute_except).cloned().chain(running).filter(|a| seen.insert(a.clone())).collect()
+}
+
+/// One switch for all voice chats, individual ones below: running ones, selected ones and all
 /// that currently have a microphone open
-fn voice_apps(ui: &mut Ui, config: &mut Config, open: &[String]) {
+fn voice_apps(ui: &mut Ui, config: &mut Config, live: &Live, seen: &mut std::collections::BTreeSet<String>) {
+    let open = &live.mic_apps;
     let all = tr("All voice chats", "Alle Voice-Chats");
     row(ui, all, tr("Also new ones. Never the game itself", "Auch neue. Nie das Spiel selbst"), |ui| {
         switch(ui, &mut config.mute_all, all);
     });
     line(ui);
-    let mut apps: Vec<String> = vec!["discord".into(), "teamspeak".into()];
-    apps.extend(config.mute_apps.iter().chain(&config.mute_except).chain(open).cloned());
-    let mut seen = std::collections::BTreeSet::new();
-    for app in apps.into_iter().filter(|a| seen.insert(a.clone())) {
+    let mut apps = chats(config, live);
+    apps.extend(open.iter().cloned());
+    seen.extend(apps);
+    for app in seen.iter().filter(|a| config.mutable(a)).cloned().collect::<Vec<_>>() {
         let mut on = config.mutes(&app);
         let detail = if open.contains(&app) { tr("Has your microphone open", "Hat dein Mikrofon offen") } else { "" };
         row(ui, &app_label(&app), detail, |ui| {
@@ -214,10 +243,51 @@ fn voice_apps(ui: &mut Ui, config: &mut Config, open: &[String]) {
     }
 }
 
+/// Programs one talks to instead of people
+fn dictation(ui: &mut Ui, config: &mut Config, open: &[String]) {
+    let detail = tr("Voice chats do not hear you while such a program listens", "Voice-Chats hören dich nicht, während so ein Programm zuhört");
+    row(ui, tr("Also while you dictate", "Auch beim Diktieren"), detail, |ui| {
+        let mut candidates: Vec<String> = open.iter().filter(|a| !config.mute_apps.contains(a)).cloned().collect();
+        candidates.retain(|a| !config.dictation_apps.contains(a));
+        ui.menu_button(tr("Add program", "Programm hinzufügen"), |ui| {
+            for app in candidates {
+                if ui.button(app_label(&app)).clicked() {
+                    config.dictation_apps.push(app);
+                }
+            }
+            hint(ui, tr("Others appear here while they use your microphone.", "Andere erscheinen hier, während sie dein Mikrofon benutzen."));
+        });
+    });
+    let mut remove = None;
+    for app in &config.dictation_apps {
+        row(ui, &app_label(app), "", |ui| {
+            if icon_button(ui, Icon::Remove, tr("Remove", "Entfernen"), 28.0).clicked() {
+                remove = Some(app.clone());
+            }
+        });
+    }
+    config.dictation_apps.retain(|a| Some(a) != remove.as_ref());
+}
+
+/// All games, and then each one that can differ
+fn tab_bar(ui: &mut Ui, selected: &mut Option<String>, tabs: Vec<(Option<String>, String)>) {
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        let p = colors(ui);
+        for (tab, name) in tabs {
+            let on = *selected == tab;
+            let text = if on { bold(name, 14.0) } else { RichText::new(name).color(p.weak) };
+            if ui.add(egui::Button::new(text).fill(if on { p.raised } else { egui::Color32::TRANSPARENT })).clicked() {
+                *selected = tab;
+            }
+        }
+    });
+}
+
 /// What muting is doing right now, or why it does nothing
 fn mute_status(config: &Config, live: &Live) -> (bool, String) {
     let apps = if config.mute_all { tr("all voice chats", "alle Voice-Chats").into() } else { config.mute_apps.iter().map(|a| app_label(a)).collect::<Vec<_>>().join(", ") };
-    let keys = live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
+    let keys = live.voice_keys.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" / ");
     if live.gate.is_none() && !live.muted_apps.is_empty() {
         return (true, format!("{} · {}: {}", live.mute_reason, tr("muted", "stumm"), live.muted_apps.join(", ")));
     }
@@ -250,11 +320,11 @@ impl App {
         group(ui, "", |ui| {
             self.controls.media(ui, &mut s.live, &s.config.music_player);
             // the two reasons why nothing would otherwise happen, silently
-            let mut missing = |ui: &mut Ui, text: &str, button: &str, tab: Option<&str>| {
+            let mut missing = |ui: &mut Ui, text: &str, button: &str, game: Option<&str>| {
                 row(ui, text, "", |ui| {
                     if ui.button(button).clicked() {
-                        self.page = Page::Rules;
-                        self.rules_of = tab.map(Into::into);
+                        (self.page, self.rules_of) = (if game.is_some() { Page::Games } else { Page::Rules }, None);
+                        self.games_of = game.map(Into::into);
                     }
                 });
             };
@@ -263,7 +333,7 @@ impl App {
                 let text = format!("{} {player}, {}", tr("The mix controls", "Der Mix regelt"), tr("but no sound comes from it", "von dort kommt aber kein Ton"));
                 missing(ui, &text, tr("Choose player", "Player wählen"), None);
             }
-            if s.config.auto_mix && s.live.cs2_found && !s.live.cs2_ready {
+            if s.config.auto_mix && !s.live.cs2_ready && s.live.situation.game.as_deref() == Some("cs2") {
                 missing(ui, tr("CS2 does not report your rounds yet", "CS2 meldet deine Runden noch nicht"), tr("Connect", "Verbinden"), Some("cs2"));
             }
             if let Some(game) = s.live.game_silent.clone() {
@@ -281,11 +351,7 @@ impl App {
                 lamp(ui, false, tr("Alone in voice chat: the music stays when you talk", "Allein im Voice-Chat: Die Musik bleibt, wenn du redest"));
             }
             if s.live.kits_unloaded {
-                lamp(
-                    ui,
-                    false,
-                    tr("CS2 music kits are not muted yet: launch option missing, see Mix rules", "CS2-Musikkits noch nicht stumm: Startoption fehlt, siehe Mix-Regeln"),
-                );
+                lamp(ui, false, tr("CS2 music kits are not muted yet: launch option missing, see Games", "CS2-Musikkits noch nicht stumm: Startoption fehlt, siehe Spiele"));
             }
         });
         let state = |on: bool, text: &'static str| if on { text } else { tr("Off", "Aus") };
@@ -318,10 +384,10 @@ impl App {
                 tr("Opens when you talk", "Öffnet beim Reden").to_string()
             } else if muted.is_empty() {
                 if on && !s.live.voice_keys.is_empty() {
-                    let keys = s.live.voice_keys.iter().map(|k| key_name(*k)).collect::<Vec<_>>().join(" / ");
+                    let keys = s.live.voice_keys.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" / ");
                     format!("{} {keys}", tr("While you hold", "Bei Taste"))
-                } else if on && s.config.mute_on_claude {
-                    tr("While Claude listens", "Wenn Claude zuhört").to_string()
+                } else if on && !s.config.dictation_apps.is_empty() {
+                    tr("While you dictate", "Beim Diktieren").to_string()
                 } else {
                     state(on, tr("No voice key set", "Sprachtaste fehlt")).to_string()
                 }
@@ -329,8 +395,8 @@ impl App {
                 format!("{}: {muted}", tr("Muted", "Stumm"))
             };
             if tile(ui, width, Icon::Muted, tr("Mute voice chat", "Voice-Chat stumm"), &text, on).clicked() {
-                if on && s.live.voice_keys.is_empty() && !s.config.mute_on_claude {
-                    go = Some(Page::Voice);
+                if on && s.live.voice_keys.is_empty() && s.config.dictation_apps.is_empty() {
+                    go = Some(Page::Games);
                 } else if on {
                     // the selection comes back the next time it is turned on
                     self.muted_before = Some((std::mem::take(&mut s.config.mute_all), std::mem::take(&mut s.config.mute_apps)));
@@ -423,8 +489,8 @@ impl App {
         hint(
             ui,
             tr(
-                "Tip: under Shortcuts you can control each program with a key or your volume wheel.",
-                "Tipp: Unter Tastenkürzel steuerst du jedes Programm per Taste oder Lautstärkerad.",
+                "Tip: under Shortcuts you can control each program with keys, including the volume keys or a volume wheel.",
+                "Tipp: Unter Tastenkürzel steuerst du jedes Programm per Taste, auch mit den Lautstärketasten oder einem Lautstärkerad.",
             ),
         );
     }
@@ -490,8 +556,8 @@ impl App {
             hint(
                 ui,
                 tr(
-                    "Works with any keyboard. Fn itself is handled inside the keyboard, so Windows never sees it. For Logitech G keys or Fn layers, assign F13 to F24 in G HUB (or your vendor's software) and record that key here.",
-                    "Funktioniert mit jeder Tastatur. Fn selbst verarbeitet die Tastatur intern, Windows sieht die Taste nie. Lege für Logitech-G-Tasten oder Fn-Ebenen in G HUB (oder der Software deines Herstellers) F13 bis F24 fest und nimm diese Taste hier auf.",
+                    "The keyboard handles Fn itself, so OpenGameBar does not see that key. For Fn combinations and extra keys, assign F13 to F24 in the software of your keyboard and record that key here.",
+                    "Fn verarbeitet die Tastatur selbst, OpenGameBar sieht die Taste nicht. Lege für Fn-Kombinationen und Zusatztasten in der Software deiner Tastatur F13 bis F24 fest und nimm diese Taste hier auf.",
                 ),
             );
         });
@@ -526,7 +592,10 @@ impl App {
                 row(ui, tr("Program", "Programm"), "", |ui| {
                     egui::ComboBox::from_id_salt("app").selected_text(app_label(&b.app)).show_ui(ui, |ui| {
                         ui.selectable_value(&mut b.app, String::new(), app_label(""));
-                        let mut names: Vec<&str> = vec![MUSIC, "discord"];
+                        let chats = chats(&s.config, &s.live);
+                        let mut names: Vec<&str> = vec![MUSIC];
+                        names.extend(chats.iter().map(String::as_str));
+                        names.extend(s.config.bindings.iter().map(|b| b.app.as_str()).filter(|a| !a.is_empty()));
                         names.extend(s.config.games.iter().map(String::as_str));
                         names.extend(s.live.apps.iter().map(|a| a.app.as_str()).filter(|a| *a != s.config.music_player));
                         let mut seen = std::collections::BTreeSet::new();
@@ -553,7 +622,7 @@ impl App {
                 if waiting {
                     let held = chord_parts(platform::modifiers(), 0);
                     keycaps(ui, &held);
-                    ui.label(tr("Press a key or turn the wheel (Esc cancels)", "Taste drücken oder am Rad drehen (Esc bricht ab)"));
+                    ui.label(tr("Press a key or turn a volume wheel (Esc cancels)", "Taste drücken oder Lautstärkerad drehen (Esc bricht ab)"));
                 } else {
                     keycaps(ui, &chord_parts(b.mods, b.key));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -579,7 +648,7 @@ impl App {
             }
             let wheel = matches!(b.key, VOLUME_DOWN | VOLUME_UP) && b.action.has_step() && editor.index.is_none();
             if wheel {
-                hint(ui, tr("Both wheel directions are added.", "Beide Drehrichtungen werden angelegt."));
+                hint(ui, tr("Louder and quieter are both added.", "Lauter und leiser werden beide angelegt."));
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -620,19 +689,6 @@ impl App {
     }
 
     fn voice(&mut self, ui: &mut Ui, s: &mut Shared) {
-        if self.recording_voice_key {
-            match s.live.capture {
-                Capture::Done(_, key) => {
-                    s.config.voice = key;
-                    s.config.voice_from_game = false;
-                    s.live.capture = Capture::Off;
-                    self.recording_voice_key = false;
-                }
-                Capture::Off => self.recording_voice_key = false,
-                Capture::Waiting(_) => {}
-            }
-            s.live.capture_modifiers = self.recording_voice_key;
-        }
         self.microphone(ui, s);
         group(ui, tr("Am I too loud?", "Bin ich zu laut?"), |ui| {
             hint(
@@ -643,7 +699,7 @@ impl App {
                 ),
             );
             if let Some(since) = s.live.calibration {
-                ui.label(bold(tr("Talk normally, as if explaining a round", "Sprich normal, als würdest du eine Runde erklären"), 18.0));
+                ui.label(bold(tr("Talk normally, the way you talk while playing", "Sprich normal, so wie du beim Spielen redest"), 18.0));
                 let part = ui.ctx().animate_value_with_time(ui.scope_id().with("learned"), s.live.learned, 0.2);
                 ui.add(egui::ProgressBar::new(part).desired_height(8.0).fill(colors(ui).accent));
                 let slow = since.elapsed().as_secs() >= 8 && s.live.learned < 0.3;
@@ -715,20 +771,20 @@ impl App {
                         }
                     });
                 });
-                let homes = [
-                    (1.3, 0.2, tr("House on its own: warns late", "Eigenes Haus: warnt spät")),
-                    (1.0, 0.3, tr("Newer building: warns when loud", "Neubau: warnt, wenn du laut bist")),
-                    (0.7, 0.3, tr("Thin walls: warns early", "Dünne Wände: warnt früh")),
-                    (0.45, 0.25, tr("Very thin walls: warns very early", "Sehr hellhörig: warnt sehr früh")),
+                let levels = [
+                    (1.3, 0.2, tr("Late: only when you are very loud", "Spät: nur wenn du sehr laut bist")),
+                    (1.0, 0.3, tr("Normal: when you are loud", "Normal: wenn du laut bist")),
+                    (0.7, 0.3, tr("Early: when you get louder", "Früh: wenn du lauter wirst")),
+                    (0.45, 0.25, tr("Very early: just above your normal voice", "Sehr früh: knapp über deiner normalen Stimme")),
                 ];
                 let detail =
                     tr("Sets the limit and the night for you. You can still fine-tune both", "Stellt Grenze und Nacht für dich ein. Beides kannst du danach noch anpassen");
-                row(ui, tr("How do you live?", "Wie wohnst du?"), detail, |ui| {
+                row(ui, tr("When to warn", "Wann warnen"), detail, |ui| {
                     let c = &mut s.config;
                     let current =
-                        homes.iter().find(|h| (h.0 - c.loud_limit).abs() < 0.01 && (h.1 - c.loud_night).abs() < 0.01).map_or(tr("Adjusted by you", "Selbst angepasst"), |h| h.2);
-                    egui::ComboBox::from_id_salt("home").width(270.0).selected_text(current).truncate().show_ui(ui, |ui| {
-                        for (limit, night, name) in homes {
+                        levels.iter().find(|h| (h.0 - c.loud_limit).abs() < 0.01 && (h.1 - c.loud_night).abs() < 0.01).map_or(tr("Adjusted by you", "Selbst angepasst"), |h| h.2);
+                    egui::ComboBox::from_id_salt("level").width(270.0).selected_text(current).truncate().show_ui(ui, |ui| {
+                        for (limit, night, name) in levels {
                             if ui.selectable_label(name == current, name).clicked() {
                                 (c.loud_limit, c.loud_night) = (limit, night);
                             }
@@ -809,7 +865,7 @@ impl App {
                 let text = match s.live.gate {
                     Some(true) => tr("Open, the others hear you", "Offen, die anderen hören dich"),
                     Some(false) => tr("Closed until you talk", "Zu, bis du sprichst"),
-                    None if !s.live.muted_apps.is_empty() => tr("Closed while you talk in game or to Claude", "Zu, während du im Spiel oder mit Claude sprichst"),
+                    None if !s.live.muted_apps.is_empty() => tr("Closed while you talk in game or dictate", "Zu, während du im Spiel sprichst oder diktierst"),
                     None if s.live.chatting && !s.live.chat_hears => tr("You muted yourself in the voice chat", "Du bist im Voice-Chat selbst stummgeschaltet"),
                     None if s.live.chatting && !s.live.gated => {
                         tr("The program using your microphone is not selected below, it stays open", "Das Programm an deinem Mikrofon ist unten nicht ausgewählt, es bleibt offen")
@@ -820,39 +876,45 @@ impl App {
                 lamp(ui, s.live.gate == Some(true), text);
             }
         });
-        group(ui, tr("Mute voice chat", "Voice-Chat stummschalten"), |ui| {
+        group(ui, tr("Voice chats", "Voice-Chats"), |ui| {
             hint(
                 ui,
                 tr(
-                    "Your friends do not hear you while you talk in game. If you muted yourself, OpenGameBar leaves that alone.",
-                    "Deine Freunde hören dich nicht, während du im Spiel sprichst. Hast du dich selbst stummgeschaltet, lässt OpenGameBar das so.",
+                    "The voice chats switched on here do not hear you while you hold the voice key of the game. If you muted yourself, OpenGameBar leaves that alone.",
+                    "Die hier eingeschalteten Voice-Chats hören dich nicht, solange du die Sprachtaste des Spiels hältst. Hast du dich selbst stummgeschaltet, lässt OpenGameBar das so.",
                 ),
             );
-            voice_apps(ui, &mut s.config, &s.live.mic_apps);
-            hint(ui, tr("Other voice chats appear here as soon as they use your microphone.", "Andere Voice-Chats erscheinen hier, sobald sie dein Mikrofon benutzen."));
+            voice_apps(ui, &mut s.config, &s.live, &mut self.seen_chats);
+            hint(
+                ui,
+                tr(
+                    "Voice chats appear here as soon as they run or use your microphone. If yours is missing, join a call once.",
+                    "Voice-Chats erscheinen hier, sobald sie laufen oder dein Mikrofon benutzen. Fehlt deiner, geh einmal in einen Anruf.",
+                ),
+            );
             line(ui);
-            let detail = tr("Reads the key from the settings of Counter-Strike 2", "Liest die Taste aus den Einstellungen von Counter-Strike 2");
-            row(ui, tr("Take the voice key from the game", "Sprachtaste aus dem Spiel übernehmen"), detail, |ui| {
-                switch(ui, &mut s.config.voice_from_game, tr("Voice key from the game", "Taste aus dem Spiel"));
-            });
-            let names: Vec<String> = s.live.voice_keys.iter().map(|k| key_name(*k)).collect();
-            row(ui, tr("Voice key in the game", "Sprachtaste im Spiel"), tr("The key you hold to talk", "Die Taste, die du zum Sprechen hältst"), |ui| {
-                let text = if self.recording_voice_key { tr("Press a key (Esc cancels)", "Taste drücken (Esc bricht ab)").to_string() } else { names.join(" / ") };
-                let button = ui.button(if text.is_empty() { tr("Choose", "Wählen") } else { &text });
-                if button.clicked() {
-                    button.surrender_focus();
-                    self.recording_voice_key = true;
-                    s.live.capture_modifiers = true;
-                    s.live.capture = Capture::Waiting(Instant::now());
+            let names = s.live.voice_keys.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" / ");
+            let detail = match &s.live.voice_game {
+                _ if names.is_empty() => tr("Without it nothing is muted while you talk in a game", "Ohne sie wird beim Sprechen im Spiel nichts stumm").to_string(),
+                Some(game) => format!("{}: {names}", app_label(game)),
+                None => names.clone(),
+            };
+            row(ui, tr("Voice key in the game", "Sprachtaste im Spiel"), &detail, |ui| {
+                if ui.button(if names.is_empty() { tr("Choose", "Wählen") } else { tr("Change", "Ändern") }).clicked() {
+                    (self.page, self.games_of) = (Page::Games, s.live.voice_game.clone());
                 }
             });
-            row(ui, tr("Also while Claude listens", "Auch wenn Claude zuhört"), "", |ui| {
-                switch(ui, &mut s.config.mute_on_claude, "Claude");
-            });
+            line(ui);
+            dictation(ui, &mut s.config, &s.live.mic_users);
             line(ui);
             let (on, text) = mute_status(&s.config, &s.live);
             lamp(ui, on, &text);
         });
+        let runs = chats(&s.config, &s.live).iter().any(|a| a == "teamspeak") || s.live.teamspeak != Link::NoKey;
+        if runs || !s.config.teamspeak_key.is_empty() || *self.has_teamspeak.get_or_insert_with(|| crate::teamspeak::find_key().is_some()) {
+            self.has_teamspeak = Some(true); // stays, also while the key is being replaced
+            self.teamspeak(ui, &mut s.config, &s.live.teamspeak);
+        }
     }
 
     /// Which microphone, and whether the app is listening
@@ -903,7 +965,7 @@ impl App {
                 Status::Running => {
                     let title = format!(
                         "{} “{}”",
-                        tr("In TeamSpeak and your game, choose the microphone", "Wähle in TeamSpeak und im Spiel das Mikrofon"),
+                        tr("In your voice chat and in the game, choose the microphone", "Wähle im Voice-Chat und im Spiel das Mikrofon"),
                         s.live.virtual_microphone.as_deref().unwrap_or(crate::filter::OUTPUT_NAME)
                     );
                     row(ui, &title, tr("The filter is running. Other sound is not rerouted", "Der Filter läuft. Anderer Ton wird nicht umgeleitet"), |_| {});
@@ -1022,11 +1084,19 @@ impl App {
             row(ui, tr("Music player", "Musik-Player"), detail, |ui| {
                 let c = &mut s.config;
                 let before = c.music_player.clone();
-                egui::ComboBox::from_id_salt("player").selected_text(app_label(&before)).show_ui(ui, |ui| {
-                    let running = s.live.apps.iter().map(|a| a.app.as_str()).filter(|a| !c.games.iter().any(|g| g == a));
+                let automatic = tr("Automatic", "Automatisch");
+                let shown = if c.music_player_auto { format!("{automatic}: {}", app_label(&before)) } else { app_label(&before) };
+                egui::ComboBox::from_id_salt("player").selected_text(shown).show_ui(ui, |ui| {
+                    if ui.selectable_label(c.music_player_auto, automatic).clicked() {
+                        c.music_player_auto = true;
+                    }
+                    let mut running: Vec<&str> = s.live.apps.iter().map(|a| a.app.as_str()).filter(|a| !c.games.iter().any(|g| g == a)).collect();
+                    running.sort_by_key(|a| !PLAYERS.contains(a));
                     let mut seen = std::collections::BTreeSet::new();
-                    for name in std::iter::once(before.as_str()).chain(PLAYERS).chain(running).filter(|n| seen.insert(*n)) {
-                        ui.selectable_value(&mut c.music_player, name.to_string(), app_label(name));
+                    for name in std::iter::once(before.as_str()).chain(running).chain(PLAYERS).filter(|n| seen.insert(*n)) {
+                        if ui.selectable_label(!c.music_player_auto && c.music_player == name, app_label(name)).clicked() {
+                            (c.music_player, c.music_player_auto) = (name.into(), false);
+                        }
                     }
                 });
             });
@@ -1048,10 +1118,6 @@ impl App {
                 switch(ui, &mut s.config.balance, "Balance");
             });
             line(ui);
-            let detail = tr(
-                "When you are out of the round, the music fades up. When someone talks, it drops. For games that report it, such as CS2",
-                "Bist du aus der Runde, blendet die Musik auf. Spricht jemand, wird sie leiser. Für Spiele, die das melden, etwa CS2",
-            );
             row(
                 ui,
                 tr("Back to normal after", "Zurück auf normal nach"),
@@ -1062,25 +1128,45 @@ impl App {
                     });
                 },
             );
-            line(ui);
-            let between = tr(
-                "Gets quieter slowly before the round starts, and is back once it is decided",
-                "Wird vor dem Rundenstart langsam leiser und ist da, sobald die Runde entschieden ist",
-            );
-            row(ui, tr("Music between rounds", "Musik zwischen den Runden"), between, |ui| {
-                switch(ui, &mut s.config.music_between_rounds, "Between rounds");
-            });
-            line(ui);
-            row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
-                let c = &mut s.config;
-                switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
-                if c.music_watching {
-                    ui.spacing_mut().slider_width = 90.0;
-                    percent(ui, &mut c.music_watching_volume, 0.0..=1.0);
-                }
-            });
         });
-        let mut apps: Vec<String> = [MUSIC, GAME, "discord", "teamspeak"].map(String::from).into();
+        // only for those who have such a game
+        if s.live.cs2_found || s.live.rounds {
+            group(ui, tr("Games with rounds", "Spiele mit Runden"), |ui| {
+                let known = crate::games::ALL.iter().filter(|g| g.parse.is_some()).map(|g| g.name).collect::<Vec<_>>().join(", ");
+                hint(ui, &format!("{} {known}", tr("Only for games that report their rounds. So far:", "Nur für Spiele, die ihre Runden melden. Bisher:")));
+                line(ui);
+                let between = tr(
+                    "Gets quieter slowly before the round starts, and is back once it is decided",
+                    "Wird vor dem Rundenstart langsam leiser und ist da, sobald die Runde entschieden ist",
+                );
+                row(ui, tr("Music between rounds", "Musik zwischen den Runden"), between, |ui| {
+                    switch(ui, &mut s.config.music_between_rounds, "Between rounds");
+                });
+                line(ui);
+                let casual = tr(
+                    "Off: where nothing is at stake, such as warmup, the music does not jump every time you die. Talking always lowers it",
+                    "Aus: Wo es um nichts geht, etwa beim Aufwärmen, springt die Musik nicht bei jedem Tod. Beim Reden wird sie immer leiser",
+                );
+                row(ui, tr("Round rules in casual modes too", "Rundenregeln auch in lockeren Modi"), casual, |ui| {
+                    switch(ui, &mut s.config.casual_rounds, "Casual");
+                });
+                line(ui);
+                let detail = tr(
+                    "When you are out of the round, the music fades up. When someone talks, it drops",
+                    "Bist du aus der Runde, blendet die Musik auf. Spricht jemand, wird sie leiser",
+                );
+                row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
+                    let c = &mut s.config;
+                    switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
+                    if c.music_watching {
+                        ui.spacing_mut().slider_width = 90.0;
+                        percent(ui, &mut c.music_watching_volume, 0.0..=1.0);
+                    }
+                });
+            });
+        }
+        let mut apps: Vec<String> = [MUSIC, GAME].map(String::from).into();
+        apps.extend(chats(&s.config, &s.live));
         apps.extend(
             s.live
                 .apps
@@ -1098,31 +1184,17 @@ impl App {
             .into_iter()
             .chain(s.config.games.iter().map(|g| (Some(g.clone()), app_label(g))))
             .collect();
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            let p = colors(ui);
-            for (game, name) in tabs {
-                let selected = self.rules_of == game;
-                let text = if selected { bold(name, 14.0) } else { RichText::new(name).color(p.weak) };
-                let button = ui.add(egui::Button::new(text).fill(if selected { p.raised } else { egui::Color32::TRANSPARENT }));
-                if button.clicked() {
-                    self.rules_of = game;
-                }
-            }
-        });
-        if self.rules_of.as_deref() == Some("cs2") {
-            self.cs2(ui, s);
-        }
+        tab_bar(ui, &mut self.rules_of, tabs);
         let party = self.rules_of.as_deref() == Some(PARTY);
         if party {
             group(ui, "", |ui| {
-                let detail = tr(
-                    "Replaces all other rules while music plays. Also mutes the CS2 music kits once set up under Counter-Strike 2",
-                    "Ersetzt alle anderen Regeln, solange Musik läuft. Macht auch die CS2-Musikkits stumm, sobald das unter Counter-Strike 2 eingerichtet ist",
-                );
+                let detail = tr("Replaces all other rules while music plays", "Ersetzt alle anderen Regeln, solange Musik läuft");
                 row(ui, tr("Party Mode", "Party-Modus"), detail, |ui| {
                     switch(ui, &mut s.config.party, tr("Party Mode", "Party-Modus"));
                 });
+                if s.live.cs2_found {
+                    hint(ui, tr("In Counter-Strike 2 it also mutes the music kits.", "In Counter-Strike 2 macht er auch die Musikkits stumm."));
+                }
             });
         }
         if !party && s.live.party {
@@ -1255,7 +1327,7 @@ impl App {
             let game = now.game.as_deref().filter(|_| now.in_game || now.playing).map_or(tr("No game", "Kein Spiel").into(), app_label);
             for (name, on) in [
                 (game.as_str(), now.in_game),
-                (tr("Playing a round", "In der Runde am Leben"), now.playing),
+                (tr("You are playing", "Du spielst"), now.playing),
                 (tr("Others talk in voice chat", "Andere sprechen im Voice-Chat"), now.someone_talks),
                 (tr("You are talking", "Du sprichst"), now.i_talk),
             ] {
@@ -1269,6 +1341,31 @@ impl App {
                 ),
             );
         });
+    }
+
+    /// Everything about games: what applies to all of them, and what is different in one
+    fn games(&mut self, ui: &mut Ui, s: &mut Shared) {
+        if self.games_of.as_ref().is_some_and(|g| !s.config.games.contains(g)) {
+            self.games_of = None;
+        }
+        let tabs = std::iter::once((None, tr("All games", "Alle Spiele").to_string())).chain(s.config.games.iter().map(|g| (Some(g.clone()), app_label(g)))).collect();
+        tab_bar(ui, &mut self.games_of, tabs);
+        self.record_voice_key(s);
+        if let Some(game) = self.games_of.clone() {
+            self.game(ui, s, &game);
+            return;
+        }
+        group(ui, "", |ui| {
+            let key = Some(s.config.voice).filter(|k| *k != 0).map(key_label).unwrap_or_default();
+            let detail = tr("The key you hold to talk. A game can have its own", "Die Taste, die du zum Sprechen hältst. Ein Spiel kann eine eigene haben");
+            row(ui, tr("Voice key in games", "Sprachtaste in Spielen"), detail, |ui| self.voice_key(ui, s, None, &key));
+            line(ui);
+            let known = crate::games::ALL.iter().map(|g| g.name).collect::<Vec<_>>().join(", ");
+            let detail = format!("{} {known}", tr("Read from the settings of the game. So far:", "Aus den Einstellungen des Spiels gelesen. Bisher:"));
+            row(ui, tr("Take the key from the game if possible", "Taste aus dem Spiel übernehmen, wenn möglich"), &detail, |ui| {
+                switch(ui, &mut s.config.voice_from_game, tr("Voice key from the game", "Taste aus dem Spiel"));
+            });
+        });
         group(ui, tr("Games", "Spiele"), |ui| {
             row(
                 ui,
@@ -1279,23 +1376,32 @@ impl App {
                 },
             );
             line(ui);
-            let mut remove = None;
+            let (mut open, mut remove) = (None, None);
             for game in &s.config.games {
-                let reports = crate::games::ALL.iter().any(|g| g.process == game && g.parse.is_some());
+                let reports = s.live.cs2_ready && crate::games::ALL.iter().any(|g| g.process == game && g.parse.is_some());
                 let detail = if reports {
                     tr("Reports your rounds itself", "Meldet deine Runden selbst")
                 } else {
-                    tr("Counts as playing while it is in front", "Gilt als Runde, solange es im Vordergrund ist")
+                    tr("You are playing while it is in front", "Du spielst, solange es im Vordergrund ist")
                 };
                 row(ui, &app_label(game), detail, |ui| {
+                    // from right to left, like in the list of shortcuts
                     if icon_button(ui, Icon::Remove, tr("Remove", "Entfernen"), 28.0).clicked() {
                         remove = Some(game.clone());
+                    }
+                    if icon_button(ui, Icon::Edit, tr("Settings of this game", "Einstellungen dieses Spiels"), 28.0).clicked() {
+                        open = Some(game.clone());
                     }
                 });
             }
             if let Some(game) = remove {
                 s.config.game_rules.remove(&game);
+                s.config.game_voice.remove(&game);
+                s.config.overlay_games.remove(&game);
                 s.config.set_game(&game, false);
+            }
+            if open.is_some() {
+                self.games_of = open;
             }
             let candidates: Vec<&str> = s.live.apps.iter().map(|a| a.app.as_str()).filter(|a| !s.config.games.iter().any(|g| g == a)).collect();
             ui.menu_button(tr("Add a running program", "Laufendes Programm hinzufügen"), |ui| {
@@ -1311,30 +1417,85 @@ impl App {
         });
     }
 
-    /// What only concerns Counter-Strike 2; lives in that game's tab.
-    fn cs2(&self, ui: &mut Ui, s: &mut Shared) {
+    /// What is different in one game
+    fn game(&mut self, ui: &mut Ui, s: &mut Shared, game: &str) {
         group(ui, "", |ui| {
-            let detail = if s.live.port_busy {
-                tr("Port 3737 is in use. Close the other program, then restart OpenGameBar", "Port 3737 ist belegt. Schließe das andere Programm und starte OpenGameBar neu")
-            } else if s.live.cs2_ready {
-                tr("Connected. If nothing arrives, restart CS2 once", "Verbunden. Kommt nichts an, starte CS2 einmal neu")
-            } else {
-                tr("Needs one small file in the game's cfg folder", "Braucht eine kleine Datei im cfg-Ordner des Spiels")
+            // from its files, so not in every frame
+            if self.game_keys.as_ref().is_none_or(|(at, of, ..)| of != game || at.elapsed() > Duration::from_secs(2)) {
+                let (keys, only_here) = crate::games::voice_keys(&s.config, Some(game));
+                self.game_keys = Some((Instant::now(), game.into(), keys, only_here.is_some()));
+            }
+            let keys = self.game_keys.as_ref().map(|(_, _, keys, _)| keys.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" / ")).unwrap_or_default();
+            let own = s.config.game_voice.contains_key(game);
+            let told = self.game_keys.as_ref().is_some_and(|k| k.3);
+            let detail = match () {
+                _ if own => tr("Only for this game", "Nur für dieses Spiel"),
+                _ if told => tr("Read from the settings of the game", "Aus den Einstellungen des Spiels gelesen"),
+                _ => tr("Same as in all games", "Wie in allen Spielen"),
             };
-            row(ui, tr("Know when you are alive", "Erkennen, ob du lebst"), detail, |ui| {
-                if !s.live.cs2_ready && !s.live.port_busy && primary(ui, tr("Connect", "Verbinden")).clicked() {
-                    self.controls.send(Event::SetupCs2);
+            row(ui, tr("Voice key", "Sprachtaste"), detail, |ui| {
+                self.voice_key(ui, s, Some(game), &keys);
+                if own && icon_button(ui, Icon::Remove, tr("No own key", "Keine eigene Taste"), 28.0).clicked() {
+                    s.config.game_voice.remove(game);
+                    self.game_keys = None;
                 }
             });
             line(ui);
-            let detail = tr(
-                "Off: the music does not jump every time you die there. Talking always lowers it",
-                "Aus: Die Musik springt dort nicht bei jedem Tod. Beim Reden wird sie immer leiser",
-            );
-            row(ui, tr("Round rules in warmup and deathmatch too", "Rundenregeln auch im Warmup und Deathmatch"), detail, |ui| {
-                switch(ui, &mut s.config.casual_rounds, "Casual");
+            if game == "cs2" {
+                let detail = if s.live.port_busy {
+                    tr("Port 3737 is in use. Close the other program, then restart OpenGameBar", "Port 3737 ist belegt. Schließe das andere Programm und starte OpenGameBar neu")
+                } else if s.live.cs2_ready {
+                    tr("Connected. If nothing arrives, restart CS2 once", "Verbunden. Kommt nichts an, starte CS2 einmal neu")
+                } else {
+                    tr(
+                        "Until then you are playing while it is in front. Needs one small file in the game's cfg folder",
+                        "Bis dahin spielst du, solange es im Vordergrund ist. Braucht eine kleine Datei im cfg-Ordner des Spiels",
+                    )
+                };
+                row(ui, tr("Know when you are alive", "Erkennen, ob du lebst"), detail, |ui| {
+                    if !s.live.cs2_ready && !s.live.port_busy && primary(ui, tr("Connect", "Verbinden")).clicked() {
+                        self.controls.send(Event::SetupCs2);
+                    }
+                });
+                hint(
+                    ui,
+                    tr(
+                        "“It gets tight” means here: the bomb is planted or you have 25 health or less.",
+                        "„Es wird eng“ heißt hier: Die Bombe liegt oder du hast höchstens 25 Leben.",
+                    ),
+                );
+            } else {
+                let detail = tr("You are playing while it is in front", "Du spielst, solange es im Vordergrund ist");
+                row(ui, tr("When you are playing", "Wann du spielst"), detail, |_| {});
+            }
+            line(ui);
+            let own = s.config.game_rules.contains_key(game);
+            row(ui, tr("Mix rules", "Mix-Regeln"), if own { tr("Only for this game", "Nur für dieses Spiel") } else { tr("Same as in all games", "Wie in allen Spielen") }, |ui| {
+                if ui.button(if own { tr("Change", "Ändern") } else { tr("Customise", "Anpassen") }).clicked() {
+                    (self.page, self.rules_of) = (Page::Rules, Some(game.into()));
+                }
             });
             line(ui);
+            let own = s.config.overlay_games.contains_key(game);
+            row(
+                ui,
+                tr("Place of the overlay", "Platz des Overlays"),
+                if own { tr("Only for this game", "Nur für dieses Spiel") } else { tr("Same as in all games", "Wie in allen Spielen") },
+                |ui| {
+                    if ui.button(if own { tr("Change", "Ändern") } else { tr("Customise", "Anpassen") }).clicked() {
+                        (self.page, self.overlay_of) = (Page::Overlay, Some(game.into()));
+                    }
+                },
+            );
+        });
+        if game == "cs2" {
+            self.music_kits(ui, s);
+        }
+    }
+
+    /// The music that Counter-Strike 2 plays itself
+    fn music_kits(&self, ui: &mut Ui, s: &mut Shared) {
+        group(ui, tr("Music of the game", "Musik des Spiels"), |ui| {
             let detail = tr("Bomb and 10-second music stay, they are useful", "Bomben- und 10-Sekunden-Musik bleiben, die sind nützlich");
             row(ui, tr("Mute music kits while your own music runs", "Musikkits stumm, wenn eigene Musik läuft"), detail, |ui| {
                 switch(ui, &mut s.config.cs2_kits_off, "Kits");
@@ -1354,6 +1515,90 @@ impl App {
                     }
                 });
             }
+        });
+    }
+
+    /// Button that shows a voice key and waits for a new one
+    fn voice_key(&mut self, ui: &mut Ui, s: &mut Shared, game: Option<&str>, name: &str) {
+        let waiting = self.recording_voice_key.as_ref().is_some_and(|of| of.as_deref() == game);
+        let text = match name {
+            _ if waiting => tr("Press a key (Esc cancels)", "Taste drücken (Esc bricht ab)"),
+            "" => tr("Choose", "Wählen"),
+            name => name,
+        };
+        let button = ui.button(text);
+        if button.clicked() {
+            button.surrender_focus();
+            self.recording_voice_key = Some(game.map(Into::into));
+            s.live.capture_modifiers = true;
+            s.live.capture = Capture::Waiting(Instant::now());
+        }
+    }
+
+    fn record_voice_key(&mut self, s: &mut Shared) {
+        let Some(game) = &self.recording_voice_key else { return };
+        if *game != self.games_of {
+            // another tab: nothing there says that a key is awaited
+            self.recording_voice_key = None;
+            (s.live.capture, s.live.capture_modifiers) = (Capture::Off, false);
+            return;
+        }
+        match s.live.capture {
+            Capture::Done(_, key) => {
+                match game {
+                    Some(game) => _ = s.config.game_voice.insert(game.clone(), key),
+                    None => s.config.voice = key,
+                }
+                s.live.capture = Capture::Off;
+                (self.recording_voice_key, self.game_keys) = (None, None);
+            }
+            Capture::Off => self.recording_voice_key = None,
+            Capture::Waiting(_) => {}
+        }
+        s.live.capture_modifiers = self.recording_voice_key.is_some();
+    }
+
+    /// Names of who is talking, from the one voice chat that tells
+    fn teamspeak(&mut self, ui: &mut Ui, c: &mut Config, link: &Link) {
+        group(ui, tr("Connect TeamSpeak", "TeamSpeak verbinden"), |ui| {
+            hint(
+                ui,
+                tr(
+                    "Shows the names of who is talking. Other voice chats do not tell them; there the overlay only shows that someone is talking.",
+                    "Zeigt die Namen derer, die gerade sprechen. Andere Voice-Chats verraten sie nicht; dort zeigt das Overlay nur, dass jemand spricht.",
+                ),
+            );
+            let status = match link {
+                Link::NoKey if c.teamspeak_key.is_empty() => "",
+                Link::NoKey => tr("Connecting …", "Verbindet …"),
+                Link::NotRunning => tr("TeamSpeak 3 is not running", "TeamSpeak 3 läuft nicht"),
+                Link::WrongKey => tr("TeamSpeak rejects this key", "TeamSpeak lehnt den Schlüssel ab"),
+                Link::NoServer => tr("Connected, but you are on no server", "Verbunden, aber du bist auf keinem Server"),
+                Link::Online(_) => tr("Connected", "Verbunden"),
+            };
+            row(ui, tr("API key", "API-Schlüssel"), status, |ui| {
+                let width = if c.teamspeak_key.is_empty() { 120.0 } else { 220.0 };
+                ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(width));
+                if c.teamspeak_key.is_empty() && primary(ui, tr("Find it for me", "Für mich suchen")).clicked() {
+                    self.no_teamspeak_key = match crate::teamspeak::find_key() {
+                        Some(key) => {
+                            c.teamspeak_key = key;
+                            false
+                        }
+                        None => true,
+                    };
+                }
+            });
+            if self.no_teamspeak_key && c.teamspeak_key.is_empty() {
+                hint(ui, tr("No key found. Start TeamSpeak 3 once with the ClientQuery addon", "Kein Schlüssel gefunden. Starte TeamSpeak 3 einmal mit dem Addon ClientQuery"));
+            }
+            hint(
+                ui,
+                tr(
+                    "You find it in TeamSpeak 3 under Tools > Options > Addons > ClientQuery > Settings. OpenGameBar only reads: whether you are muted and who is talking.",
+                    "Du findest ihn in TeamSpeak 3 unter Extras > Optionen > Addons > ClientQuery > Einstellungen. OpenGameBar liest nur: ob du stumm bist und wer spricht.",
+                ),
+            );
         });
     }
 
@@ -1537,39 +1782,6 @@ impl App {
                 tr(
                     "Messages stay on this computer and are not saved. Others can see them when you share your screen or record.",
                     "Nachrichten bleiben auf diesem Computer und werden nicht gespeichert. Andere sehen sie, wenn du deinen Bildschirm teilst oder aufnimmst.",
-                ),
-            );
-        });
-        group(ui, tr("Connect TeamSpeak", "TeamSpeak verbinden"), |ui| {
-            let status = match &s.live.teamspeak {
-                Link::NoKey if c.teamspeak_key.is_empty() => "",
-                Link::NoKey => tr("Connecting …", "Verbindet …"),
-                Link::NotRunning => tr("TeamSpeak 3 is not running", "TeamSpeak 3 läuft nicht"),
-                Link::WrongKey => tr("TeamSpeak rejects this key", "TeamSpeak lehnt den Schlüssel ab"),
-                Link::NoServer => tr("Connected, but you are on no server", "Verbunden, aber du bist auf keinem Server"),
-                Link::Online(_) => tr("Connected", "Verbunden"),
-            };
-            row(ui, tr("API key", "API-Schlüssel"), status, |ui| {
-                let width = if c.teamspeak_key.is_empty() { 120.0 } else { 220.0 };
-                ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(width));
-                if c.teamspeak_key.is_empty() && primary(ui, tr("Find it for me", "Für mich suchen")).clicked() {
-                    self.no_teamspeak_key = match crate::teamspeak::find_key() {
-                        Some(key) => {
-                            c.teamspeak_key = key;
-                            false
-                        }
-                        None => true,
-                    };
-                }
-            });
-            if self.no_teamspeak_key && c.teamspeak_key.is_empty() {
-                hint(ui, tr("No key found. Start TeamSpeak 3 once with the ClientQuery addon", "Kein Schlüssel gefunden. Starte TeamSpeak 3 einmal mit dem Addon ClientQuery"));
-            }
-            hint(
-                ui,
-                tr(
-                    "You find it in TeamSpeak 3 under Tools > Options > Addons > ClientQuery > Settings. OpenGameBar only reads: whether you are muted and who is talking.",
-                    "Du findest ihn in TeamSpeak 3 unter Extras > Optionen > Addons > ClientQuery > Einstellungen. OpenGameBar liest nur: ob du stumm bist und wer spricht.",
                 ),
             );
         });
@@ -1950,12 +2162,19 @@ impl eframe::App for App {
                     );
                 }
                 ui.add_space(6.0);
+                if self.page != std::mem::replace(&mut self.page_before, self.page) {
+                    self.has_teamspeak = self.has_teamspeak.filter(|found| *found); // look again
+                    if self.recording_voice_key.take().is_some() {
+                        (s.live.capture, s.live.capture_modifiers) = (Capture::Off, false);
+                    }
+                }
                 match self.page {
                     Page::Home => self.home(ui, s),
                     Page::Mixer => self.mixer(ui, s),
                     Page::Shortcuts => self.shortcuts(ui, s),
                     Page::Voice => self.voice(ui, s),
                     Page::Rules => self.rules(ui, s),
+                    Page::Games => self.games(ui, s),
                     Page::Capture => self.capture(ui, s),
                     Page::Overlay => self.overlay(ui, s),
                     Page::Settings => self.settings(ui, s),
@@ -2023,11 +2242,11 @@ impl App {
         }
         lock(&self.state).config.theme = if number < pages { "dark" } else { "light" }.into();
         self.page = Page::ALL[number % pages];
-        self.rules_of = None;
+        (self.rules_of, self.games_of) = (None, None);
         if number == 2 * pages + 1 {
             self.editor = None;
-            self.page = Page::Rules;
-            self.rules_of = Some("cs2".into());
+            self.page = Page::Games;
+            self.games_of = Some("cs2".into());
             lock(&self.state).config.cs2_kits_off = true;
             lock(&self.state).config.noise_filter = true;
         }

@@ -1,5 +1,5 @@
 //! Who hears whom? Whoever is muted disturbs nobody: music and overlay act on that.
-use crate::config::{Config, app_label, can_mute};
+use crate::config::{Config, app_label};
 use crate::engine::Live;
 use crate::rules::Hold;
 use crate::teamspeak::Link;
@@ -51,7 +51,7 @@ pub fn heard(mics: &[(String, bool, bool)], teamspeak: &Link, config: &Config, v
     };
     mics.iter().any(|(app, active, muted)| {
         // in games with push-to-talk the key counts, not the open microphone
-        let listens = can_mute(app) && app != "parec" || !voice_key && config.games.contains(app);
+        let listens = config.may_chat(app) || !voice_key && config.games.contains(app);
         *active && !muted && listens && !nobody(app)
     })
 }

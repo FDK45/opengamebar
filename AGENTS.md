@@ -2,7 +2,7 @@
 
 This file is for AI agents: how to set OpenGameBar up for a user, and what to keep in mind when changing its code.
 
-OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, music control, shortcuts, screenshots, recording, performance values, an in-game overlay, and rules that react to the game (Counter-Strike 2).
+OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, music control, shortcuts, screenshots, recording, performance values, an in-game overlay, and rules that react to the game: to any game while it is in front, and round by round to games that report it (Counter-Strike 2, or a script).
 
 ## Install it
 
@@ -75,7 +75,9 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `mute_except` | `ogb mute` | Voice chats that stay open while `mute_all` is on |
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: run `ogb cable install` once. Then every voice chat and game must use the microphone `OpenGameBar Microphone`; `ogb check` tells the exact name |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
-| `mute_on_claude` | on, off | Mute them also while the Claude app uses the microphone |
+| `dictation_apps` | `ogb dictation list`, `add`, `remove` | Programs the user dictates to. The chosen voice chats are muted while one of them listens, and it is never muted itself |
+| `game_voice` | `ogb game voice <process> <key\|general>` | Games in which the user holds another key to talk |
+| `music_player_auto` | `ogb set music_player auto` | Nobody chose the player, so it follows the one that runs |
 | `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
 | `warn_loud` | on, off | Too-loud warning; needs a calibrated voice |
 | `loud_limit` | 0.1 to 1.8 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier. The app shows half of it, as 0 to 1, in a live view under Voice where the user can drag it |
@@ -112,34 +114,35 @@ Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (small symbols while the r
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
-Presets, from the player's view, with their name in the app: `Standard` (Quieter in the round) music at 40 % in the round and 20 % when someone talks (default). `Focus` (Paused in the round) music pauses while alive. `Relaxed` (Only a bit quieter) music at 65 % in the round. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks. Presets made for certain games live in `presets/rules.json`; `ogb rule list` names them with their games.
+Presets, from the player's view, with their name in the app: `Standard` (Quieter while playing) music at 40 % while playing and 20 % when someone talks (default). `Focus` (Paused while playing) music pauses while playing. `Relaxed` (Only a bit quieter) music at 65 % while playing. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks. Presets made for certain games live in `presets/rules.json`; `ogb rule list` names them with their games.
 
-Party Mode (`ogb set party on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (Music over game, default) puts the music in front, `FiftyFifty` (Both equally loud) keeps both equally loud while the player is alive; in both the music drops sharply when someone talks or it gets tight.
+Party Mode (`ogb set party on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (Music over game, default) puts the music in front, `FiftyFifty` (Both equally loud) keeps both equally loud while playing; in both the music drops sharply when someone talks or it gets tight.
 
-Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; combine as `Ctrl+Alt+F8`. Fn is handled inside the keyboard and never reaches the computer. If a user wants Fn combinations, they assign F13 to F24 in their keyboard software and you bind that key.
+Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume up key` (also sent by a volume wheel); combine as `Ctrl+Alt+F8`. Fn is handled inside the keyboard and never reaches the computer. If a user wants Fn combinations, they assign F13 to F24 in their keyboard software and you bind that key.
 
 ### Walk a user through it
 
 1. Run `ogb check` and `ogb get`.
 2. Ask only what you cannot find out, in one short message and in their words:
-   - Should music pause during a round, or just get quieter? The same for every game?
+   - Should music pause while you play, or just get quieter? The same for every game?
    - Which key do you hold to talk in the game? Which voice chat should not hear you then?
    - Would you like a warning when you get too loud for your room?
    - What should the overlay show, and in which corner?
 3. Say what you are about to change, then change it. Ask before `connect-cs2` (it writes a file into the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
 4. Run `ogb check` again and give the user the steps marked `user`.
 
-Only the user can: calibrate their voice (app > Voice, a few seconds of talking), restart CS2, and turn on autostart (app > Settings). For TeamSpeak names, ask first and run `ogb connect-teamspeak`, or let them click "Find it for me" under Overlay. Never ask for the key in the chat.
+Only the user can: calibrate their voice (app > Voice, a few seconds of talking), restart CS2, and turn on autostart (app > Settings). For TeamSpeak names, ask first and run `ogb connect-teamspeak`, or let them click "Find it for me" under Voice. Never ask for the key in the chat.
 
 Example: "Quieter music while I play, and Discord should not hear my callouts":
 
 ```
 ogb rule preset Standard
-ogb set voice V
+ogb set voice <the key they named>
 ogb mute add discord
-ogb connect-cs2
 ogb check
 ```
+
+Only if they play Counter-Strike 2: `ogb connect-cs2`.
 
 ### Be honest about anti-cheat
 

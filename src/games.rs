@@ -42,6 +42,18 @@ pub struct Game {
 pub const ALL: &[Game] =
     &[Game { process: "cs2", name: "Counter-Strike 2", installed: || crate::gsi::folder().is_some(), parse: Some(crate::gsi::parse), voice_keys: crate::cs2_keys::voice_keys }];
 
+/// Keys to talk in this game, and the game if they hold only there: its own, else what the game
+/// says, else the one for all games. Without a game, what an installed one says, so that the
+/// settings already show it.
+pub fn voice_keys(config: &crate::config::Config, game: Option<&str>) -> (Vec<u32>, Option<String>) {
+    if let Some((game, key)) = game.and_then(|g| Some((g, config.game_voice.get(g)?))) {
+        return (vec![*key], Some(game.into()));
+    }
+    let known = ALL.iter().find(|g| config.voice_from_game && game.is_none_or(|now| now == g.process) && (g.installed)());
+    let told = known.map(|g| ((g.voice_keys)(), Some(g.process.to_string()))).filter(|(keys, _)| !keys.is_empty());
+    told.unwrap_or_else(|| (Some(config.voice).filter(|k| *k != 0).into_iter().collect(), None))
+}
+
 /// What is known about the front window. The process is not touched for this.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Front {
@@ -55,7 +67,7 @@ pub struct Front {
 }
 
 /// Folders where launchers put their games
-const FOLDERS: [&str; 14] = [
+const FOLDERS: [&str; 22] = [
     "/steamapps/common/",
     "/epic games/",
     "/riot games/",
@@ -70,16 +82,25 @@ const FOLDERS: [&str; 14] = [
     "/roblox/versions/",
     "/games/",
     "/lutris/",
+    "/heroic/",
+    "/hoyoplay/",
+    "/world of warcraft/",
+    "/overwatch/",
+    "/diablo iv/",
+    "/call of duty/",
+    "/prismlauncher/",
+    "/.minecraft/",
 ];
 
 /// Never a game, even if they are in game folders or run in full screen
-const NEVER: [&str; 34] = [
+const NEVER: [&str; 47] = [
     "steam",
     "steamwebhelper",
+    "heroic",
+    "hyp",
+    "prismlauncher",
     "epicgameslauncher",
     "epicwebhelper",
-    "riotclient",
-    "leagueclient",
     "galaxyclient",
     "battle.net",
     "upc",
@@ -88,34 +109,52 @@ const NEVER: [&str; 34] = [
     "rockstarservice",
     "rockstar games launcher",
     "minecraftlauncher",
-    "wallpaper",
     "ui32",
     "obs",
+    "obs64",
+    "obs32",
     "vrserver",
     "vrmonitor",
-    "chrome",
-    "firefox",
-    "msedge",
-    "opera",
-    "brave",
-    "vivaldi",
-    "vlc",
     "mpv",
-    "mpc-",
-    "spotify",
-    "discord",
+    "kodi",
+    "plex",
     "netflix",
+    "twitch",
     "explorer",
     "opengamebar",
     "powerpnt",
+    // tools that Steam also installs, or that run in full screen and keep the graphics card busy
+    "blender",
+    "krita",
+    "aseprite",
+    "soundpad",
+    "voicemod",
+    "resolve",
+    "adobe premiere pro",
+    "afterfx",
+    "photoshop",
+    "unity",
+    "unrealeditor",
+    "godot",
+    "code",
+    "devenv",
+    "teams",
+    "slack",
+    "element",
+    "telegram",
 ];
+/// The same for everything whose name begins like this
+const NEVER_BEGINS: [&str; 5] = ["leagueclient", "riotclient", "wallpaper", "mpc-", "epicgames"];
+/// Helpers that come with games
+const HELPERS: [&str; 6] = ["launcher", "setup", "crashhandler", "crashreport", "crashpad", "crashsender"];
 
 /// Is this a game? `busy`: the graphics card has been working noticeably for a few seconds.
 pub fn detect(front: &Front, busy: bool) -> bool {
     let app = front.app.as_str();
     // short names must match exactly, otherwise "steamworld" would fall under "steam"
-    let never = NEVER.iter().any(|n| app == *n || (app.starts_with(n) && ["leagueclient", "riotclient", "wallpaper", "obs", "mpc-", "epic"].iter().any(|p| n.starts_with(p))));
-    if app.is_empty() || never || app.contains("launcher") || app.contains("setup") || app.contains("crash") {
+    let known = |list: &[&str]| list.contains(&app);
+    let never = known(&NEVER) || known(&crate::config::BROWSERS) || known(&crate::config::PLAYERS) || known(&crate::config::VOICE_CHATS);
+    if app.is_empty() || never || NEVER_BEGINS.iter().any(|n| app.starts_with(n)) || HELPERS.iter().any(|h| app.contains(h)) {
         return false;
     }
     let path = front.path.replace('\\', "/").to_lowercase();
@@ -177,11 +216,11 @@ pub fn silence(game: &str) -> std::time::Duration {
 }
 
 /// Is the player active right now? If a game reports nothing, being in front counts.
-/// For games that could report, there is no guessing.
-pub fn playing(front_game: Option<&str>, last: Option<&Report>) -> bool {
+/// For games that were set up to report, there is no guessing.
+pub fn playing(front_game: Option<&str>, last: Option<&Report>, connected: bool) -> bool {
     match (last, front_game) {
         (Some(report), _) => report.told.playing == Some(true),
-        (None, Some(game)) => !ALL.iter().any(|g| g.process == game && g.parse.is_some()),
+        (None, Some(game)) => !connected || !ALL.iter().any(|g| g.process == game && g.parse.is_some()),
         (None, None) => false,
     }
 }
@@ -189,6 +228,17 @@ pub fn playing(front_game: Option<&str>, last: Option<&Report>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_can_have_its_own_voice_key() {
+        let mut config = crate::config::Config { voice: 0x56, voice_from_game: false, ..Default::default() };
+        config.game_voice.insert("valorant".into(), 0x58);
+        assert_eq!(voice_keys(&config, Some("valorant")), (vec![0x58], Some("valorant".into())));
+        assert_eq!(voice_keys(&config, Some("dota2")), (vec![0x56], None));
+        assert_eq!(voice_keys(&config, None), (vec![0x56], None));
+        config.voice = 0;
+        assert!(voice_keys(&config, Some("dota2")).0.is_empty());
+    }
 
     #[test]
     fn open_format_for_every_game() {
@@ -207,6 +257,8 @@ mod tests {
             ("dota2", r"D:\SteamLibrary\steamapps\common\dota 2 beta\game\bin\win64\dota2.exe"),
             ("fortniteclient-win64-shipping", r"C:\Program Files\Epic Games\Fortnite\x.exe"),
             ("valorant-win64-shipping", r"C:\Riot Games\VALORANT\live\x.exe"),
+            ("observer", r"D:\SteamLibrary\steamapps\common\Observer\observer.exe"),
+            ("crashbandicoot4", r"D:\SteamLibrary\steamapps\common\Crash\x.exe"),
             ("steamworld", r"C:\GOG Games\SteamWorld\steamworld.exe"),
             ("hl2_linux", "/home/a/.local/share/Steam/steamapps/common/Half-Life 2/hl2_linux"),
         ] {
@@ -215,6 +267,10 @@ mod tests {
         for (app, path) in [
             ("leagueclientux", r"C:\Riot Games\League of Legends\LeagueClientUx.exe"),
             ("wallpaper64", r"C:\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe"),
+            ("heroic", "/opt/Heroic/heroic"),
+            ("hyp", r"C:\Program Files\HoYoPlay\HYP.exe"),
+            ("unitycrashhandler64", r"D:\SteamLibrary\steamapps\common\Indie\x.exe"),
+            ("blender", r"D:\SteamLibrary\steamapps\common\Blender\blender.exe"),
             ("epicgameslauncher", r"C:\Program Files\Epic Games\Launcher\x.exe"),
             ("code", r"C:\Programs\VS Code\code.exe"),
             ("", ""),
@@ -234,10 +290,11 @@ mod tests {
     #[test]
     fn without_a_report_the_foreground_counts() {
         let alive = |playing| Report { game: "cs2".into(), told: Told { playing, ..Told::default() } };
-        assert!(playing(Some("cs2"), Some(&alive(Some(true)))));
-        assert!(!playing(Some("cs2"), Some(&alive(Some(false)))));
-        assert!(!playing(Some("cs2"), None)); // CS2 reports itself
-        assert!(playing(Some("valorant"), None));
-        assert!(!playing(None, None));
+        assert!(playing(Some("cs2"), Some(&alive(Some(true))), true));
+        assert!(!playing(Some("cs2"), Some(&alive(Some(false))), true));
+        assert!(!playing(Some("cs2"), None, true)); // CS2 reports itself
+        assert!(playing(Some("cs2"), None, false));
+        assert!(playing(Some("valorant"), None, true));
+        assert!(!playing(None, None, true));
     }
 }

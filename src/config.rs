@@ -132,7 +132,53 @@ pub const MUSIC: &str = "music";
 /// The rules of the Party Mode are stored under this name next to those of the games
 pub const PARTY: &str = "party-mode";
 /// Suggestions for the selection. Any player known to the system's media controls works.
-pub const PLAYERS: [&str; 7] = ["spotify", "applemusic", "deezer", "tidal", "foobar2000", "musicbee", "vlc"];
+pub const PLAYERS: [&str; 16] = [
+    "spotify",
+    "applemusic",
+    "youtube music",
+    "amazon music",
+    "deezer",
+    "tidal",
+    "qobuz",
+    "itunes",
+    "foobar2000",
+    "musicbee",
+    "aimp",
+    "winamp",
+    "strawberry",
+    "rhythmbox",
+    "elisa",
+    "vlc",
+];
+/// Voice chats that count as such even while their microphone is closed. Every other one counts
+/// as soon as it uses the microphone.
+pub const VOICE_CHATS: [&str; 8] = ["discord", "vesktop", "legcord", "teamspeak", "mumble", "ventrilo", "guilded", "zoom"];
+/// Music, videos and calls come from the same program here, so nothing can be told from its sound
+pub const BROWSERS: [&str; 12] = ["chrome", "chromium", "firefox", "msedge", "opera", "opera_gx", "brave", "vivaldi", "zen", "librewolf", "waterfox", "arc"];
+/// They use the microphone, but nobody listens there
+const NO_CHAT: [&str; 20] = [
+    "obs64",
+    "obs32",
+    "obs",
+    "streamlabs obs",
+    "audacity",
+    "reaper",
+    "nvidia share",
+    "nvidia app",
+    "radeonsoftware",
+    "gamebar",
+    "medal",
+    "outplayed",
+    "bandicam",
+    "gpu-screen-recorder",
+    "voicemod",
+    // these pass on the sound of the whole computer
+    "steelseriessonar",
+    "nvidia broadcast",
+    "krisp",
+    "claude",
+    "parec",
+];
 
 /// What triggers a mix rule
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -162,12 +208,12 @@ impl When {
 
     pub fn name(self) -> &'static str {
         match self {
-            When::Playing => tr("I am playing a round", "ich in der Runde lebe"),
+            When::Playing => tr("I am playing", "ich spiele"),
             When::AnyoneTalks => tr("anyone talks, me or others", "jemand spricht, ich oder andere"),
             When::SomeoneTalks => tr("others talk in voice chat", "andere im Voice-Chat sprechen"),
             When::ITalk => tr("I am talking", "ich spreche"),
-            When::Tight => tr("it gets tight (bomb, low health)", "es eng wird (Bombe, kaum Leben)"),
-            When::Out => tr("I am dead or waiting", "ich tot bin oder warte"),
+            When::Tight => tr("it gets tight (if the game reports it)", "es eng wird (wenn das Spiel es meldet)"),
+            When::Out => tr("I am out or waiting (if the game reports it)", "ich raus bin oder warte (wenn das Spiel es meldet)"),
         }
     }
 }
@@ -187,7 +233,7 @@ impl Only {
         match self {
             Only::Anytime => tr("at any time", "jederzeit"),
             Only::InGame => tr("only in a game", "nur im Spiel"),
-            Only::WhilePlaying => tr("only during a round", "nur in der Runde"),
+            Only::WhilePlaying => tr("only while I am playing", "nur während ich spiele"),
         }
     }
 }
@@ -227,8 +273,8 @@ impl Preset {
 
     pub fn name(self) -> &'static str {
         match self {
-            Preset::Standard => tr("Quieter in the round", "In der Runde leiser"),
-            Preset::Focus => tr("Paused in the round", "In der Runde Pause"),
+            Preset::Standard => tr("Quieter while playing", "Beim Spielen leiser"),
+            Preset::Focus => tr("Paused while playing", "Beim Spielen Pause"),
             Preset::Relaxed => tr("Only a bit quieter", "Nur etwas leiser"),
             Preset::Friends => tr("Only when talking", "Nur beim Reden"),
             Preset::MusicFirst => tr("Music over game", "Musik lauter als Spiel"),
@@ -247,29 +293,30 @@ impl Preset {
         if Preset::PARTY.contains(&self) {
             return format!("{} {} · {} {}", tr("Music", "Musik"), text(value(When::Playing, MUSIC)), tr("Game", "Spiel"), text(value(When::Playing, GAME)));
         }
-        format!("{} {} · {} {}", tr("Round", "Runde"), text(value(When::Playing, MUSIC)), tr("Talking", "Reden"), text(value(When::AnyoneTalks, MUSIC)))
+        format!("{} {} · {} {}", tr("In game", "Spielen"), text(value(When::Playing, MUSIC)), tr("Talking", "Reden"), text(value(When::AnyoneTalks, MUSIC)))
     }
 
     pub fn detail(self) -> &'static str {
         match self {
             Preset::Standard => tr(
-                "Music gets quieter while you are alive, and even quieter when you or others talk",
-                "Musik wird leiser, solange du lebst, und noch leiser, wenn du oder andere sprechen",
+                "Music gets quieter while you play, and even quieter when you or others talk",
+                "Musik wird leiser, solange du spielst, und noch leiser, wenn du oder andere sprechen",
             ),
             Preset::Focus => {
-                tr("Music pauses while you are alive and gets quieter when you or others talk", "Musik pausiert, solange du lebst, und wird leiser, wenn du oder andere sprechen")
+                tr("Music pauses while you play and gets quieter when you or others talk", "Musik pausiert, solange du spielst, und wird leiser, wenn du oder andere sprechen")
             }
-            Preset::Relaxed => tr("Music gets a bit quieter while you are alive. Talking changes nothing", "Musik wird etwas leiser, solange du lebst. Reden ändert nichts"),
-            Preset::Friends => {
-                tr("Music gets quieter while you or others talk. The round changes nothing", "Musik wird leiser, solange du oder andere sprechen. Die Runde ändert nichts")
-            }
+            Preset::Relaxed => tr("Music gets a bit quieter while you play. Talking changes nothing", "Musik wird etwas leiser, solange du spielst. Reden ändert nichts"),
+            Preset::Friends => tr(
+                "Music gets quieter while you or others talk. Playing alone changes nothing",
+                "Musik wird leiser, solange du oder andere sprechen. Das Spielen allein ändert nichts",
+            ),
             Preset::MusicFirst => tr(
                 "The game steps back, the music carries on. It drops sharply when someone talks or it gets tight",
                 "Das Spiel tritt zurück, die Musik läuft weiter. Sie fällt stark ab, wenn jemand spricht oder es eng wird",
             ),
             Preset::FiftyFifty => tr(
-                "Music and game equally loud while you are alive. The music drops sharply when someone talks or it gets tight",
-                "Musik und Spiel gleich laut, solange du lebst. Die Musik fällt stark ab, wenn jemand spricht oder es eng wird",
+                "Music and game equally loud while you play. The music drops sharply when someone talks or it gets tight",
+                "Musik und Spiel gleich laut, solange du spielst. Die Musik fällt stark ab, wenn jemand spricht oder es eng wird",
             ),
         }
     }
@@ -498,10 +545,12 @@ pub struct Config {
     /// Layout of the file, for later migrations
     pub version: u32,
     pub bindings: Vec<Binding>,
-    /// Push-to-talk key in CS2; a held state, therefore not a normal shortcut
+    /// Key held to talk in a game, for all games without their own; not a normal shortcut
     pub voice: u32,
     /// Read the push-to-talk key from the game's settings, if known; otherwise `voice` applies
     pub voice_from_game: bool,
+    /// Games in which the user talks with another key
+    pub game_voice: BTreeMap<String, u32>,
     /// Master switch for all mix rules
     pub auto_mix: bool,
     /// Load new versions automatically
@@ -546,7 +595,8 @@ pub struct Config {
     pub mute_all: bool,
     /// Exceptions to `mute_all`
     pub mute_except: Vec<String>,
-    pub mute_on_claude: bool,
+    /// Programs one dictates to: voice chats are muted while they listen, they themselves never are
+    pub dictation_apps: Vec<String>,
     /// The microphone is only open in voice chat while you are talking
     pub voice_gate: bool,
     /// Noise filter for the microphone via a virtual microphone
@@ -590,6 +640,8 @@ pub struct Config {
     pub teamspeak_key: String,
     /// Program name of the player that `MUSIC` refers to
     pub music_player: String,
+    /// Nobody chose the player: take the one that is running
+    pub music_player_auto: bool,
     pub language: String,
     pub theme: String,
     pub close_to_tray: bool,
@@ -609,20 +661,24 @@ impl Default for Config {
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
-                Binding::new(0, 0x21, Action::VolumeUp, MUSIC, 10, true),
-                Binding::new(0, 0x22, Action::VolumeDown, MUSIC, 10, true),
-                Binding::new(0, 0x23, Action::AutoMix, "", 5, true),
+                // alone, these keys belong to the camera or the chat in many games
+                Binding::new(CTRL, 0x21, Action::VolumeUp, MUSIC, 10, true),
+                Binding::new(CTRL, 0x22, Action::VolumeDown, MUSIC, 10, true),
+                Binding::new(CTRL, 0x23, Action::AutoMix, "", 5, true),
                 Binding::new(ALT, 0x47, Action::Menu, "", 5, false),
                 // free in the overlays of NVIDIA (Alt+F9, Alt+F10), AMD (Ctrl+Shift+...) and Steam (Ctrl+F11, Ctrl+F12)
                 Binding::new(CTRL, 0x78, Action::Screenshot, "", 5, false),
                 Binding::new(CTRL, 0x79, Action::Record, "", 5, false),
             ],
-            voice: 0x56,
+            // every game and every player has another one; a wrong guess would lower the music at random
+            voice: 0,
             voice_from_game: true,
+            game_voice: BTreeMap::new(),
             auto_mix: true,
             auto_update: true,
             menu_entry: true,
             music_player: "spotify".into(),
+            music_player_auto: true,
             balance: false,
             music_watching: true,
             music_between_rounds: true,
@@ -643,7 +699,7 @@ impl Default for Config {
             mute_apps: Vec::new(),
             mute_all: false,
             mute_except: Vec::new(),
-            mute_on_claude: false,
+            dictation_apps: Vec::new(),
             voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
@@ -718,6 +774,14 @@ impl Config {
             join_voice_chats(all);
             all.retain(|item| serde_json::from_value::<Item>(item.clone()).is_ok());
         }
+        // until 0.9.0 there was a switch for one such program
+        if given.remove("mute_on_claude") == Some(true.into()) {
+            given.entry("dictation_apps").or_insert(serde_json::json!(["claude"]));
+        }
+        // until 0.9.0 the player was always the one in the settings
+        if given.contains_key("music_player") {
+            given.entry("music_player_auto").or_insert(false.into());
+        }
         let old = !given.contains_key("overlay_games");
         let mut merged = serde_json::to_value(Config::default()).ok()?;
         for (key, value) in given {
@@ -737,7 +801,7 @@ impl Config {
         if config.version < 2 {
             config.join_talk_rules();
             // a push-to-talk key chosen by the user stays valid
-            config.voice_from_game = config.voice == Config::default().voice;
+            config.voice_from_game = matches!(config.voice, 0 | 0x56);
         }
         if config.version < 3 {
             config.lower_talk_rules();
@@ -797,7 +861,12 @@ impl Config {
         // a game itself must never be muted, otherwise the team cannot hear you
         let games = std::mem::take(&mut self.games);
         self.games = games.iter().map(|g| voice_app(g)).filter(|g| !g.is_empty()).collect();
-        self.mute_apps = std::mem::take(&mut self.mute_apps).iter().map(|a| voice_app(a)).filter(|a| can_mute(a) && !self.games.contains(a)).collect();
+        self.dictation_apps = std::mem::take(&mut self.dictation_apps).iter().map(|a| voice_app(a)).filter(|a| !a.is_empty() && !self.games.contains(a)).collect();
+        self.dictation_apps.sort();
+        self.dictation_apps.dedup();
+        let listens = &self.dictation_apps;
+        self.game_voice.retain(|_, key| *key != 0);
+        self.mute_apps = std::mem::take(&mut self.mute_apps).iter().map(|a| voice_app(a)).filter(|a| can_mute(a) && !self.games.contains(a) && !listens.contains(a)).collect();
         self.mute_apps.sort();
         self.mute_apps.dedup();
         self.mute_except = std::mem::take(&mut self.mute_except).iter().map(|a| voice_app(a)).filter(|a| can_mute(a)).collect();
@@ -932,6 +1001,36 @@ impl Config {
     }
 
     /// Should the microphone of this program (name as from `voice_app`) be muted while talking in game?
+    /// The one to follow from now on, if nobody chose a player and the current one is not running
+    pub fn other_player(&self, running: &[String]) -> Option<&'static str> {
+        let runs = |name: &str| running.iter().any(|app| app == name);
+        // whoever has rules or shortcuts for a player wants it to be something else than the music
+        let named = |name: &str| {
+            self.bindings.iter().any(|b| b.app == name)
+                || self.rules.iter().chain(&self.party_rules).chain(self.game_rules.values().chain(self.own_presets.values()).flatten()).any(|r| r.app == name)
+        };
+        if !self.music_player_auto || runs(&self.music_player) {
+            return None;
+        }
+        PLAYERS.into_iter().find(|p| runs(p) && !named(p))
+    }
+
+    /// Its microphone may be muted: neither a game nor a program one dictates to
+    pub fn mutable(&self, app: &str) -> bool {
+        let named = |list: &[String]| list.iter().any(|a| a == app);
+        can_mute(app) && !named(&self.dictation_apps) && !named(&self.games)
+    }
+
+    /// With an open microphone, others can hear the user there
+    pub fn may_chat(&self, app: &str) -> bool {
+        self.mutable(app) && (self.mute_apps.iter().any(|a| a == app) || !NO_CHAT.contains(&app) && !app.starts_with("voicemeeter"))
+    }
+
+    /// Does the sound of this program mean that others talk? `open`: it uses the microphone.
+    pub fn is_voice_chat(&self, app: &str, open: bool) -> bool {
+        VOICE_CHATS.contains(&app) || self.mute_apps.iter().any(|a| a == app) || open && self.may_chat(app) && !BROWSERS.contains(&app)
+    }
+
     pub fn mutes(&self, app: &str) -> bool {
         let named = |list: &[String]| list.iter().any(|a| a == app);
         if !self.mute_all {
@@ -939,8 +1038,7 @@ impl Config {
         }
         // Recordings should still hear you; in some games the voice goes to the team through Steam.
         // Whoever picks them explicitly gets them muted anyway.
-        const NO_CHAT: [&str; 8] = ["obs64", "obs32", "obs", "streamlabs obs", "audacity", "nvidia share", "steam", "parec"];
-        !named(&self.mute_except) && (named(&self.mute_apps) || can_mute(app) && !NO_CHAT.contains(&app) && !named(&self.games))
+        !named(&self.mute_except) && (named(&self.mute_apps) || self.may_chat(app) && app != "steam")
     }
 
     pub fn mutes_any(&self) -> bool {
@@ -1002,6 +1100,7 @@ impl Config {
         for b in all["bindings"].as_array_mut().into_iter().flatten().filter(|b| b["action"] == "Party") {
             b["action"] = "Drunk".into();
         }
+        all["mute_on_claude"] = self.dictation_apps.iter().any(|a| a == "claude").into();
         // 0.7.0 drops all parts of the overlay as soon as it does not know one of them
         all["overlay_parts"] = all["overlay_items"].take();
         let mut before = Vec::new();
@@ -1074,16 +1173,20 @@ pub fn voice_app(process: &str) -> String {
     match name.trim_end_matches(".exe") {
         "discordcanary" | "discordptb" | "discorddevelopment" => "discord".into(),
         "ts3client_win64" | "ts3client_win32" | "ts3client_linux_amd64" | "ts3client" => "teamspeak".into(),
+        "ms-teams" | "msteams" => "teams".into(),
         other => other.into(),
     }
 }
 
 pub fn can_mute(app: &str) -> bool {
-    !matches!(app, "" | "game" | "cs2" | "claude" | "opengamebar")
+    !matches!(app, "" | GAME | MUSIC | "opengamebar") && !crate::games::ALL.iter().any(|g| g.process == app)
 }
 
 pub fn app_label(app: &str) -> String {
-    match app {
+    if let Some(game) = crate::games::ALL.iter().find(|g| g.process == app) {
+        return game.name.into();
+    }
+    match app.trim_end_matches("-win64-shipping").trim_end_matches("-wingdk-shipping") {
         "" => tr("App in front", "Programm im Vordergrund").into(),
         "ts3client_win64" | "ts3client_win32" | "teamspeak" => "TeamSpeak".into(),
         GAME => tr("the game", "das Spiel").into(),
@@ -1091,8 +1194,13 @@ pub fn app_label(app: &str) -> String {
         "applemusic" => "Apple Music".into(),
         "musicbee" => "MusicBee".into(),
         "vlc" => "VLC".into(),
-        "cs2" => "Counter-Strike 2".into(),
-        _ => {
+        "youtube music" => "YouTube Music".into(),
+        "amazon music" => "Amazon Music".into(),
+        "itunes" => "iTunes".into(),
+        "foobar2000" => "foobar2000".into(),
+        "aimp" => "AIMP".into(),
+        "teams" => "Microsoft Teams".into(),
+        app => {
             let mut chars = app.chars();
             chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
         }
@@ -1102,6 +1210,48 @@ pub fn app_label(app: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_one_dictates_to_is_no_voice_chat() {
+        let old = Config::from_json(r#"{"mute_on_claude": true, "mute_all": true}"#).unwrap();
+        assert_eq!(old.dictation_apps, ["claude"]);
+        assert_eq!(old.for_file().unwrap()["mute_on_claude"], true, "an older version still understands it");
+        assert!(Config::from_json(r#"{"mute_on_claude": false}"#).unwrap().dictation_apps.is_empty());
+        let mut config = Config { dictation_apps: vec!["Dragon.exe".into()], mute_apps: vec!["dragon".into(), "discord".into()], mute_all: true, ..Config::default() };
+        config.clamp();
+        assert_eq!((config.dictation_apps.join(""), config.mute_apps.join("")), ("dragon".into(), "discord".into()));
+        assert!(!config.mutes("dragon") && config.mutes("discord"));
+    }
+
+    #[test]
+    fn follows_the_player_that_runs_until_one_is_chosen() {
+        let runs = |apps: &[&str]| apps.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let mut c = Config::default();
+        assert_eq!(c.other_player(&runs(&["game", "tidal"])), Some("tidal"));
+        assert_eq!(c.other_player(&runs(&["spotify", "tidal"])), None, "stays while the current one runs");
+        assert_eq!(c.other_player(&runs(&["chrome"])), None, "a browser is more than music");
+        c.rules.push(Rule::new(When::ITalk, "vlc", 50, Only::Anytime));
+        assert_eq!(c.other_player(&runs(&["vlc"])), None, "has a rule of its own");
+        c.own_presets.insert("Evening".into(), vec![Rule::new(When::Playing, "tidal", 50, Only::Anytime)]);
+        assert_eq!(c.other_player(&runs(&["tidal"])), None, "has a rule in a saved mix");
+        c.own_presets.clear();
+        c.music_player_auto = false;
+        assert_eq!(c.other_player(&runs(&["tidal"])), None);
+        assert!(!Config::from_json(r#"{"music_player": "spotify"}"#).unwrap().music_player_auto, "a file from before keeps its player");
+        assert!(Config::from_json("{}").unwrap().music_player_auto);
+    }
+
+    #[test]
+    fn any_program_with_an_open_microphone_is_a_voice_chat() {
+        let c = Config { games: vec!["valorant".into()], dictation_apps: vec!["dragon".into()], ..Config::default() };
+        assert!(c.is_voice_chat("mumble", false) && !c.is_voice_chat("teams", false));
+        assert!(c.is_voice_chat("teams", true) && c.is_voice_chat("element", true));
+        for app in ["valorant", "dragon", "obs64", "voicemeeter8x64", "chrome", "opengamebar", ""] {
+            assert!(!c.is_voice_chat(app, true), "{app}");
+        }
+        let chosen = Config { mute_apps: vec!["obs64".into()], ..Config::default() };
+        assert!(chosen.may_chat("obs64"), "a recorder the user picked opens and closes like a chat");
+    }
 
     #[test]
     fn default_shortcuts_are_free_in_other_overlays_and_own_ones_stay() {

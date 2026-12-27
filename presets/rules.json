@@ -2,8 +2,8 @@
   {
     "name": "Hear footsteps",
     "name_de": "Schritte hören",
-    "about": "For shooters. The music is very quiet while you are alive and pauses when it gets tight",
-    "about_de": "Für Shooter. Die Musik ist sehr leise, solange du lebst, und pausiert, wenn es eng wird",
+    "about": "For shooters. The music is very quiet while you play, and pauses when it gets tight if the game reports that",
+    "about_de": "Für Shooter. Die Musik ist sehr leise, solange du spielst, und pausiert, wenn es eng wird und das Spiel das meldet",
     "games": ["cs2", "valorant-win64-shipping", "r5apex", "r5apex_dx12", "rainbowsix", "tslgame"],
     "rules": [
       { "enabled": true, "when": "Playing", "app": "music", "percent": 20, "only": "Anytime" },
@@ -20,6 +20,17 @@
     "rules": [
       { "enabled": true, "when": "Playing", "app": "music", "percent": 80, "only": "Anytime" },
       { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 25, "only": "Anytime" }
+    ]
+  },
+  {
+    "name": "Follow the story",
+    "name_de": "Der Geschichte folgen",
+    "about": "For games with a lot of dialogue. The music is very quiet while you play",
+    "about_de": "Für Spiele mit viel Dialog. Die Musik ist sehr leise, solange du spielst",
+    "games": ["witcher3", "cyberpunk2077", "bg3", "bg3_dx11", "rdr2", "starfield", "hogwartslegacy"],
+    "rules": [
+      { "enabled": true, "when": "Playing", "app": "music", "percent": 15, "only": "Anytime" },
+      { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 10, "only": "Anytime" }
     ]
   }
 ]

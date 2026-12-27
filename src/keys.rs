@@ -28,7 +28,7 @@ pub fn key_name(vk: u32) -> String {
         0x6A => "Num *",
         0x6B => "Num +",
         0x6D => "Num -",
-        0x6E => "Num ,",
+        0x6E => tr("Num .", "Num ,"),
         0x6F => "Num /",
         0xA0 => tr("Left Shift", "Umschalt links"),
         0xA1 => tr("Right Shift", "Umschalt rechts"),
@@ -37,8 +37,8 @@ pub fn key_name(vk: u32) -> String {
         0xA4 => tr("Left Alt", "Alt links"),
         0xA5 => tr("Right Alt", "Alt rechts"),
         0xAD => tr("Mute key", "Stumm-Taste"),
-        VOLUME_DOWN => tr("Volume wheel down", "Lautstärkerad runter"),
-        VOLUME_UP => tr("Volume wheel up", "Lautstärkerad hoch"),
+        VOLUME_DOWN => tr("Volume down key", "Leiser-Taste"),
+        VOLUME_UP => tr("Volume up key", "Lauter-Taste"),
         0xB0 => tr("Next key", "Weiter-Taste"),
         0xB1 => tr("Previous key", "Zurück-Taste"),
         0xB3 => tr("Play key", "Play-Taste"),
@@ -50,20 +50,30 @@ pub fn key_name(vk: u32) -> String {
     name.into()
 }
 
-/// The individual key labels of a combination.
+/// What is printed on the key, for the window. `key_name` is the same everywhere and can be parsed.
+pub fn key_label(vk: u32) -> String {
+    let printed = if (0xBA..=0xE2).contains(&vk) { crate::platform::key_char(vk) } else { None };
+    printed.map_or_else(|| key_name(vk), |c| c.to_uppercase().collect())
+}
+
+/// The individual key labels of a combination, as printed on the keys.
 pub fn chord_parts(mods: u8, key: u32) -> Vec<String> {
+    parts(mods, key, key_label)
+}
+
+fn parts(mods: u8, key: u32, name: fn(u32) -> String) -> Vec<String> {
     let mut parts: Vec<String> = [(CTRL, tr("Ctrl", "Strg")), (ALT, "Alt"), (SHIFT, tr("Shift", "Umschalt")), (WIN, "Win")]
         .iter()
         .filter(|(bit, _)| mods & bit != 0)
         .map(|(_, name)| name.to_string())
         .collect();
     if key != 0 {
-        parts.push(key_name(key));
+        parts.push(name(key));
     }
     parts
 }
 
-/// Parses e.g. "Ctrl+Volume wheel up", also with short forms such as "PgUp" or "Mouse4".
+/// Parses e.g. "Ctrl+Volume up key", also with short forms such as "PgUp" or "Mouse4".
 pub fn parse_chord(text: &str) -> Result<(u8, u32), String> {
     let mut rest = text.trim();
     let mut mods = 0;
@@ -91,8 +101,9 @@ pub fn parse_key(text: &str) -> Result<u32, String> {
         "pgdn" | "pgdown" => 0x22,
         "ins" => 0x2D,
         "del" => 0x2E,
-        "wheelup" | "volumeup" => VOLUME_UP,
-        "wheeldown" | "volumedown" => VOLUME_DOWN,
+        "wheelup" | "volumeup" | "volumewheelup" | "lautstärkeradhoch" => VOLUME_UP,
+        "wheeldown" | "volumedown" | "volumewheeldown" | "lautstärkeradrunter" => VOLUME_DOWN,
+        "num," | "num." => 0x6E,
         _ => 0,
     };
     if alias != 0 {
@@ -102,11 +113,11 @@ pub fn parse_key(text: &str) -> Result<u32, String> {
     (3..255)
         .find(|vk| key_name(*vk).eq_ignore_ascii_case(text.trim()))
         .or_else(|| (3..255).find(|vk| !matches!(vk, 0x6D) && plain(&key_name(*vk)) == wanted))
-        .ok_or_else(|| format!("unknown key \"{text}\". Examples: F8, V, 5, Page Up, Mouse 4, Num +, F13, Volume wheel up. Any other key: \"Key <virtual key code>\""))
+        .ok_or_else(|| format!("unknown key \"{text}\". Examples: F8, V, 5, Page Up, Mouse 4, Num +, F13, Volume up key. Any other key: \"Key <virtual key code>\""))
 }
 
 pub fn chord_name(mods: u8, key: u32) -> String {
-    chord_parts(mods, key).join("+")
+    parts(mods, key, key_name).join("+")
 }
 
 #[cfg(test)]
@@ -128,6 +139,8 @@ mod tests {
         assert_eq!(parse_chord("Strg+Umschalt+f13"), Ok((CTRL | SHIFT, 0x7C)));
         assert_eq!(parse_chord("mouse4"), Ok((0, 5)));
         assert_eq!(parse_chord("Num +"), Ok((0, 0x6B)));
+        assert_eq!(parse_chord("Ctrl+Volume wheel up"), Ok((CTRL, VOLUME_UP)), "its name until 0.9.0");
+        assert_eq!(parse_chord("Num ,"), Ok((0, 0x6E)));
         assert!(parse_chord("Fn+F1").is_err());
         assert!(parse_chord("").is_err());
         assert!(parse_chord("Ctrl+").is_err());

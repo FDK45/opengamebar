@@ -24,7 +24,7 @@ use windows::Win32::System::Performance::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
@@ -444,7 +444,11 @@ impl Media {
             self.manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?.join().ok();
         }
         let manager = self.manager.as_ref()?;
-        let found = manager.GetSessions().ok()?.into_iter().find(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string_lossy().to_lowercase().contains(player)));
+        let found = manager
+            .GetSessions()
+            .ok()?
+            .into_iter()
+            .find(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string_lossy().to_lowercase().replace([' ', '-', '_'], "").contains(&player.replace([' ', '-', '_'], ""))));
         if only { found } else { found.or_else(|| manager.GetCurrentSession().ok()) }
     }
 
@@ -623,6 +627,13 @@ unsafe fn save_png(path: &std::path::Path, bgra: &[u8], width: u32, height: u32)
 
 pub fn key_down(vk: u32) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+/// The character on this key in the current keyboard layout
+pub fn key_char(vk: u32) -> Option<char> {
+    // the topmost bit marks a dead key such as an accent
+    let c = char::from_u32(unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) } & 0xFFFF)?;
+    (!c.is_control() && !c.is_whitespace()).then_some(c)
 }
 
 pub fn modifiers() -> u8 {

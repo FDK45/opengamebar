@@ -135,6 +135,11 @@ pub fn screens() -> Vec<[f32; 4]> {
 pub fn key_down(_: u32) -> bool {
     false
 }
+/// The character on this key; unknown here
+pub fn key_char(_: u32) -> Option<char> {
+    None
+}
+
 pub fn modifiers() -> u8 {
     0
 }

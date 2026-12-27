@@ -24,8 +24,8 @@ OpenGameBar is for people who play with music or voice chat running. It turns th
 
 ### Volume
 
-- Your music gets quieter when a game is in front, quieter again when someone talks in Discord, TeamSpeak or another voice chat, and goes back to where it was afterwards.
-- Any key, mouse button or volume wheel can control one app, so the wheel can turn Spotify down and leave the game alone. This works on the desktop too.
+- Your music gets quieter when a game is in front, quieter again when someone talks in your voice chat, and goes back to where it was afterwards.
+- Any key, mouse button or volume wheel can control one app, so the wheel can turn the music down and leave the game alone. This works on the desktop too.
 - You decide how far and how fast the volume changes, for all games or for a single one. There are presets to start from.
 - Party Mode keeps the music in front of the game sound and still turns it down when someone talks.
 
@@ -53,10 +53,10 @@ It can also show messages from WhatsApp, Signal, Telegram and others. This is of
 
 ### Voice
 
-- While you hold the voice key of your game, your mic in Discord or TeamSpeak is muted, so your friends there don't hear the callouts.
+- While you hold the voice key of your game, your mic in other voice chats is muted, so people there don't hear what you say to your team.
 - The mic can stay closed until you start talking.
 - A noise filter removes fans, typing and whistling. It runs on your own computer and uses [RNNoise](https://github.com/xiph/rnnoise).
-- If you live with thin walls, the edge of the screen glows when you get too loud. It judges how your voice sounds and not only the level. It makes mistakes: loud laughter can set it off, and it misses some shouts. [How it was measured](training/README.md).
+- If you have to keep your voice down, the edge of the screen glows when you get too loud. It judges how your voice sounds and not only the level. It makes mistakes: loud laughter can set it off, and it misses some shouts. [How it was measured](training/README.md).
 
 ![The too-loud warning glows at the screen edge](docs/too-loud.png)
 
@@ -70,15 +70,15 @@ The volume follows rules you can read and change. You can save your own set as a
 
 Any game, from any launcher. Most are recognised automatically, and you can add the others by hand.
 
-**Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. The music then fades down during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Mix rules > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays. For other games, a small script can [report the same](AGENTS.md#other-games).
+**Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. The music then fades down during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Games > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays. For other games, a small script can [report the same](AGENTS.md#other-games).
 
 **Anti-cheat:** OpenGameBar does not inject anything into the game, read its memory or send it input. It has no macros and no snap tap. The overlay is an ordinary window, so run the game borderless. How a particular anti-cheat judges it is up to its maker, so there is no guarantee.
 
 ## Which music and voice chat
 
-It controls the Spotify app until you pick another player under Mix rules. A browser works too, but then everything in that browser gets quieter.
+It follows the music player that is running, such as Spotify, Apple Music, Tidal or foobar2000, or the one you pick under Mix rules. A browser works too, but then everything in that browser gets quieter.
 
-On Windows, it notices friends by the sound of the voice chat, so the Discord and TeamSpeak apps need no setup. Discord in a browser tab does not work. The overlay then says that someone is talking there. It can also show the name in TeamSpeak 3 after one click under Overlay > Connect TeamSpeak. Discord and the voice chat of a game do not tell other programs who is talking.
+On Windows, it notices friends by the sound of the voice chat, so Discord, TeamSpeak, Mumble, Teams and others need no setup. Discord in a browser tab does not work. The overlay then says that someone is talking there. It can also show the name in TeamSpeak 3 after one click under Voice > Connect TeamSpeak. Other voice chats do not tell who is talking. On Linux, only TeamSpeak 3 can report that others are talking.
 
 ## Install
 

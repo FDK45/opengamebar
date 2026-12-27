@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/FDK45/opengamebar/compare/v0.8.0...v0.8.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* setting up the noise filter leaves your headset and microphone as the default ([#38](https://github.com/FDK45/opengamebar/issues/38)) ([0b237a7](https://github.com/FDK45/opengamebar/commit/0b237a7227ca4cb6263dc127b23cbccba775f470))
+
 ## [0.8.0](https://github.com/FDK45/opengamebar/compare/v0.7.0...v0.8.0) (2026-12-27)
 
 

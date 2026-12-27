@@ -18,6 +18,8 @@ public static class Win {
   [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr Ask(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+  public struct Spot { public int X, Y; }
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Spot p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
 }
@@ -131,6 +133,26 @@ Start-Sleep -Milliseconds 500; Get-Picture 'message' | Out-Null
 Test-That 'and goes by itself' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
 & $ogb messages remove 'Windows PowerShell' | Out-Null
 foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Music', 'TeamSpeak', 'Recording', 'Notices') { & $ogb overlay set $part events | Out-Null }
+
+# Windows must not have a row of pixels of its own at the top, it paints that white
+function Test-Whole($window) {
+  $r = [Win+Rect]::new(); $p = [Win+Spot]::new(); [void][Win]::GetWindowRect($window, [ref]$r); [void][Win]::ClientToScreen($window, [ref]$p)
+  $p.X -eq $r.Left -and $p.Y -eq $r.Top
+}
+Test-That 'the overlay has no line at the top' { Test-Whole (Get-Overlay) }
+
+# the quick menu over the window in front
+function Get-Menu { [Win]::FindWindow([NullString]::Value, 'OpenGameBar quick menu') }
+$game.Activate(); [Windows.Forms.Application]::DoEvents()
+& $ogb bind add Ctrl+F7 Menu | Out-Null; Start-Sleep 1
+[Windows.Forms.SendKeys]::SendWait('^{F7}')
+Test-That 'the shortcut opens the quick menu' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Menu) }
+Start-Sleep 1; Get-Picture 'menu' | Out-Null
+Test-That 'the quick menu has the keyboard' { [Windows.Forms.Application]::DoEvents(); [Win]::GetForegroundWindow() -eq (Get-Menu) }
+Test-That 'and no line at the top' { Test-Whole (Get-Menu) }
+[Windows.Forms.SendKeys]::SendWait('{ESC}')
+Test-That 'Escape closes the quick menu' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Menu)) }
+Test-That 'and the game is in front again' { [Windows.Forms.Application]::DoEvents(); [Win]::GetForegroundWindow() -eq $game.Handle }
 
 # arranging the overlay with the mouse, over the window in front
 function Get-Arranging { [Win]::FindWindow([NullString]::Value, 'OpenGameBar arranging') }

@@ -36,10 +36,65 @@ pub fn hour() -> u8 {
     unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as u8
 }
 
-/// Opens a program that needs administrator rights; Windows asks the user.
-pub fn run_as_admin(program: &std::path::Path) -> bool {
-    let (file, folder) = (HSTRING::from(program), HSTRING::from(program.parent().unwrap_or(program)));
-    unsafe { windows::Win32::UI::Shell::ShellExecuteW(None, windows::core::w!("runas"), &file, None, &folder, SW_SHOWNORMAL) }.0 as isize > 32
+/// Runs a program that needs administrator rights, without a window, and waits for it. Windows
+/// asks the user. true: it ran and reports success.
+pub fn run_as_admin(program: &std::path::Path, arguments: &str) -> bool {
+    use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let (file, folder, arguments) = (HSTRING::from(program), HSTRING::from(program.parent().unwrap_or(program)), HSTRING::from(arguments));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(arguments.as_ptr()),
+        lpDirectory: PCWSTR(folder.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
+            return false;
+        }
+        let mut code = 1;
+        let done = WaitForSingleObject(info.hProcess, 180_000) == WAIT_OBJECT_0 && GetExitCodeProcess(info.hProcess, &mut code).is_ok();
+        let _ = CloseHandle(info.hProcess);
+        done && code == 0
+    }
+}
+
+/// Gives the two ends of our virtual cable a name one recognises. Windows adds the driver's name
+/// in brackets, and that stays. No other device is touched.
+pub fn name_cable(microphone: &str, speaker: &str) -> Result<(), String> {
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{STGM_READ, STGM_READWRITE};
+    use windows::Win32::System::Variant::VT_LPWSTR;
+    let key = |fmtid: u128, pid| PROPERTYKEY { fmtid: windows::core::GUID::from_u128(fmtid), pid };
+    let full = key(0xa45c254e_df1c_4efd_8020_67d146a850e0, 14);
+    let first = key(0xa45c254e_df1c_4efd_8020_67d146a850e0, 2);
+    let rename = || unsafe {
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        for (flow, name) in [(eCapture, microphone), (eRender, speaker)] {
+            let devices = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+            for i in 0..devices.GetCount()? {
+                let device = devices.Item(i)?;
+                let known = device.OpenPropertyStore(STGM_READ)?.GetValue(&full)?.to_string();
+                if !known.contains("(VB-Audio Virtual Cable)") || !crate::filter::is_cable(&known) || known.starts_with(name) {
+                    continue;
+                }
+                let text = HSTRING::from(name);
+                let mut value = PROPVARIANT::default();
+                let inner = &mut *value.Anonymous.Anonymous;
+                inner.vt = VT_LPWSTR;
+                inner.Anonymous.pwszVal = PWSTR(text.as_ptr() as *mut _);
+                let store = device.OpenPropertyStore(STGM_READWRITE)?;
+                let result = store.SetValue(&first, &value).and_then(|_| store.Commit());
+                std::mem::forget(value); // the text belongs to us
+                result?;
+            }
+        }
+        windows::core::Result::Ok(())
+    };
+    rename().map_err(|e| e.message().to_string())
 }
 
 /// Two letters, for example "de"
@@ -270,6 +325,10 @@ fn content(notification: &UserNotification, wanted: &dyn Fn(&str) -> bool) -> wi
 
 pub fn open_notification_settings() {
     unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-notifications"), None, None, SW_SHOWNORMAL) };
+}
+
+pub fn open_sound_settings() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:sound"), None, None, SW_SHOWNORMAL) };
 }
 
 // ---------------------------------------------------------------- Media
@@ -705,6 +764,15 @@ pub fn cloak(title: &str, on: bool) {
     }
 }
 
+/// egui always asks winit for a shadow on borderless windows, and winit then leaves the top row
+/// of pixels to Windows, which paints it white. The content has to fill the whole window.
+unsafe extern "system" fn whole_window(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if message == WM_NCCALCSIZE && w.0 != 0 {
+        return LRESULT(0); // the rectangle stays as it is: no frame at all
+    }
+    unsafe { DefSubclassProc(window, message, w, l) }
+}
+
 /// Windows 11 draws a border, shadow and round corners on every window, even a transparent one.
 /// On the overlay this would show an empty box.
 pub fn no_frame(title: &str) {
@@ -722,7 +790,9 @@ pub fn no_frame(title: &str) {
         // winit leaves a frame style even on borderless windows; a thin line would remain at the top
         let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER).0 as i32;
         let style = GetWindowLongW(window, GWL_STYLE);
-        if style & frame != 0 {
+        let whole = GetWindowSubclass(window, Some(whole_window), 1, None).as_bool();
+        if style & frame != 0 || !whole {
+            let _ = SetWindowSubclass(window, Some(whole_window), 1, 0);
             SetWindowLongW(window, GWL_STYLE, style & !frame | WS_POPUP.0 as i32);
             let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }

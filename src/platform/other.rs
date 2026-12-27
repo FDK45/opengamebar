@@ -53,6 +53,7 @@ impl Inbox {
     }
 }
 pub fn open_notification_settings() {}
+pub fn open_sound_settings() {}
 
 pub struct Perf;
 #[allow(clippy::new_without_default)]
@@ -81,8 +82,12 @@ pub fn screenshot() -> Result<PathBuf, String> {
 pub fn hour() -> u8 {
     12
 }
-pub fn run_as_admin(_program: &std::path::Path) -> bool {
+pub fn run_as_admin(_program: &std::path::Path, _arguments: &str) -> bool {
     false // only for the driver on Windows
+}
+
+pub fn name_cable(_microphone: &str, _speaker: &str) -> Result<(), String> {
+    Ok(())
 }
 
 /// Two letters, for example "de"

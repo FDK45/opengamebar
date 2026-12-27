@@ -39,8 +39,12 @@ pub fn hour() -> u8 {
     output("date", &["+%H"]).and_then(|t| t.trim().parse().ok()).unwrap_or(12)
 }
 
-pub fn run_as_admin(_program: &std::path::Path) -> bool {
+pub fn run_as_admin(_program: &std::path::Path, _arguments: &str) -> bool {
     false // only for the driver on Windows
+}
+
+pub fn name_cable(_microphone: &str, _speaker: &str) -> Result<(), String> {
+    Ok(())
 }
 
 /// Two letters, for example "de"
@@ -225,6 +229,7 @@ fn without_markup(text: &str) -> String {
 }
 
 pub fn open_notification_settings() {}
+pub fn open_sound_settings() {}
 
 // ---------------------------------------------------------------- Audio
 

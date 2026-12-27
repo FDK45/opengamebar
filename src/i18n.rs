@@ -46,6 +46,11 @@ pub fn code() -> &'static str {
     LANGUAGES[CHOSEN.load(Ordering::Relaxed)].0
 }
 
+/// Written by someone who speaks it? The languages from `lang` are translated by AI so far.
+pub fn checked() -> bool {
+    CHOSEN.load(Ordering::Relaxed) < 2
+}
+
 pub fn tr(en: &'static str, de: &'static str) -> &'static str {
     match CHOSEN.load(Ordering::Relaxed) {
         0 => en,

@@ -19,6 +19,10 @@ pub struct Told {
     pub tight: bool,
     /// They are out of the round and watching the others
     pub watching: bool,
+    /// The round has not begun yet, for example the freeze time in CS2
+    pub starting: bool,
+    /// The round is decided; being alive no longer matters
+    pub over: bool,
     /// Nothing is at stake, for example warmup or deathmatch
     pub casual: bool,
 }
@@ -126,10 +130,15 @@ pub struct Report {
 
 impl Report {
     /// If nothing is at stake, being alive does not count: whoever dies every few seconds in deathmatch
-    /// should not hear the music jump. `rules`: the user wants the rules anyway.
-    pub fn settle(mut self, rules: bool) -> Self {
+    /// should not hear the music jump. `rules`: the user wants the rules anyway. `between`: the
+    /// music eases down before a round and is back as soon as it is decided.
+    pub fn settle(mut self, rules: bool, between: bool) -> Self {
         if self.told.casual && !rules {
-            self.told = Told { playing: Some(false), tight: false, watching: false, ..self.told };
+            self.told = Told { playing: Some(false), tight: false, watching: false, starting: false, over: false, ..self.told };
+        } else if !between {
+            self.told = Told { starting: false, over: false, ..self.told };
+        } else if self.told.over && self.told.playing.is_some() {
+            self.told = Told { playing: Some(false), tight: false, watching: true, ..self.told };
         }
         self
     }
@@ -144,6 +153,8 @@ fn parse_open(json: &Value) -> Option<Report> {
         typing: is("typing").unwrap_or(false),
         tight: is("tight").unwrap_or(false),
         watching: is("watching").unwrap_or(false),
+        starting: is("starting").unwrap_or(false),
+        over: is("over").unwrap_or(false),
         casual: is("casual").unwrap_or(false),
     };
     (!game.is_empty()).then_some(Report { game, told })

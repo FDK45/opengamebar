@@ -1,17 +1,18 @@
 //! The main window.
 use crate::config::{Action, Binding, Config, Detail, GAME, MUSIC, Only, PARTY, PLAYERS, Preset, Rule, Shipped, Show, VOLUME_DOWN, VOLUME_UP, When, app_label, conflict};
+use crate::controls::{Controls, percent};
 use crate::engine::{self, Cable, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_name};
-use crate::messages;
 use crate::overlay::{self, Content};
 use crate::platform;
 use crate::teamspeak::Link;
 use crate::update::{self, Status};
 use crate::widgets::*;
+use crate::{menu, messages};
 use eframe::egui::{self, Align, Frame, Layout, Margin, Rect, RichText, Sense, Ui, ViewportBuilder, ViewportCommand, vec2};
 use std::collections::VecDeque;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -66,7 +67,7 @@ struct Editor {
 
 struct App {
     state: State,
-    sender: Sender<Event>,
+    controls: Controls,
     engine: Option<std::thread::JoinHandle<()>>,
     page: Page,
     editor: Option<Editor>,
@@ -149,7 +150,7 @@ pub fn run() -> eframe::Result {
             }
             Ok(Box::new(App {
                 state,
-                sender,
+                controls: Controls(sender),
                 engine: Some(engine),
                 page: Page::Home,
                 editor: None,
@@ -177,15 +178,6 @@ pub fn run() -> eframe::Result {
             }))
         }),
     )
-}
-
-fn percent(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>) -> bool {
-    ui.add(
-        egui::Slider::new(value, range)
-            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-            .custom_parser(|t| t.trim_end_matches(['%', ' ']).parse::<f64>().ok().map(|v| v / 100.0)),
-    )
-    .changed()
 }
 
 /// One switch for all voice chats, individual ones below: known ones, selected ones and all
@@ -229,33 +221,7 @@ fn mute_status(config: &Config, live: &Live) -> (bool, String) {
     (false, text)
 }
 
-/// Why the music is quieter right now
-fn music_status(live: &Live, player: &str) -> Option<String> {
-    let talking = match &live.teamspeak {
-        Link::Online(t) if !t.talking.is_empty() => format!("{} {}", t.talking.join(", "), tr("talking", "am Reden")),
-        _ => tr("someone talks in voice chat", "jemand spricht im Voice-Chat").into(),
-    };
-    let why = match live.music_reason? {
-        When::ITalk => tr("you are talking", "du sprichst").into(),
-        When::Playing => tr("you are in a round", "du lebst in der Runde").into(),
-        When::Tight => tr("it gets tight", "es wird eng").into(),
-        When::Out => tr("you are out", "du bist draußen").into(),
-        _ => talking,
-    };
-    let what = format!("{} {}", app_label(player), tr("is quieter", "ist leiser"));
-    let mode = if live.party { format!("{} · ", tr("Party Mode", "Party-Modus")) } else { String::new() };
-    Some(format!("{mode}{what}: {why}"))
-}
-
 impl App {
-    fn send(&self, event: Event) {
-        let _ = self.sender.send(event);
-    }
-
-    fn act(&self, action: Action) {
-        self.send(Event::Run(Binding::new(0, 0, action, "", 5, false)));
-    }
-
     fn show_window(&mut self, ctx: &egui::Context, show: bool) {
         self.visible = show;
         if show && std::mem::take(&mut self.quiet) > 0 {
@@ -268,79 +234,9 @@ impl App {
         }
     }
 
-    fn volume_row(&self, ui: &mut Ui, app: &mut engine::AppVolume, name_width: f32) {
-        ui.horizontal(|ui| {
-            ui.set_min_height(38.0);
-            let (icon, name) = if app.muted { (Icon::Silent, tr("Unmute", "Ton an")) } else { (Icon::Sound, tr("Mute", "Stumm")) };
-            if icon_button(ui, icon, name, 30.0).clicked() {
-                app.muted = !app.muted;
-                self.send(Event::SetMute(app.app.clone(), app.muted));
-            }
-            if name_width > 0.0 {
-                ui.allocate_ui_with_layout(vec2(name_width, 30.0), Layout::left_to_right(Align::Center), |ui| {
-                    ui.set_width(name_width);
-                    ui.add(egui::Label::new(app_label(&app.app)).truncate());
-                });
-            }
-            ui.spacing_mut().interact_size.x = VALUE;
-            ui.spacing_mut().slider_width = (ui.available_width() - VALUE - ui.spacing().item_spacing.x).max(80.0);
-            if app.muted {
-                ui.visuals_mut().selection.bg_fill = colors(ui).line;
-            }
-            if percent(ui, &mut app.volume, 0.0..=1.0) {
-                self.send(Event::SetVolume(app.app.clone(), app.volume));
-            }
-        });
-    }
-
-    fn media(&self, ui: &mut Ui, live: &mut Live, player: &str) {
-        let p = colors(ui);
-        ui.horizontal(|ui| {
-            let (cover, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-            ui.painter().rect_filled(cover, 5.0, p.raised);
-            Icon::Music.paint(ui.painter(), Rect::from_center_size(cover.center(), vec2(28.0, 28.0)), if live.track.is_some() { p.accent } else { p.weak });
-            ui.add_space(6.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_enabled_ui(live.track.is_some(), |ui| {
-                    if icon_button(ui, Icon::Next, tr("Next track", "Nächster Titel"), 36.0).clicked() {
-                        self.act(Action::Next);
-                    }
-                    let playing = live.track.as_ref().is_some_and(|t| t.playing);
-                    let (icon, name) = if playing { (Icon::Pause, "Pause") } else { (Icon::Play, tr("Play", "Abspielen")) };
-                    if icon_button(ui, icon, name, 44.0).clicked() {
-                        self.act(Action::PlayPause);
-                    }
-                    if icon_button(ui, Icon::Previous, tr("Previous track", "Voriger Titel"), 36.0).clicked() {
-                        self.act(Action::Previous);
-                    }
-                });
-                ui.with_layout(Layout::top_down(Align::Min).with_main_align(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    let (title, detail) = match &live.track {
-                        Some(t) if !t.title.is_empty() => (t.title.as_str(), t.artist.as_str()),
-                        Some(_) => (tr("Playing", "Wiedergabe"), ""),
-                        None => (tr("Nothing is playing", "Es läuft nichts"), tr("Start your music player", "Starte deinen Musik-Player")),
-                    };
-                    ui.add_space(if detail.is_empty() { 20.0 } else { 9.0 }); // centred next to the 64 px high picture
-                    ui.add(egui::Label::new(bold(title, 18.0)).truncate());
-                    if !detail.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(detail).color(p.weak)).truncate());
-                    }
-                });
-            });
-        });
-        if let Some(app) = live.apps.iter_mut().find(|a| a.app == player) {
-            ui.add_space(4.0);
-            self.volume_row(ui, app, 0.0);
-        }
-        if let Some(why) = music_status(live, player) {
-            lamp(ui, true, &why);
-        }
-    }
-
     fn home(&mut self, ui: &mut Ui, s: &mut Shared) {
         group(ui, "", |ui| {
-            self.media(ui, &mut s.live, &s.config.music_player);
+            self.controls.media(ui, &mut s.live, &s.config.music_player);
             // the two reasons why nothing would otherwise happen, silently
             let mut missing = |ui: &mut Ui, text: &str, button: &str, tab: Option<&str>| {
                 row(ui, text, "", |ui| {
@@ -362,9 +258,9 @@ impl App {
                 let text = format!("{} {}", app_label(&game), tr("is muted in the volume mixer", "ist im Lautstärkemixer stumm"));
                 row(ui, &text, "", |ui| {
                     if ui.button(tr("Unmute", "Ton an")).clicked() {
-                        self.send(Event::SetMute(game.clone(), false));
+                        self.controls.send(Event::SetMute(game.clone(), false));
                         if s.live.apps.iter().any(|a| a.app == game && a.volume < 0.01) {
-                            self.send(Event::SetVolume(game.clone(), 0.5)); // full volume at once would be a shock
+                            self.controls.send(Event::SetVolume(game.clone(), 0.5)); // full volume at once would be a shock
                         }
                     }
                 });
@@ -460,12 +356,12 @@ impl App {
                 s.config.overlay = !on;
             }
             if tile(ui, width, Icon::Camera, "Screenshot", tr("Take now", "Jetzt aufnehmen"), false).clicked() {
-                self.act(Action::Screenshot);
+                self.controls.act(Action::Screenshot);
             }
             let time = s.live.recording.map(|t| t.elapsed().as_secs());
             let text = time.map_or(tr("Start", "Starten").into(), |t| format!("{:02}:{:02}", t / 60, t % 60));
             if tile(ui, width, Icon::Record, tr("Recording", "Aufnahme"), &text, time.is_some()).clicked() {
-                self.act(Action::Record);
+                self.controls.act(Action::Record);
             }
         });
         if let Some(page) = go {
@@ -506,7 +402,7 @@ impl App {
             let why = crate::rules::why(&s.live.situation);
             let Live { apps, levels, mixed, .. } = &mut s.live;
             for app in apps {
-                self.volume_row(ui, app, 150.0);
+                self.controls.volume_row(ui, app, 150.0);
                 let level = levels.get(&app.app).copied();
                 let normal = mixed.get(&crate::config::voice_app(&app.app)).or(mixed.get(&app.app)).copied();
                 level_row(ui, level, normal.map(|n| (n, app.volume, why)), 196.0);
@@ -751,7 +647,7 @@ impl App {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
                 if ui.button(tr("Cancel", "Abbrechen")).clicked() {
-                    self.send(Event::CancelCalibration);
+                    self.controls.send(Event::CancelCalibration);
                 }
                 return;
             }
@@ -794,8 +690,8 @@ impl App {
                     hint(
                         ui,
                         tr(
-                            "Red means the warning was on. Drag the line, or talk and then tell the app how it was.",
-                            "Rot heißt: Da lief die Warnung. Zieh die Linie, oder sprich und sag der App danach, wie es war.",
+                            "The bars are your voice, red ones are above the line. Drag the line, or talk and then tell the app how it was.",
+                            "Die Balken sind deine Stimme, rote liegen über der Linie. Zieh die Linie, oder sprich und sag der App danach, wie es war.",
                         ),
                     );
                 }
@@ -808,17 +704,18 @@ impl App {
                     });
                 });
                 let homes = [
-                    (1.3, 0.2, tr("House on its own", "Eigenes Haus")),
-                    (1.0, 0.3, tr("Flat in a newer building", "Wohnung im Neubau")),
-                    (0.7, 0.3, tr("Old building, thin walls", "Altbau, dünne Wände")),
-                    (0.45, 0.25, tr("Neighbours have complained", "Nachbarn haben sich beschwert")),
+                    (1.3, 0.2, tr("House on its own: warns late", "Eigenes Haus: warnt spät")),
+                    (1.0, 0.3, tr("Newer building: warns when loud", "Neubau: warnt, wenn du laut bist")),
+                    (0.7, 0.3, tr("Thin walls: warns early", "Dünne Wände: warnt früh")),
+                    (0.45, 0.25, tr("Very thin walls: warns very early", "Sehr hellhörig: warnt sehr früh")),
                 ];
                 let detail =
-                    tr("Sets the limit and how much stricter it is at night. Then adjust it to your room", "Setzt die Grenze und wie viel strenger es nachts ist. Danach anpassen");
-                row(ui, tr("Starting point for your home", "Startwert für dein Zuhause"), detail, |ui| {
+                    tr("Sets the limit and the night for you. You can still fine-tune both", "Stellt Grenze und Nacht für dich ein. Beides kannst du danach noch anpassen");
+                row(ui, tr("How do you live?", "Wie wohnst du?"), detail, |ui| {
                     let c = &mut s.config;
-                    let current = homes.iter().find(|h| (h.0 - c.loud_limit).abs() < 0.01 && (h.1 - c.loud_night).abs() < 0.01).map_or(tr("Choose", "Auswählen"), |h| h.2);
-                    egui::ComboBox::from_id_salt("home").width(220.0).selected_text(current).truncate().show_ui(ui, |ui| {
+                    let current =
+                        homes.iter().find(|h| (h.0 - c.loud_limit).abs() < 0.01 && (h.1 - c.loud_night).abs() < 0.01).map_or(tr("Adjusted by you", "Selbst angepasst"), |h| h.2);
+                    egui::ComboBox::from_id_salt("home").width(270.0).selected_text(current).truncate().show_ui(ui, |ui| {
                         for (limit, night, name) in homes {
                             if ui.selectable_label(name == current, name).clicked() {
                                 (c.loud_limit, c.loud_night) = (limit, night);
@@ -882,7 +779,7 @@ impl App {
             ui.horizontal(|ui| {
                 let start = if calibrated { ui.button(tr("Calibrate again", "Neu einmessen")) } else { primary(ui, tr("Calibrate", "Einmessen")) };
                 if start.clicked() {
-                    self.send(Event::Calibrate);
+                    self.controls.send(Event::Calibrate);
                 }
                 if ui.button(tr("Show warning", "Warnung zeigen")).clicked() {
                     self.preview = Some(Instant::now());
@@ -996,38 +893,21 @@ impl App {
                     row(ui, &title, tr("The filter is running. Other sound is not rerouted", "Der Filter läuft. Anderer Ton wird nicht umgeleitet"), |_| {});
                 }
                 Status::NeedsCable => {
-                    let title = tr("One free driver is missing: VB-CABLE", "Ein kostenloser Treiber fehlt: VB-CABLE");
+                    let title = tr("One step is missing: the virtual microphone", "Ein Schritt fehlt: das virtuelle Mikrofon");
                     let detail = tr(
-                        "Windows needs it for a virtual microphone. Install it, restart the PC, and the filter starts by itself",
-                        "Windows braucht ihn für ein virtuelles Mikrofon. Installieren, PC neu starten, dann läuft der Filter von selbst",
+                        "OpenGameBar sets it up in the background; Windows asks for permission once",
+                        "OpenGameBar richtet es im Hintergrund ein; Windows fragt einmal um Erlaubnis",
                     );
                     row(ui, title, detail, |ui| {
-                        if ui.button(tr("Open website", "Website öffnen")).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab("https://vb-audio.com/Cable/"));
-                        }
-                        if ui.add_enabled(s.live.cable != Cable::Loading, egui::Button::new(tr("Download and install", "Laden und installieren"))).clicked() {
-                            crate::cable::install(&self.state);
+                        if ui.add_enabled(s.live.cable != Cable::Working, egui::Button::new(tr("Set up", "Einrichten"))).clicked() {
+                            crate::cable::start(&self.state, true);
                         }
                     });
-                    match &s.live.cable {
-                        Cable::Idle => {}
-                        Cable::Loading => hint(ui, tr("Downloading from vb-audio.com …", "Lädt von vb-audio.com …")),
-                        Cable::Started => hint(
-                            ui,
-                            tr(
-                                "Choose Install Driver in the window that opened, then restart the PC. Check your default sound device afterwards",
-                                "Wähle im neuen Fenster „Install Driver“ und starte den PC neu. Prüfe danach dein Standard-Audiogerät",
-                            ),
-                        ),
-                        Cable::Failed(error) => {
-                            ui.label(RichText::new(error).color(colors(ui).danger));
-                        }
-                    }
                     hint(
                         ui,
                         tr(
-                            "It is made by VB-Audio and is donationware: if you find it useful, please support them",
-                            "Er stammt von VB-Audio und ist Donationware: Wenn er dir nützt, unterstütze sie bitte",
+                            "Uses the driver VB-CABLE by VB-Audio. It is donationware: if it helps you, support them at www.vb-cable.com",
+                            "Nutzt den Treiber VB-CABLE von VB-Audio. Er ist Donationware: Wenn er dir hilft, unterstütze sie auf www.vb-cable.com",
                         ),
                     );
                 }
@@ -1035,6 +915,31 @@ impl App {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
                 Status::Off => hint(ui, tr("Starting …", "Startet …")),
+            }
+            match &s.live.cable {
+                Cable::Idle => {}
+                Cable::Working => hint(ui, tr("One moment, Windows is working on the driver …", "Einen Moment, Windows arbeitet am Treiber …")),
+                Cable::Failed(error) => {
+                    ui.label(RichText::new(error).color(colors(ui).danger));
+                }
+            }
+            if s.live.output.as_deref().is_some_and(crate::filter::swallows_sound) {
+                line(ui);
+                let text = tr("Your sound goes into the virtual device, so you hear nothing", "Dein Ton läuft ins virtuelle Gerät, darum hörst du nichts");
+                row(ui, text, tr("Choose your headset or speakers in Windows", "Wähle in Windows dein Headset oder deine Lautsprecher"), |ui| {
+                    if ui.button(tr("Sound settings", "Sound-Einstellungen")).clicked() {
+                        platform::open_sound_settings();
+                    }
+                });
+            }
+            if s.config.cable_by_us && s.live.cable != Cable::Working && s.live.filter != Status::NeedsCable {
+                line(ui);
+                row(ui, tr("Virtual microphone", "Virtuelles Mikrofon"), tr("Set up by OpenGameBar", "Von OpenGameBar eingerichtet"), |ui| {
+                    if ui.button(tr("Remove", "Entfernen")).clicked() {
+                        s.config.noise_filter = false;
+                        crate::cable::start(&self.state, false);
+                    }
+                });
             }
         });
     }
@@ -1139,6 +1044,14 @@ impl App {
                     });
                 },
             );
+            line(ui);
+            let between = tr(
+                "Gets quieter slowly before the round starts, and is back once it is decided",
+                "Wird vor dem Rundenstart langsam leiser und ist da, sobald die Runde entschieden ist",
+            );
+            row(ui, tr("Music between rounds", "Musik zwischen den Runden"), between, |ui| {
+                switch(ui, &mut s.config.music_between_rounds, "Between rounds");
+            });
             line(ui);
             row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
                 let c = &mut s.config;
@@ -1392,7 +1305,7 @@ impl App {
             };
             row(ui, tr("Know when you are alive", "Erkennen, ob du lebst"), detail, |ui| {
                 if !s.live.cs2_ready && !s.live.port_busy && primary(ui, tr("Connect", "Verbinden")).clicked() {
-                    self.send(Event::SetupCs2);
+                    self.controls.send(Event::SetupCs2);
                 }
             });
             line(ui);
@@ -1413,14 +1326,10 @@ impl App {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
                 line(ui);
-                let detail = if s.live.kits_unloaded {
-                    tr(
-                        "Still missing, the music kits stay on. In Steam: right-click CS2, Properties, Launch options. Then restart the game",
-                        "Fehlt noch, die Musikkits bleiben an. In Steam: Rechtsklick auf CS2, Eigenschaften, Startoptionen. Danach das Spiel neu starten",
-                    )
-                } else {
-                    tr("Add it once in Steam. It applies from the next start of the game", "Einmal bei Steam eintragen. Gilt ab dem nächsten Start des Spiels")
-                };
+                let detail = tr(
+                    "OpenGameBar sets it up, just restart CS2 once. Only if the kits still play: add this in Steam under CS2, Properties, Launch options",
+                    "OpenGameBar richtet es ein, starte nur CS2 einmal neu. Nur falls die Kits dann noch spielen: trag das in Steam bei CS2 unter Eigenschaften, Startoptionen ein",
+                );
                 row(ui, &format!("{}: {}", tr("Launch option", "Startoption"), crate::cs2_music::LAUNCH_OPTION), detail, |ui| {
                     if ui.button(tr("Copy", "Kopieren")).clicked() {
                         ui.ctx().copy_text(crate::cs2_music::LAUNCH_OPTION.into());
@@ -1455,7 +1364,7 @@ impl App {
                 hint(ui, detail);
                 ui.horizontal(|ui| {
                     if primary(ui, button).clicked() {
-                        self.act(action);
+                        self.controls.act(action);
                     }
                     if ui.button(tr("Open folder", "Ordner öffnen")).clicked() {
                         platform::open_folder(video);
@@ -1742,7 +1651,11 @@ impl App {
                     }
                 });
             };
-            row(ui, tr("Language", "Sprache"), "", |ui| {
+            let ai = tr(
+                "This translation was made by AI and not checked by a native speaker yet. Corrections are welcome on GitHub",
+                "Diese Übersetzung stammt von einer KI und ist noch nicht von Muttersprachlern geprüft. Korrekturen gern auf GitHub",
+            );
+            row(ui, tr("Language", "Sprache"), if i18n::checked() { "" } else { ai }, |ui| {
                 let mut languages = vec![("auto", tr("Same as system", "Wie das System"))];
                 languages.extend(i18n::LANGUAGES);
                 // its own characters are only loaded while it is chosen
@@ -1882,7 +1795,7 @@ impl eframe::App for App {
             }
             self.voice_at = Instant::now();
             let s = lock(&self.state);
-            self.voice.push_back(Heard { score: s.live.score, limit: s.live.loud_limit, warned: s.live.alarm > 0.0 });
+            self.voice.push_back(Heard { score: s.live.score, speaking: s.live.speaking });
             drop(s);
             if self.voice.len() > VOICE_LENGTH {
                 self.voice.pop_front();
@@ -1908,6 +1821,7 @@ impl eframe::App for App {
             renew_fonts(ctx);
         }
         overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref().filter(|_| self.page == Page::Overlay));
+        menu::window(ctx, &self.state, &self.controls);
         ctx.request_repaint_after(Duration::from_millis(if self.visible { 50 } else { 100 }));
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
@@ -2076,8 +1990,7 @@ impl App {
             self.voice = (0..VOICE_LENGTH)
                 .map(|i| {
                     let score = (i as f32 * 0.09).sin().max(0.0) * (0.75 + 0.6 * (i as f32 / 40.0).sin().abs() + 0.12 * (i as f32 * 2.1).sin());
-                    let limit = if i < 60 { 0.7 } else { 1.0 };
-                    Heard { score, limit, warned: score > limit }
+                    Heard { score, speaking: i % 40 > 6 }
                 })
                 .collect();
         }

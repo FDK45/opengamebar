@@ -51,7 +51,8 @@ jobs:
           mkdir "$folder" out
           cp README.md AGENTS.md LICENSE "$folder"
           if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/{opengamebar,ogb}.exe "$folder"
+            pwsh packaging/cable.ps1 target/release
+            cp target/release/{opengamebar,ogb}.exe target/release/VB-CABLE.zip "$folder"
             7z a "out/$folder.zip" "$folder" > /dev/null
           else
             cp target/release/{opengamebar,ogb} packaging/install.sh docs/logo.svg "$folder"

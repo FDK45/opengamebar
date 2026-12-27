@@ -28,13 +28,14 @@ pub enum Action {
     NoiseFilter,
     Overlay,
     Arrange,
+    Menu,
     Panel,
     Screenshot,
     Record,
 }
 
 impl Action {
-    pub const ALL: [Action; 15] = [
+    pub const ALL: [Action; 16] = [
         Action::VolumeUp,
         Action::VolumeDown,
         Action::Mute,
@@ -47,6 +48,7 @@ impl Action {
         Action::NoiseFilter,
         Action::Overlay,
         Action::Arrange,
+        Action::Menu,
         Action::Panel,
         Action::Screenshot,
         Action::Record,
@@ -66,6 +68,7 @@ impl Action {
             Action::NoiseFilter => tr("Noise filter on/off", "Rauschfilter an/aus"),
             Action::Overlay => tr("Overlay on/off", "Overlay an/aus"),
             Action::Arrange => tr("Arrange the overlay", "Overlay anordnen"),
+            Action::Menu => tr("Open/close the quick menu", "Schnellmenü öffnen/schließen"),
             Action::Panel => tr("Open/hide OpenGameBar", "OpenGameBar öffnen/ausblenden"),
             Action::Screenshot => "Screenshot",
             Action::Record => tr("Start/stop recording", "Aufnahme starten/stoppen"),
@@ -402,8 +405,10 @@ impl Part {
                 "Bei Ereignissen: welches Programm leiser oder lauter wird und warum. Immer: dein Musik-Player",
             ),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
-            Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),
-            Part::Discord => tr("Whether Discord uses your mic or is muted", "Ob Discord dein Mikro benutzt oder stumm ist"),
+            Part::TeamSpeak => tr("On events: who is talking. Always: your mic and sound too", "Bei Ereignissen: wer spricht. Immer: auch dein Mikro und Ton"),
+            Part::Discord => {
+                tr("On events: briefly when it is muted or unmuted. Always: whether it uses your mic", "Bei Ereignissen: kurz beim Stummschalten. Immer: ob es dein Mikro benutzt")
+            }
             Part::Recording => tr("Running time", "Laufende Zeit"),
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
@@ -490,6 +495,8 @@ pub struct Config {
     pub balance: bool,
     /// Out of the round and watching: the music gets this volume instead of its normal one
     pub music_watching: bool,
+    /// Before a round the music gets quieter slowly, and it is back as soon as the round is decided
+    pub music_between_rounds: bool,
     pub music_watching_volume: f32,
     /// Seconds from the last word until everything is back at its normal volume
     pub restore_seconds: f32,
@@ -569,6 +576,8 @@ pub struct Config {
     pub close_to_tray: bool,
     /// The hint about the icon next to the clock was already shown
     pub tray_explained: bool,
+    /// OpenGameBar set up the driver VB-CABLE, so it may also remove it
+    pub cable_by_us: bool,
     pub gsi_token: String,
 }
 
@@ -577,14 +586,14 @@ impl Default for Config {
         // The volume wheel needs a keyboard hook. It should not run without being asked for.
         let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
-            version: 3,
+            version: 4,
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
                 Binding::new(0, 0x21, Action::VolumeUp, MUSIC, 10, true),
                 Binding::new(0, 0x22, Action::VolumeDown, MUSIC, 10, true),
                 Binding::new(0, 0x23, Action::AutoMix, "", 5, true),
-                Binding::new(ALT, 0x47, Action::Panel, "", 5, false),
+                Binding::new(ALT, 0x47, Action::Menu, "", 5, false),
                 Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false),
                 Binding::new(ALT, 0x79, Action::Record, "", 5, false),
             ],
@@ -596,6 +605,7 @@ impl Default for Config {
             music_player: "spotify".into(),
             balance: false,
             music_watching: true,
+            music_between_rounds: true,
             music_watching_volume: 1.0,
             restore_seconds: 1.0,
             rules: Preset::Standard.rules(),
@@ -646,6 +656,7 @@ impl Default for Config {
             theme: "auto".into(),
             close_to_tray: true,
             tray_explained: false,
+            cable_by_us: false,
             gsi_token: String::new(),
         }
     }
@@ -701,7 +712,12 @@ impl Config {
         if config.version < 3 {
             config.lower_talk_rules();
         }
-        config.version = 3;
+        if config.version < 4 {
+            // the usual shortcut now opens the quick menu, and from there the app
+            let before = Binding::new(ALT, 0x47, Action::Panel, "", 5, false);
+            config.bindings.iter_mut().filter(|b| **b == before).for_each(|b| b.action = Action::Menu);
+        }
+        config.version = 4;
         Some(config)
     }
 

@@ -139,6 +139,10 @@ pub struct Live {
     pub toggle_panel: bool,
     /// The overlay is being arranged with the mouse: over this game, or everywhere (None)
     pub arranging: Option<Option<String>>,
+    /// The quick menu is open
+    pub menu: bool,
+    /// Device that plays the sound of all programs
+    pub output: Option<String>,
     /// Setup of the virtual cable for the noise filter
     pub cable: Cable,
     pub stopped: bool,
@@ -156,9 +160,8 @@ impl Live {
 pub enum Cable {
     #[default]
     Idle,
-    Loading,
-    /// The setup of its maker is open or was run
-    Started,
+    /// The driver is being installed or removed
+    Working,
     Failed(String),
 }
 
@@ -286,6 +289,8 @@ struct Engine {
     /// speed of the running fade
     speeds: BTreeMap<String, f32>,
     talked: Option<Instant>,
+    /// The round is about to begin, as of the last look
+    starting: bool,
     announce: rules::Announce,
     game_session: Vec<platform::Session>,
     /// Programs whose level the mixer page shows
@@ -422,10 +427,16 @@ impl Engine {
             }
             Action::Arrange => {
                 let live = &mut lock(&self.state).live;
+                live.menu = false;
                 live.arranging = match live.arranging {
                     Some(_) => None,
                     None => Some(live.situation.game.clone().filter(|_| live.situation.in_game)),
                 };
+            }
+            Action::Menu => {
+                let live = &mut lock(&self.state).live;
+                live.menu ^= true;
+                live.arranging = None;
             }
             Action::Panel => lock(&self.state).live.toggle_panel = true,
             Action::Screenshot => {
@@ -579,7 +590,7 @@ impl Engine {
             self.player = config.music_player.clone();
         }
         let mut wanted = if config.auto_mix || party { mix(config.rules_for(rule_set(now, party)), now) } else { BTreeMap::new() };
-        let music = wanted.remove(MUSIC);
+        let music = wanted.remove(MUSIC).map(|percent| if now.starting { percent.max(rules::EASE_TO) } else { percent });
         let pause = music == Some(0);
         if let Some(percent) = music.filter(|_| !pause) {
             let other = wanted.entry(self.player.clone()).or_insert(100);
@@ -640,10 +651,11 @@ impl Engine {
         // after talking, part of the time has already passed waiting
         let waited = if self.talked.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { config.pause().as_secs_f32() } else { 0.0 };
         for (app, d) in &self.undo.volumes {
-            if self.goals.get(app) != Some(&goals[app]) || !self.speeds.contains_key(app) {
-                self.speeds.insert(app.clone(), rules::fade_speed(d.volume(), d.normal * goals[app], config.restore_seconds - waited));
+            if self.goals.get(app) != Some(&goals[app]) || self.starting != now.starting || !self.speeds.contains_key(app) {
+                self.speeds.insert(app.clone(), rules::fade_speed(d.volume(), d.normal * goals[app], rules::fade_time(now, config.restore_seconds) - waited));
             }
         }
+        self.starting = now.starting;
         self.goals = goals;
         if !news.is_empty() && self.announce.allows(Instant::now(), now.someone_talks || now.i_talk) {
             news.sort_by_key(|v| v.app != self.player);
@@ -1040,6 +1052,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         written: BTreeMap::new(),
         speeds: BTreeMap::new(),
         talked: None,
+        starting: false,
         announce: rules::Announce::default(),
         game_session: Vec::new(),
         meters: Vec::new(),
@@ -1089,6 +1102,7 @@ impl Engine {
         let mut kits_at = Instant::now();
         let mut keys_at: Option<(Instant, u32, bool)> = None;
         let mut claude = false;
+        let own = std::env::current_exe().ok().and_then(|p| Some(p.file_stem()?.to_str()?.to_lowercase())).unwrap_or_default();
         let mut was_muting = false;
 
         loop {
@@ -1117,8 +1131,11 @@ impl Engine {
                         }
                     }
                     Event::Game(new) => {
-                        let casual = lock(&state).config.casual_rounds;
-                        scene.report(new.settle(casual), Instant::now());
+                        let (casual, between) = {
+                            let config = &lock(&state).config;
+                            (config.casual_rounds, config.music_between_rounds)
+                        };
+                        scene.report(new.settle(casual, between), Instant::now());
                     }
                     Event::Run(binding) => self.run(&binding),
                     Event::SetVolume(app, volume) => {
@@ -1159,7 +1176,11 @@ impl Engine {
             i18n::set(&config.language);
             platform::set_wheel(config::wheel_mask(&config.bindings, lock(&state).live.situation.in_game), capturing);
 
-            let front = config::voice_app(&platform::front_app());
+            let mut front = config::voice_app(&platform::front_app());
+            let over = |live: &Live| live.menu || live.arranging.is_some();
+            if front == own && over(&lock(&state).live) {
+                front = seen.0.clone(); // our menu over the game does not end the game's mix
+            }
             if front != seen.0 {
                 seen = (front.clone(), Instant::now(), None);
             }
@@ -1249,6 +1270,7 @@ impl Engine {
                         lock(&state).toast(format!("{}: {new}", tr("Sound now comes from", "Ton kommt jetzt aus")));
                     }
                     self.output = output.or(self.output.take());
+                    lock(&state).live.output = self.output.clone();
                 }
                 let mut apps: Vec<AppVolume> = Vec::new();
                 let sessions = platform::sessions(false);
@@ -1295,6 +1317,7 @@ impl Engine {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
                     let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player), apps.iter().any(|a| a.app == "cs2"));
+                    let result = result.and(cs2_music::hook(kits_off));
                     let unloaded = kits_off && result.is_ok() && cs2_music::loaded_at_start() == Some(false);
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();

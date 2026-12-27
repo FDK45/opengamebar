@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange messages)
+PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -266,6 +266,18 @@ check "once more" 1 open; sleep 1.5; check "it stays while it has the focus" 1 w
 xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going to another window ends it" 0 windows arranging
 kill $GAME
 ;;
+menu) # quick menu over the game
+ogb bind add Ctrl+F7 Menu >/dev/null; sleep 1
+"$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
+open() { for i in 1 2 3 4; do press ctrl+F7; sleep 1; [ "$(windows 'quick menu')" = 1 ] && break; done; windows 'quick menu'; }
+check "the shortcut opens it" 1 open; sleep 1.5
+[ -n "${PICTURES:-}" ] && import -window root "$PICTURES/menu.png"
+check "it stays while it has the focus" 1 windows 'quick menu'
+xdotool key Escape; check "Escape closes it" 0 windows 'quick menu'; check "the game is in front again" $GAME game_front
+check "once more" 1 open; press ctrl+F7; check "the shortcut closes it too" 0 windows 'quick menu'
+check "and again" 1 open; sleep 0.8; xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going back to the game closes it" 0 windows 'quick menu'
+kill $GAME
+;;
 messages) # what messengers send shows over the game, only from chosen programs
 for p in Loud MicMuted Volume Music TeamSpeak Recording Notices; do ogb overlay set $p off >/dev/null; done
 notify() { dbus-send --session --type=method_call --dest=org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Notify \
@@ -293,14 +305,14 @@ kill $GAME
 cs2music) # music kits off while the user's own music is playing
 kits() { [ -f "$KITS" ] && grep -v '^//' "$KITS" | tr -d '"' | sed 's/snd_//;s/_volume//' | xargs; }
 loaded() { ogb check | python3 -c "import json,sys; print(json.load(sys.stdin)['cs2_music_kits_file_loaded'])"; }
-sleep 6; check "switched off: no file created" 1 sh -c "[ -f '$KITS' ]; echo \$?"
+sleep 6; check "switched off: no file created" 1 sh -c "[ -f '$KITS' ]; echo \$?"; echo "bind x y" > "${KITS%/*}/autoexec.cfg"
 ogb set cs2_kits_off on >/dev/null; check "music playing: music kits muted, 10 second music not" "mvp 0 roundend 0" kits
-check "launch option missing" False loaded; launch "-novid +exec opengamebar_music"; check "launch option set" True loaded
+check "the game loads the file on start" True loaded; check "and the own autoexec is still there" "bind x y" head -1 "${KITS%/*}/autoexec.cfg"
 volumes 0 0; sleep 6; check "CS2 picked up the zeros: stays muted" "mvp 0 roundend 0" kits
 pkill -f "$T/spotify"; check "player quit: old volumes back" "mvp 0.16 roundend 0.2" kits
 volumes 0.16 0.2; check "restored: nothing left to do" "" kits
 "$T/spotify" --playback /dev/zero 2>/dev/null & check "player back: muted again" "mvp 0 roundend 0" kits
-volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "one slider changed in game: the other still comes back" "mvp 0.5 roundend 0.2" kits
+volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "one slider changed in game: the other still comes back" "mvp 0.5 roundend 0.2" kits; check "and the autoexec is as before" "bind x y" cat "${KITS%/*}/autoexec.cfg"
 volumes 0.5 0.2; sleep 6; ogb set cs2_kits_off on >/dev/null; check "switched on again" "mvp 0 roundend 0" kits; volumes 0 0
 kill $APP; wait $APP 2>/dev/null; check "app quit: music kits come back" "mvp 0.5 roundend 0.2" kits
 ;;

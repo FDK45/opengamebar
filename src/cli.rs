@@ -24,7 +24,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   rule --game <process> reset       use the general rules for this game again
   game list
   game add|remove <process>         programs that count as a game (found automatically; remove = never)
-  game report <process> <playing|watching|idle>  tell the running app what a game is doing (repeat every 20 s)
+  game report <process> <starting|playing|watching|idle>  tell the running app what a game is doing (repeat every 20 s)
   mute list                         voice chats muted while talking in game
   mute add|remove <app>             discord, teamspeak, mumble, steam or any other
   overlay list
@@ -37,6 +37,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   messages list                     messengers whose messages show over a game (none by default)
   messages add|remove <app>         whatsapp, signal, telegram or any name as its notifications show it
   apps                              programs that have sound right now, for --app
+  cable install|remove              Windows: the virtual microphone for the noise filter (driver VB-CABLE); Windows asks the user
   connect-cs2                       write the official Game State Integration file for CS2
   disconnect-cs2                    remove that file again
   restore                           put volumes and microphones back if the app was killed
@@ -215,11 +216,11 @@ fn game(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     match arguments {
         ["list"] => {}
         [verb @ ("add" | "remove"), name] => config.set_game(name, *verb == "add"),
-        ["report", name, state @ ("playing" | "watching" | "idle")] => {
+        ["report", name, state @ ("starting" | "playing" | "watching" | "idle")] => {
             gsi::send(&config.gsi_token, name, state).map_err(|e| format!("the app did not accept the report; is it running? ({e})"))?;
             return Ok(json!({ "reported": state, "valid_seconds": 25 }));
         }
-        _ => return Err("use game list, add, remove or report <process> <playing|watching|idle>".into()),
+        _ => return Err("use game list, add, remove or report <process> <starting|playing|watching|idle>".into()),
     }
     config.clamp();
     Ok(json!({ "games": config.games, "never": config.not_games }))
@@ -295,7 +296,10 @@ fn check(config: &Config) -> Value {
         need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (a few seconds of normal talking)".into());
     }
     if config.noise_filter {
-        need("user", format!("choose \"{}\" as the microphone in every voice chat and game; on Windows, VB-CABLE must be installed", crate::filter::OUTPUT_NAME));
+        need("user", match crate::filter::virtual_microphone() {
+            Some(name) => format!("choose \"{name}\" as the microphone in every voice chat and game"),
+            None => "set up the virtual microphone: OpenGameBar > Voice > Set up, or run `cable install`; Windows asks for permission".into(),
+        });
     }
     let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::TeamSpeak && i.show != Show::Off);
     if config.overlay && teamspeak && config.teamspeak_key.is_empty() {
@@ -394,6 +398,15 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             Ok(json!(config.message_apps))
         }
         ["messages", ..] => Err("use messages list, messages add <app> or messages remove <app>".into()),
+        ["cable", verb @ ("install" | "remove")] => {
+            platform::init_thread();
+            let before = crate::filter::virtual_microphone();
+            if *verb == "install" { crate::cable::install()? } else { crate::cable::remove()? }
+            // whoever had it before keeps it when OpenGameBar is removed
+            config.cable_by_us = *verb == "install" && (before.is_none() || config.cable_by_us);
+            Ok(json!({ "microphone": crate::filter::virtual_microphone() }))
+        }
+        ["cable", ..] => Err("use cable install or cable remove".into()),
         ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
         ["disconnect-cs2"] => gsi::uninstall(&config.gsi_token).map(|removed| json!({ "removed": removed })),
         ["restore"] => {
@@ -401,7 +414,7 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 return Err("OpenGameBar is running and restores everything when it quits".into());
             }
             platform::init_thread();
-            let kits = crate::cs2_music::give_back(&mut config.cs2_kits_saved);
+            let kits = crate::cs2_music::give_back(&mut config.cs2_kits_saved).and(crate::cs2_music::hook(false));
             Ok(json!({ "volumes_restored": crate::engine::repair(), "cs2_music_kits": kits.err().unwrap_or("ok".into()) }))
         }
         ["check"] => Ok(check(config)),

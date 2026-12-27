@@ -66,7 +66,10 @@ pub fn parse(json: &serde_json::Value) -> Option<Told> {
     let watching = match_runs && alive == Some(false);
     // Modes in which you respawn right away
     let casual = json["map"]["phase"] == "warmup" || matches!(json["map"]["mode"].as_str(), Some("deathmatch" | "gungameprogressive"));
-    Some(Told { playing: alive, typing: activity == Some("textinput"), tight, watching, casual })
+    let round = json["round"]["phase"].as_str();
+    let starting = mine && alive == Some(true) && round == Some("freezetime");
+    let over = match_runs && round == Some("over");
+    Some(Told { playing: alive, typing: activity == Some("textinput"), tight, watching, starting, over, casual })
 }
 
 fn handle(mut stream: TcpStream, token: &str) -> Option<Report> {
@@ -107,7 +110,9 @@ pub fn serve(token: String, on_state: impl Fn(Report) + Send + 'static) -> std::
 
 /// Sends the running app the state of a game (for `ogb game`).
 pub fn send(token: &str, game: &str, state: &str) -> std::io::Result<()> {
-    let body = serde_json::json!({ "token": token, "game": game, "playing": state == "playing", "watching": state == "watching" }).to_string();
+    let body =
+        serde_json::json!({ "token": token, "game": game, "playing": matches!(state, "playing" | "starting"), "starting": state == "starting", "watching": state == "watching" })
+            .to_string();
     let mut stream = TcpStream::connect(("127.0.0.1", port()))?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     write!(stream, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{body}", body.len())?;

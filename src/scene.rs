@@ -72,6 +72,7 @@ impl Scene {
             out: last.is_some_and(|r| r.told.playing == Some(false)),
             tight: last.is_some_and(|r| r.told.tight),
             watching: last.is_some_and(|r| r.told.watching),
+            starting: last.is_some_and(|r| r.told.starting && r.told.playing == Some(true)),
             game: self.game.clone(),
             in_game: seen.front.is_some(),
             someone_talks: seen.others,
@@ -108,7 +109,7 @@ mod tests {
             let map = if phase.is_empty() { String::new() } else { format!(r#""map":{{"phase":"{phase}"}},"#) };
             let text =
                 format!(r#"{{{map}"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"{player}","activity":"{activity}","state":{{"health":{health}}}}}}}"#);
-            self.scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false), self.now);
+            self.scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false, true), self.now);
             self
         }
 
@@ -175,7 +176,7 @@ mod tests {
                 r#"{{"map":{{"mode":"{mode}","phase":"{phase}"}},"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"me","activity":"playing","state":{{"health":{health}}}}}}}"#
             );
             let mut scene = Scene::default();
-            scene.report(games::report(text.as_bytes(), "t").unwrap().settle(rules), Instant::now());
+            scene.report(games::report(text.as_bytes(), "t").unwrap().settle(rules, true), Instant::now());
             let now = scene.look(Seen { front: Some("cs2"), others, ..Seen::default() }, Instant::now()).0;
             let music = mix(&Preset::Standard.rules(), &now).get(MUSIC).copied();
             (music.unwrap_or(100), crate::rules::full_music(music, &now))
@@ -186,6 +187,29 @@ mod tests {
             assert_eq!((look(mode, phase, 100, true, false), look(mode, phase, 0, true, false)), ((40, false), (100, true)), "wanted anyway");
         }
         assert_eq!((look("competitive", "live", 100, false, false), look("casual", "live", 0, false, false)), ((40, false), (100, true)));
+    }
+
+    #[test]
+    fn the_music_eases_into_the_round_and_is_back_when_it_is_decided() {
+        let look = |map: &str, round: &str, player: &str, between: bool| {
+            let text = format!(
+                r#"{{"map":{{"phase":"{map}"}},"round":{{"phase":"{round}"}},"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"{player}","activity":"playing","state":{{"health":100}}}}}}"#
+            );
+            let mut scene = Scene::default();
+            scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false, between), Instant::now());
+            let now = scene.look(Seen { front: Some("cs2"), ..Seen::default() }, Instant::now()).0;
+            let music = mix(&Preset::Standard.rules(), &now).get(MUSIC).copied();
+            (music.unwrap_or(100), now.starting, crate::rules::full_music(music, &now))
+        };
+        // music in percent, slowly on the way there, full
+        assert_eq!(look("live", "freezetime", "me", true), (40, true, false));
+        assert_eq!(look("live", "live", "me", true), (40, false, false));
+        assert_eq!(look("live", "over", "me", true), (100, false, true), "won and alive");
+        assert_eq!(look("live", "over", "mate", true), (100, false, true));
+        assert_eq!(look("gameover", "over", "me", true), (100, false, false), "the match is over");
+        assert_eq!(look("warmup", "freezetime", "me", true), (100, false, false));
+        // switched off: alive is alive
+        assert_eq!((look("live", "freezetime", "me", false), look("live", "over", "me", false)), ((40, false, false), (40, false, false)));
     }
 
     /// (music, game) in percent
@@ -202,7 +226,7 @@ mod tests {
             let text = format!(
                 r#"{{"map":{{"phase":"{phase}"}},"round":{round},"auth":{{"token":"t"}},"provider":{{"steamid":"me"}},"player":{{"steamid":"{player}","activity":"playing","state":{{"health":{health}}}}}}}"#
             );
-            scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false), now);
+            scene.report(games::report(text.as_bytes(), "t").unwrap().settle(false, true), now);
             scene.look(Seen { front: Some("cs2"), others, ..Seen::default() }, now).0
         };
         let live = r#"{"phase":"live"}"#;
@@ -219,7 +243,7 @@ mod tests {
             }
             // the bomb no longer matters to a dead player, and after the round it is over
             assert_eq!(party(preset, &look("live", bomb, "mate", 100, false)), dead);
-            assert_eq!(party(preset, &look("live", r#"{"phase":"over","bomb":"planted"}"#, "me", 100, false)), alive);
+            assert_eq!(party(preset, &look("live", r#"{"phase":"over","bomb":"planted"}"#, "me", 100, false)), dead);
             assert_eq!(party(preset, &look("warmup", live, "me", 100, false)), dead);
             assert_eq!(party(preset, &Situation { game: Some("cs2".into()), ..Situation::default() }), (100, 100), "on the desktop");
         }

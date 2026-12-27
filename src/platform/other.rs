@@ -86,6 +86,14 @@ pub fn run_as_admin(_program: &std::path::Path, _arguments: &str) -> bool {
     false // only for the driver on Windows
 }
 
+pub fn sound_devices() -> crate::cable::Devices {
+    Default::default()
+}
+
+pub fn set_default_device(_place: usize, _id: &str) -> bool {
+    false
+}
+
 pub fn name_cable(_microphone: &str, _speaker: &str) -> Result<(), String> {
     Ok(())
 }

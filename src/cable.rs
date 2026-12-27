@@ -25,6 +25,38 @@ pub enum Installed {
     AfterRestart,
 }
 
+/// The sound devices of the system and which of them programs use
+#[derive(Default, Debug)]
+pub struct Devices {
+    /// Playing, then recording; each for system, media and calls
+    pub defaults: Vec<Option<String>>,
+    pub all: Vec<String>,
+}
+
+impl Devices {
+    /// Places where a device that did not exist before has pushed the user's own aside
+    fn pushed_aside<'a>(&'a self, now: &Devices) -> Vec<(usize, &'a str)> {
+        let places = self.defaults.iter().zip(&now.defaults).enumerate();
+        places
+            .filter_map(|(place, (mine, new))| {
+                let (mine, new) = (mine.as_ref()?, new.as_ref()?);
+                (!self.all.contains(new) && now.all.contains(mine)).then_some((place, mine.as_str()))
+            })
+            .collect()
+    }
+
+    /// Windows likes to make a new device the default at once. Then nobody hears anything, so
+    /// the user's own go back. It can do that a moment late.
+    fn put_back(&self) {
+        for _ in 0..12 {
+            for (place, id) in self.pushed_aside(&platform::sound_devices()) {
+                platform::set_default_device(place, id);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
 /// While this is held, others can read the file but not change or replace it.
 fn hold(file: &Path) -> Result<std::fs::File, String> {
     let mut options = std::fs::File::options();
@@ -97,10 +129,13 @@ pub fn install() -> Result<Installed, String> {
         return Ok(Installed::Before);
     }
     let before = present();
+    let mine = platform::sound_devices();
     if !setup("-i -h")? {
         return Err(tr("The driver was not installed", "Der Treiber wurde nicht installiert").into());
     }
-    match (devices(true), before) {
+    let there = devices(true);
+    mine.put_back();
+    match (there, before) {
         (true, false) => {}
         (true, true) => return Ok(Installed::Before),
         (false, false) => return Ok(Installed::AfterRestart),
@@ -202,6 +237,38 @@ mod tests {
         assert!(crate::update::sha256(&file).is_some(), "but it can be read");
         drop(held);
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_new_device_never_replaces_the_users_own() {
+        let devices = |defaults: &[&str], all: &[&str]| super::Devices {
+            defaults: defaults.iter().map(|d| (!d.is_empty()).then(|| d.to_string())).collect(),
+            all: all.iter().map(|d| d.to_string()).collect(),
+        };
+        let mine = devices(&["headset", "headset", "chat", "mic"], &["headset", "chat", "mic", "tv"]);
+        let all = ["headset", "chat", "mic", "tv", "cable in", "cable out"];
+        assert_eq!(mine.pushed_aside(&devices(&["cable in", "cable in", "chat", "cable out"], &all)), [(0, "headset"), (1, "headset"), (3, "mic")]);
+        assert!(mine.pushed_aside(&devices(&["headset", "tv", "chat", "mic"], &all)).is_empty(), "chosen by the user meanwhile");
+        assert!(mine.pushed_aside(&devices(&["cable in", "cable in", "chat", "mic"], &["chat", "mic", "cable in"])).is_empty(), "unplugged meanwhile");
+        assert!(devices(&["", ""], &[]).pushed_aside(&devices(&["cable in", "cable in"], &["cable in"])).is_empty(), "had none before");
+    }
+
+    /// Switches the real default device, so only where nobody listens: on the GitHub runner.
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn windows_takes_the_default_device() {
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_some(), "not on somebody's computer");
+        crate::platform::init_thread();
+        let before = crate::platform::sound_devices();
+        let first = before.defaults[0].clone().expect("a default device");
+        // two devices with the kind of the first one: their ids start alike
+        let kind = |id: &str| id.split("}.").next().unwrap_or("").to_string();
+        let other = before.all.iter().find(|d| **d != first && kind(d) == kind(&first)).expect("a second device");
+        assert!(crate::platform::set_default_device(0, other));
+        assert_eq!(crate::platform::sound_devices().defaults[0].as_ref(), Some(other));
+        assert!(crate::platform::set_default_device(0, &first));
+        assert_eq!(crate::platform::sound_devices().defaults[0], Some(first));
     }
 
     #[test]

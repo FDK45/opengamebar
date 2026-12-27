@@ -98,6 +98,56 @@ pub fn name_cable(microphone: &str, speaker: &str) -> Result<(), String> {
     rename().map_err(|e| e.message().to_string())
 }
 
+/// What Windows uses for playing and recording: one default per role, and every device there is
+pub fn sound_devices() -> crate::cable::Devices {
+    let read = || unsafe {
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let id = |device: IMMDevice| {
+            let text = device.GetId().ok()?;
+            let id = text.to_string().ok();
+            CoTaskMemFree(Some(text.as_ptr() as *const _));
+            id
+        };
+        let mut found = crate::cable::Devices::default();
+        for flow in [eRender, eCapture] {
+            for role in [eConsole, eMultimedia, eCommunications] {
+                found.defaults.push(enumerator.GetDefaultAudioEndpoint(flow, role).ok().and_then(id));
+            }
+            let devices = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+            for i in 0..devices.GetCount()? {
+                found.all.extend(id(devices.Item(i)?));
+            }
+        }
+        windows::core::Result::Ok(found)
+    };
+    read().unwrap_or_default()
+}
+
+/// Makes a device the default again. `place` is its position in `Devices::defaults`. Windows has
+/// no documented way for this; every tool that switches devices uses this interface.
+pub fn set_default_device(place: usize, id: &str) -> bool {
+    const CLIENT: windows::core::GUID = windows::core::GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const CONFIG: windows::core::GUID = windows::core::GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    // the three of IUnknown and ten others come before SetDefaultEndpoint
+    type SetDefault = unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> windows::core::HRESULT;
+    #[repr(C)]
+    struct Table {
+        before: [usize; 13],
+        set_default: SetDefault,
+    }
+    let id = HSTRING::from(id);
+    unsafe {
+        let Ok(client) = CoCreateInstance::<_, windows::core::IUnknown>(&CLIENT, None, CLSCTX_ALL) else { return false };
+        let mut config = std::ptr::null_mut();
+        if client.query(&CONFIG, &mut config).is_err() || config.is_null() {
+            return false;
+        }
+        let _release = windows::core::IUnknown::from_raw(config);
+        let table = &**(config as *const *const Table);
+        (table.set_default)(config, PCWSTR(id.as_ptr()), (place % 3) as i32).is_ok()
+    }
+}
+
 /// Two letters, for example "de"
 pub fn system_language() -> &'static str {
     let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };

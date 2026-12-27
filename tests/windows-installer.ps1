@@ -76,6 +76,10 @@ Test-That 'under a name one recognises' { @(Get-Devices) -match '^OpenGameBar Mi
 & "$app\ogb.exe" set noise_filter on | Out-Null
 Test-That 'the filter finds it' { ((& "$app\ogb.exe" check) -join '') -match 'choose \\"OpenGameBar Microphone' }
 "        $((& "$app\ogb.exe" get cable_by_us) -join '')"
+# setting it up puts the user's own devices back; here is at least one more to switch to
+$switch = cargo test --locked --lib windows_takes_the_default_device -- --ignored 2>&1 | Out-String
+Test-That 'Windows accepts the default device from the app' { $switch -match '1 passed' }
+if ($switch -notmatch '1 passed') { $switch }
 Invoke-Quiet "$app\unins000.exe"
 Test-That 'removing the app removes the driver it set up' { -not (Get-Devices) }
 "        left: $((Get-Devices) + (Get-ChildItem 'C:\Program Files\VB\CABLE' -ErrorAction SilentlyContinue).Name -join ', ')"

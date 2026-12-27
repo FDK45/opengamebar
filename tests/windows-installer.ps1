@@ -35,6 +35,30 @@ New-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Force | Out-
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' AppCaptureEnabled 1
 $xbox = Get-XboxBar; "        Xbox Game Bar before: $xbox"
 
+# the choice for the Xbox Game Bar, which the runner does not have: an entry as if it were there
+$fake = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\Microsoft.XboxGamingOverlay_1.0.0.0_x64__8wekyb3d8bbwe'
+New-Item $fake -Force | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+New-Item -ItemType Directory pictures -Force | Out-Null
+foreach ($language in 'de', 'en') {
+  $wizard = Start-Process $Setup -ArgumentList '/SP-', "/LANG=$language" -PassThru
+  $window = $null
+  foreach ($i in 1..100) { $window = Get-Process | Where-Object { $_.ProcessName -like '*-setup.tmp' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1; if ($window) { break }; Start-Sleep -Milliseconds 100 }
+  foreach ($page in 1..2) {
+    Start-Sleep 1
+    $null = [Win.Api]::SetForegroundWindow($window.MainWindowHandle)
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+    $picture.Save("$PWD\pictures\setup-$language-$page.png")
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  }
+  $window | Stop-Process -Force; $wizard | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+Remove-Item $fake -Recurse
+Test-That 'looking at the setup installs nothing' { -not (Test-Path "$app\opengamebar.exe") }
+
 Invoke-Quiet $Setup
 Test-That 'the programs are there' { (Test-Path "$app\opengamebar.exe") -and (& "$app\ogb.exe" version | ConvertFrom-Json).version -eq $version }
 Test-That 'the start menu opens them' { (Get-Target) -eq "$app\opengamebar.exe" }

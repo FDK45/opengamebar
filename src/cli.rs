@@ -50,6 +50,8 @@ fn pick<T: std::fmt::Debug + Copy>(text: &str, all: &[T]) -> Result<T, String> {
     let names: Vec<String> = all.iter().map(|v| format!("{v:?}")).collect();
     let plain = text.replace(['-', '_', ' '], "");
     let plain = if plain.eq_ignore_ascii_case("drunk") { "Party".into() } else { plain }; // its name until 0.6.0
+    // two parts of the overlay until 0.7.0
+    let plain = if ["teamspeak", "discord"].iter().any(|old| plain.eq_ignore_ascii_case(old)) { "VoiceChat".into() } else { plain };
     names.iter().position(|n| n.eq_ignore_ascii_case(&plain)).map(|i| all[i]).ok_or_else(|| format!("unknown value \"{text}\"; use {}", names.join(", ")))
 }
 
@@ -297,12 +299,15 @@ fn check(config: &Config) -> Value {
         need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (a few seconds of normal talking)".into());
     }
     if config.noise_filter {
-        need("user", match crate::filter::virtual_microphone() {
-            Some(name) => format!("choose \"{name}\" as the microphone in every voice chat and game"),
-            None => "set up the virtual microphone: OpenGameBar > Voice > Set up, or run `cable install`; Windows asks for permission".into(),
-        });
+        need(
+            "user",
+            match crate::filter::virtual_microphone() {
+                Some(name) => format!("choose \"{name}\" as the microphone in every voice chat and game"),
+                None => "set up the virtual microphone: OpenGameBar > Voice > Set up, or run `cable install`; Windows asks for permission".into(),
+            },
+        );
     }
-    let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::TeamSpeak && i.show != Show::Off);
+    let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::VoiceChat && i.show != Show::Off);
     if config.overlay && teamspeak && config.teamspeak_key.is_empty() {
         need("user", "to see in the overlay who is talking in TeamSpeak, click \"Find it for me\" in OpenGameBar > Overlay > Connect TeamSpeak, or run `connect-teamspeak`".into());
     }
@@ -401,11 +406,17 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         ["messages", ..] => Err("use messages list, messages add <app> or messages remove <app>".into()),
         ["cable", verb @ ("install" | "remove")] => {
             platform::init_thread();
-            let before = crate::filter::virtual_microphone();
-            if *verb == "install" { crate::cable::install()? } else { crate::cable::remove()? }
-            // whoever had it before keeps it when OpenGameBar is removed
-            config.cable_by_us = *verb == "install" && (before.is_none() || config.cable_by_us);
-            Ok(json!({ "microphone": crate::filter::virtual_microphone() }))
+            let mut restart = false;
+            if *verb == "install" {
+                let done = crate::cable::install()?;
+                // whoever had it before keeps it when OpenGameBar is removed
+                config.cable_by_us |= done != crate::cable::Installed::Before;
+                restart = done == crate::cable::Installed::AfterRestart;
+            } else {
+                crate::cable::remove()?;
+                config.cable_by_us = false;
+            }
+            Ok(json!({ "microphone": crate::filter::virtual_microphone(), "restart_needed": restart }))
         }
         ["cable", ..] => Err("use cable install or cable remove".into()),
         ["connect-teamspeak"] => {
@@ -463,7 +474,7 @@ mod tests {
         let mut c = Config::default();
         go(&mut c, &["overlay", "set", "teamspeak", "always"]).unwrap();
         go(&mut c, &["overlay", "move", "TeamSpeak", "1"]).unwrap();
-        assert_eq!(c.overlay_items[0], Item { part: Part::TeamSpeak, show: Show::Always, detail: Detail::Full });
+        assert_eq!(c.overlay_items[0], Item { part: Part::VoiceChat, show: Show::Always, detail: Detail::Full });
         assert!(go(&mut c, &["overlay", "move", "Music", "99"]).is_err());
         assert!(go(&mut c, &["overlay", "set", "Loud", "always"]).is_err());
     }

@@ -280,7 +280,7 @@ check "and again" 1 open; sleep 0.8; xdotool windowactivate "$(xdotool search --
 kill $GAME
 ;;
 messages) # what messengers send shows over the game, only from chosen programs
-for p in Loud MicMuted Volume Music TeamSpeak Recording Notices; do ogb overlay set $p off >/dev/null; done
+for p in Loud MicMuted Volume Music VoiceChat Recording Notices; do ogb overlay set $p off >/dev/null; done
 notify() { dbus-send --session --type=method_call --dest=org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Notify \
   string:"$1" uint32:0 string: string:"$2" string:"$3" array:string: dict:string:string: int32:-1; }
 never() { # description, runs first

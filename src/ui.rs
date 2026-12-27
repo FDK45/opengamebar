@@ -879,19 +879,23 @@ impl App {
     }
 
     fn noise_filter(&mut self, ui: &mut Ui, s: &mut Shared) {
-        use crate::filter::{OUTPUT_NAME, Status};
+        use crate::filter::Status;
         group(ui, tr("Noise filter", "Rauschfilter"), |ui| {
             let detail = tr("Removes fans, typing, blowing and whistling from your microphone", "Entfernt Lüfter, Tippen, Pusten und Pfeifen aus deinem Mikrofon");
             row(ui, tr("Clean up my microphone", "Mein Mikrofon säubern"), detail, |ui| {
                 switch(ui, &mut s.config.noise_filter, tr("Noise filter", "Rauschfilter"));
             });
-            if !s.config.noise_filter {
-                return;
+            if s.config.noise_filter {
+                line(ui);
             }
-            line(ui);
             match &s.live.filter {
+                _ if !s.config.noise_filter => {}
                 Status::Running => {
-                    let title = format!("{} “{OUTPUT_NAME}”", tr("In TeamSpeak and your game, choose the microphone", "Wähle in TeamSpeak und im Spiel das Mikrofon"));
+                    let title = format!(
+                        "{} “{}”",
+                        tr("In TeamSpeak and your game, choose the microphone", "Wähle in TeamSpeak und im Spiel das Mikrofon"),
+                        s.live.virtual_microphone.as_deref().unwrap_or(crate::filter::OUTPUT_NAME)
+                    );
                     row(ui, &title, tr("The filter is running. Other sound is not rerouted", "Der Filter läuft. Anderer Ton wird nicht umgeleitet"), |_| {});
                 }
                 Status::NeedsCable => {
@@ -921,6 +925,10 @@ impl App {
             match &s.live.cable {
                 Cable::Idle => {}
                 Cable::Working => hint(ui, tr("One moment, Windows is working on the driver …", "Einen Moment, Windows arbeitet am Treiber …")),
+                Cable::Restart => hint(
+                    ui,
+                    tr("The driver is installed. Restart the PC once so that Windows finds it", "Der Treiber ist installiert. Starte den PC einmal neu, damit Windows ihn findet"),
+                ),
                 Cable::Failed(error) => {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
@@ -934,11 +942,10 @@ impl App {
                     }
                 });
             }
-            if s.config.cable_by_us && s.live.cable != Cable::Working && s.live.filter != Status::NeedsCable {
+            if s.config.cable_by_us && !matches!(s.live.cable, Cable::Working | Cable::Restart) && s.live.filter != Status::NeedsCable {
                 line(ui);
                 row(ui, tr("Virtual microphone", "Virtuelles Mikrofon"), tr("Set up by OpenGameBar", "Von OpenGameBar eingerichtet"), |ui| {
                     if ui.button(tr("Remove", "Entfernen")).clicked() {
-                        s.config.noise_filter = false;
                         crate::cable::start(&self.state, false);
                     }
                 });

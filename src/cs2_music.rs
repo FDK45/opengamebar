@@ -93,7 +93,9 @@ pub fn hook(on: bool) -> Result<(), String> {
     if new == old {
         return Ok(());
     }
-    let result = if new.is_empty() { std::fs::remove_file(&path) } else { std::fs::write(&path, new) };
+    // never half a file: it may hold the user's own lines
+    let next = folder.join(format!("{AUTOEXEC}.new"));
+    let result = if new.is_empty() { std::fs::remove_file(&path) } else { std::fs::write(&next, new).and_then(|_| std::fs::rename(&next, &path)) };
     result.map_err(|e| format!("{AUTOEXEC}: {e}"))
 }
 

@@ -75,9 +75,8 @@ impl Watch {
             now.insert((app_label("teamspeak"), What::Mic), s.mic_muted);
             now.insert((app_label("teamspeak"), What::Sound), s.sound_muted);
         }
-        if let Some(muted) = live.discord {
-            now.insert((app_label("discord"), What::Mic), muted);
-        }
+        // what TeamSpeak says about itself is more exact
+        now.extend(live.chats.iter().filter(|(app, _)| *app != "teamspeak").map(|(app, muted)| ((app_label(app), What::Mic), *muted)));
         // other programs are only known as long as we mute them ourselves
         for app in &self.ours {
             now.entry((app.clone(), What::Mic)).or_insert(false);
@@ -186,9 +185,9 @@ mod tests {
         assert_eq!(watch.update(&live), None);
         live.gate = None;
         // whoever hangs up does not become audible again
-        live.discord = Some(true);
+        live.chats.insert("discord".into(), true);
         assert_eq!(watch.update(&live), None);
-        live.discord = None;
+        live.chats.clear();
         live.teamspeak = Link::NoServer;
         assert_eq!(watch.update(&live), None);
     }

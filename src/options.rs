@@ -75,7 +75,11 @@ pub const OPTIONS: &[Opt] = &[
         "Mute the CS2 music kits while the music player is running (bomb and 10-second music stay). Works through a config file that the game's autoexec.cfg loads on start; OpenGameBar adds that line itself. If the kits still play after a restart of CS2, the user adds the launch option `+exec opengamebar_music` in Steam.",
     ),
     opt("tray_explained", Kind::Special("Managed by OpenGameBar."), "The hint about the icon next to the clock was shown."),
-    opt("cable_by_us", Kind::Special("Managed by OpenGameBar, see `cable`."), "OpenGameBar set up the driver for the virtual microphone and removes it again when it is uninstalled."),
+    opt(
+        "cable_by_us",
+        Kind::Special("Managed by OpenGameBar, see `cable`."),
+        "OpenGameBar set up the driver for the virtual microphone and removes it again when it is uninstalled.",
+    ),
     opt("cs2_kits_saved", Kind::Special("Managed by OpenGameBar."), "The music kit volumes the user had before."),
     opt(
         "games",

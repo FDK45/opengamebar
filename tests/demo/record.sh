@@ -13,6 +13,7 @@ trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$T"' EXIT
 quiet() { "$@" >/dev/null 2>&1; }
 service() { exec "$@" >/dev/null 2>&1; } # for the background: exec, so that the trap ends the program and not just a shell around it
 ogb() { quiet "$BIN/ogb" "$@"; }
+press() { quiet xdotool keydown "$1"; sleep 0.15; quiet xdotool keyup "$1"; } # as long as a finger does
 mark() { echo "$(date +%s.%N) $*" >>"$T/marks"; } # what the viewer reads from now on
 
 service Xvfb $DISPLAY -screen 0 1280x720x24 & sleep 1; mkdir -p "$T/config"
@@ -41,9 +42,9 @@ sleep 0.6; mark "You start a game. The music gets quieter."; sleep 4
 echo Alex >"$T/talking"; mark "A friend talks. It drops further."; sleep 4
 : >"$T/talking"; mark "Alex is done. It comes back up."; sleep 3.5
 notify "Anna" "Are you still playing? Pizza is here"; mark "Someone writes to you. You choose which messengers show up."; sleep 5
-mark "Your keys change the volume. Of one app only."; for i in 1 2; do quiet xdotool key ctrl+F7; sleep 1.2; done; sleep 1.2
-quiet xdotool key ctrl+F8; mark "The quick menu opens over the game. Alt+G, or a key you pick."; sleep 5; quiet xdotool key Escape; sleep 0.8
-quiet xdotool keydown ctrl+F9; sleep 0.2; quiet xdotool keyup ctrl+F9; mark "Screenshots and recording. Also on a key."; sleep 3.5
+mark "Your keys change the volume. Of one app only."; for i in 1 2; do press ctrl+F7; sleep 1.2; done; sleep 1.2
+press ctrl+F8; mark "The quick menu opens over the game. Alt+G, or a key you pick."; sleep 5; quiet xdotool key Escape; sleep 0.8
+press ctrl+F9; mark "Screenshots and recording. Also on a key."; sleep 3.5
 ogb game report example-game watching; mark "You are out of the round. Full volume while you wait."; sleep 4
 ogb game report example-game playing; mark "Next round. Quiet again."; sleep 3
 kill $GAME; ogb game report example-game idle; mark "You quit the game. Everything is as loud as before."; sleep 2

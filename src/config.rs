@@ -369,8 +369,8 @@ pub enum Part {
     MicMuted,
     Volume,
     Music,
-    TeamSpeak,
-    Discord,
+    /// The voice chat in use, whatever program that is
+    VoiceChat,
     Recording,
     Performance,
     Notices,
@@ -378,8 +378,7 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 10] =
-        [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::TeamSpeak, Part::Discord, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
+    pub const ALL: [Part; 9] = [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::VoiceChat, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -387,8 +386,7 @@ impl Part {
             Part::MicMuted => tr("Mic muted and why", "Mikro stumm und warum"),
             Part::Volume => tr("Volume", "Lautstärke"),
             Part::Music => tr("Music", "Musik"),
-            Part::TeamSpeak => "TeamSpeak",
-            Part::Discord => "Discord",
+            Part::VoiceChat => tr("Voice chat", "Voice-Chat"),
             Part::Recording => tr("Recording", "Aufnahme"),
             Part::Performance => tr("Performance", "Leistung"),
             Part::Notices => tr("Notices", "Hinweise"),
@@ -405,10 +403,10 @@ impl Part {
                 "Bei Ereignissen: welches Programm leiser oder lauter wird und warum. Immer: dein Musik-Player",
             ),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
-            Part::TeamSpeak => tr("On events: who is talking. Always: your mic and sound too", "Bei Ereignissen: wer spricht. Immer: auch dein Mikro und Ton"),
-            Part::Discord => {
-                tr("On events: briefly when it is muted or unmuted. Always: whether it uses your mic", "Bei Ereignissen: kurz beim Stummschalten. Immer: ob es dein Mikro benutzt")
-            }
+            Part::VoiceChat => tr(
+                "On events: who is talking. Always: your mic too, in the program you are talking in right now",
+                "Bei Ereignissen: wer spricht. Immer: auch dein Mikro, jeweils in dem Programm, in dem du gerade sprichst",
+            ),
             Part::Recording => tr("Running time", "Laufende Zeit"),
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
@@ -424,11 +422,11 @@ impl Part {
     /// Parts that only exist on an event
     /// Without a game in front it is just in the way
     pub fn only_in_game(self) -> bool {
-        matches!(self, Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance | Part::Messages)
+        matches!(self, Part::Music | Part::VoiceChat | Part::Performance | Part::Messages)
     }
 
     pub fn has_always(self) -> bool {
-        matches!(self, Part::Volume | Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
+        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Performance)
     }
 }
 
@@ -461,6 +459,17 @@ pub struct Item {
     pub show: Show,
     #[serde(default)]
     pub detail: Detail,
+}
+
+/// TeamSpeak and Discord had a part each until 0.7.0. The one that showed more decides.
+fn join_voice_chats(items: &mut Vec<Value>) {
+    let old = |item: &Value| item["part"] == "TeamSpeak" || item["part"] == "Discord";
+    let rank = |item: &Value| ["Off", "Events", "Always"].iter().position(|s| item["show"] == *s);
+    let Some(mut best) = items.iter().filter(|i| old(i)).max_by_key(|i| (rank(i), i["part"] == "TeamSpeak")).cloned() else { return };
+    best["part"] = "VoiceChat".into();
+    let place = items.iter().position(old).unwrap_or(0);
+    items[place] = best;
+    items.retain(|i| !old(i));
 }
 
 /// Place and size of the overlay over one game
@@ -640,7 +649,7 @@ impl Default for Config {
             overlay: true,
             overlay_only_in_game: true,
             overlay_items: Part::ALL
-                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Discord | Part::Performance | Part::Messages) { Show::Off } else { Show::Events } })
+                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events } })
                 .into(),
             overlay_anchor: 0,
             overlay_margin: 24.0,
@@ -686,6 +695,7 @@ impl Config {
         }
         // the same for a part of the overlay
         if let Some(Value::Array(all)) = given.get_mut("overlay_items") {
+            join_voice_chats(all);
             all.retain(|item| serde_json::from_value::<Item>(item.clone()).is_ok());
         }
         let old = !given.contains_key("overlay_games");
@@ -1275,6 +1285,20 @@ mod tests {
         config.warn_loud = true;
         let config = Config::from_json(&serde_json::to_string(&config).unwrap()).unwrap();
         assert_eq!((config.bindings[0].step, config.overlay_anchor, config.warn_loud), (50, 5, false));
+    }
+
+    #[test]
+    fn teamspeak_and_discord_became_one_part() {
+        let load = |teamspeak: &str, discord: &str| {
+            let item = |part: &str, show: &str| serde_json::json!({ "part": part, "show": show, "detail": "Short" });
+            let file = serde_json::json!({ "overlay_items": [item("Volume", "Events"), item("TeamSpeak", teamspeak), item("Discord", discord), item("Loud", "Off")] });
+            Config::from_json(&file.to_string()).unwrap().overlay_items
+        };
+        for (teamspeak, discord, show) in [("Always", "Off", Show::Always), ("Events", "Always", Show::Always), ("Off", "Off", Show::Off)] {
+            let items = load(teamspeak, discord);
+            assert_eq!(items[1], Item { part: Part::VoiceChat, show, detail: Detail::Short });
+            assert_eq!((items[0].part, items[2].part, items.len()), (Part::Volume, Part::Loud, Part::ALL.len()));
+        }
     }
 
     #[test]

@@ -107,7 +107,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 
 Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`.
 
-Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
+Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
@@ -128,7 +128,7 @@ Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; c
 3. Say what you are about to change, then change it. Ask before `connect-cs2` (it writes a file into the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
 4. Run `ogb check` again and give the user the steps marked `user`.
 
-Only the user can: calibrate their voice (app > Voice, a few seconds of talking), copy the TeamSpeak key, restart CS2, and turn on autostart (app > Settings). Do not ask them to paste the TeamSpeak key into the chat; they can type it into the app under Overlay.
+Only the user can: calibrate their voice (app > Voice, a few seconds of talking), restart CS2, and turn on autostart (app > Settings). For TeamSpeak names, ask first and run `ogb connect-teamspeak`, or let them click "Find it for me" under Overlay. Never ask for the key in the chat.
 
 Example: "Quieter music while I play, and Discord should not hear my callouts":
 
@@ -167,11 +167,11 @@ Rules never mention a particular game. They only know "a game is in front" and "
 |---|---|
 | `src/engine.rs` | Background loop: events, rules, muting, music, warning |
 | `src/platform/` | Windows, Linux and a stub for everything else behind one interface |
-| `src/ui.rs`, `src/overlay.rs`, `src/widgets.rs` | Window, overlay and warning, look |
+| `src/ui.rs`, `src/menu.rs`, `src/overlay.rs`, `src/widgets.rs` | Window, quick menu, overlay and warning, look |
 | `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
 | `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
-| `src/filter.rs` | Noise filter and virtual microphone |
+| `src/filter.rs`, `src/cable.rs` | Noise filter; the driver for its virtual microphone on Windows |
 | `src/voice.rs`, `src/effort.rs` | Hearing the voice; model that rates how loud it sounds |
 | `packaging/` | Installers for Windows and Linux; every release must have both |
 | `training/` | How that model was trained and tested |

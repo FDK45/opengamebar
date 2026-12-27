@@ -41,7 +41,7 @@ The mixer shows how loud each program is and which rule is changing it. If you m
 
 ### Overlay
 
-A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, who is talking in TeamSpeak. It disappears again after a few seconds. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
+A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
 
 You choose the entries, how detailed they are, and the corner and size for each game. With a key for "Arrange the overlay" you can drag it into place while the game is running.
 
@@ -78,7 +78,7 @@ Any game, from any launcher. Most are recognised automatically, and you can add 
 
 It controls the Spotify app until you pick another player under Mix rules. A browser works too, but then everything in that browser gets quieter.
 
-On Windows, it notices friends by the sound of the voice chat, so the Discord and TeamSpeak apps need no setup. Discord in a browser tab does not work. To see who is talking, connect TeamSpeak 3 under Overlay with one click. Discord and the voice chat of a game do not tell other programs who is talking.
+On Windows, it notices friends by the sound of the voice chat, so the Discord and TeamSpeak apps need no setup. Discord in a browser tab does not work. The overlay then says that someone is talking there. It can also show the name in TeamSpeak 3 after one click under Overlay > Connect TeamSpeak. Discord and the voice chat of a game do not tell other programs who is talking.
 
 ## Install
 

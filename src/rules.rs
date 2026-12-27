@@ -276,9 +276,9 @@ const EASE: f32 = 12.0;
 /// A rule that pauses the music only does so when the round begins; until then it gets this quiet
 pub const EASE_TO: u8 = 10;
 
-/// Seconds a calm volume change takes: long before a round, otherwise what the user has set
-pub fn fade_time(now: &Situation, restore: f32) -> f32 {
-    if now.starting { EASE } else { restore }
+/// Seconds a calm volume change takes: long for music that `sinks` before a round, otherwise what the user has set
+pub fn fade_time(now: &Situation, restore: f32, sinks: bool) -> f32 {
+    if now.starting && sinks { EASE } else { restore }
 }
 
 /// Speed for `glide` with which a volume change takes exactly `seconds`
@@ -564,7 +564,7 @@ mod tests {
     fn eases_down_evenly_before_a_round() {
         let starting = Situation { playing: true, starting: true, ..Situation::default() };
         let mut d = Ducked { normal: 0.5, factor: 1.0 };
-        let speed = fade_speed(d.volume(), 0.2, fade_time(&starting, 1.0));
+        let speed = fade_speed(d.volume(), 0.2, fade_time(&starting, 1.0, true));
         let mut volumes = vec![d.volume()];
         for _ in 0..12 {
             (0..25).for_each(|_| d.glide(0.4, speed * 0.04));
@@ -572,7 +572,8 @@ mod tests {
         }
         assert!(volumes.windows(2).all(|v| v[1] < v[0] + 0.001), "{volumes:?}");
         assert!(volumes[3] > 0.38 && volumes[10] > 0.21 && (volumes[12] - 0.2).abs() < 0.01, "{volumes:?}");
-        assert_eq!(fade_time(&Situation::default(), 1.0), 1.0);
+        assert_eq!(fade_time(&Situation::default(), 1.0, true), 1.0);
+        assert_eq!(fade_time(&starting, 1.0, false), 1.0, "after talking the game is back as fast as ever");
     }
 
     #[test]

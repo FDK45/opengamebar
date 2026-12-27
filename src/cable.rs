@@ -13,7 +13,17 @@ const SUM: &str = "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6e
 /// How the package is called next to the app
 pub const FILE: &str = "VB-CABLE.zip";
 const SETUP: &str = "VBCABLE_Setup_x64.exe";
+const SETUP_SUM: &str = "734c35dfa6d98f48782a451633ceb471166ec70d60482fd89a1123d0ee3c4f41";
 const SPEAKER_NAME: &str = "OpenGameBar Filter";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Installed {
+    /// It was there before, so it is not ours to remove
+    Before,
+    Now,
+    /// Installed, but Windows only shows the devices after a restart
+    AfterRestart,
+}
 
 /// While this is held, others can read the file but not change or replace it.
 fn hold(file: &Path) -> Result<std::fs::File, String> {
@@ -35,57 +45,78 @@ fn package(folder: &Path) -> Result<PathBuf, String> {
     Ok(file)
 }
 
-fn run(folder: &Path) -> Result<(), String> {
-    let file = package(folder)?;
-    let _package = hold(&file)?;
-    if crate::update::sha256(&file).as_deref() != Some(SUM) {
-        return Err(tr("The file is not the one I know. Please use the website", "Die Datei ist nicht die, die ich kenne. Bitte nimm die Website").into());
-    }
-    crate::update::unpack(&file, folder)?;
-    let setup = folder.join(SETUP);
-    let _setup = hold(&setup)?;
-    if !platform::run_as_admin(&setup, "-i -h") {
-        return Err(tr("The driver was not installed", "Der Treiber wurde nicht installiert").into());
-    }
-    // Windows needs a moment until the new devices are there
-    if !(0..60).any(|_| wait(filter::virtual_microphone().is_some())) {
-        return Err(tr("The driver is installed. Restart the PC once so that Windows finds it", "Der Treiber ist installiert. Starte den PC einmal neu, damit Windows ihn findet").into());
-    }
-    let _ = platform::name_cable(filter::OUTPUT_NAME, SPEAKER_NAME); // only looks nicer
-    Ok(())
-}
-
-fn wait(done: bool) -> bool {
-    if !done {
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    done
-}
-
-/// Installs the driver without a window; Windows asks once for permission. Takes a few seconds.
-pub fn install() -> Result<(), String> {
-    if !cfg!(windows) {
-        return Err("only needed on Windows".into());
-    }
-    if filter::virtual_microphone().is_some() {
-        let _ = platform::name_cable(filter::OUTPUT_NAME, SPEAKER_NAME);
-        return Ok(());
-    }
-    // a new folder with a name nobody can prepare, because the setup runs as administrator
+/// Unpacks the checked package and runs its setup as administrator, without a window.
+fn setup(arguments: &str) -> Result<bool, String> {
+    // a new folder with a name nobody can prepare
     let folder = std::env::temp_dir().join(format!("opengamebar-cable-{}", crate::config::random_token()));
     std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
-    let result = run(&folder);
+    let result = setup_in(&folder, arguments);
     let _ = std::fs::remove_dir_all(&folder);
     result
 }
 
+fn setup_in(folder: &Path, arguments: &str) -> Result<bool, String> {
+    let unknown = || tr("The file is not the one I know. Please use the website", "Die Datei ist nicht die, die ich kenne. Bitte nimm die Website").to_string();
+    let file = package(folder)?;
+    let _package = hold(&file)?;
+    if crate::update::sha256(&file).as_deref() != Some(SUM) {
+        return Err(unknown());
+    }
+    crate::update::unpack(&file, folder)?;
+    let setup = folder.join(SETUP);
+    let _setup = hold(&setup)?;
+    // checked again while it is held: it could have been replaced since unpacking
+    if crate::update::sha256(&setup).as_deref() != Some(SETUP_SUM) {
+        return Err(unknown());
+    }
+    Ok(platform::run_as_admin(&setup, arguments))
+}
+
+/// Waits up to 15 seconds until Windows shows the devices, or no longer does.
+fn devices(there: bool) -> bool {
+    (0..60).any(|_| {
+        let done = filter::virtual_microphone().is_some() == there;
+        if !done {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        done
+    })
+}
+
+/// Only looks nicer, so a refusal does not matter: the app shows the real name everywhere.
+pub fn name_devices() {
+    let _ = platform::name_cable(filter::OUTPUT_NAME, SPEAKER_NAME);
+}
+
+/// Installs the driver without a window; Windows asks once for permission. Takes a few seconds.
+pub fn install() -> Result<Installed, String> {
+    if !cfg!(windows) {
+        return Err("only needed on Windows".into());
+    }
+    if filter::virtual_microphone().is_some() {
+        return Ok(Installed::Before);
+    }
+    if !setup("-i -h")? {
+        return Err(tr("The driver was not installed", "Der Treiber wurde nicht installiert").into());
+    }
+    if !devices(true) {
+        return Ok(Installed::AfterRestart);
+    }
+    name_devices();
+    Ok(Installed::Now)
+}
+
 /// Removes the driver with everything its setup left behind.
 pub fn remove() -> Result<(), String> {
-    let setup = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join("VB/CABLE").join(SETUP);
-    if !setup.is_file() {
+    if !cfg!(windows) || filter::virtual_microphone().is_none() {
         return Err(tr("The driver is not installed", "Der Treiber ist nicht installiert").into());
     }
-    if platform::run_as_admin(&setup, "-u -h") { Ok(()) } else { Err(tr("The driver was not removed", "Der Treiber wurde nicht entfernt").into()) }
+    // its own copy under Program Files could not delete itself
+    if !setup("-u -h")? {
+        return Err(tr("The driver was not removed", "Der Treiber wurde nicht entfernt").into());
+    }
+    devices(false);
+    Ok(())
 }
 
 /// In the background; the state tells how it goes. The caller may hold the lock.
@@ -94,12 +125,19 @@ pub fn start(state: &State, install_it: bool) {
     std::thread::spawn(move || {
         platform::init_thread();
         lock(&state).live.cable = Cable::Working;
-        let result = if install_it { install() } else { remove() };
+        let result = if install_it { install().map(Some) } else { remove().map(|_| None) };
         let s = &mut *lock(&state);
         s.live.cable = match result {
-            Ok(()) => {
-                s.config.cable_by_us = install_it;
-                Cable::Idle
+            Ok(done) => {
+                s.config.cable_by_us = match done {
+                    Some(Installed::Before) => s.config.cable_by_us,
+                    Some(_) => true,
+                    None => false,
+                };
+                if done.is_none() {
+                    s.config.noise_filter = false;
+                }
+                if done == Some(Installed::AfterRestart) { Cable::Restart } else { Cable::Idle }
             }
             Err(error) => Cable::Failed(error),
         };

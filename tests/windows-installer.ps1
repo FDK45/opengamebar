@@ -77,7 +77,9 @@ Test-That 'under a name one recognises' { @(Get-Devices) -match '^OpenGameBar Mi
 Test-That 'the filter finds it' { ((& "$app\ogb.exe" check) -join '') -match 'choose \\"OpenGameBar Microphone' }
 "        $((& "$app\ogb.exe" get cable_by_us) -join '')"
 Invoke-Quiet "$app\unins000.exe"
-Test-That 'removing the app removes the driver it set up' { -not (Get-Devices) -and -not (Test-Path 'C:\Program Files\VB\CABLE\*') }
+Test-That 'removing the app removes the driver it set up' { -not (Get-Devices) }
+"        left: $((Get-Devices) + (Get-ChildItem 'C:\Program Files\VB\CABLE' -ErrorAction SilentlyContinue).Name -join ', ')"
+Test-That 'and its files' { -not (Test-Path 'C:\Program Files\VB\CABLE\*') }
 
 # someone has used the unpacked version so far
 $portable = Join-Path ([IO.Path]::GetTempPath()) "ogb portable $PID"; New-Item -ItemType Directory $portable | Out-Null

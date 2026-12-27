@@ -467,7 +467,12 @@ mod tests {
 
     #[test]
     fn knows_the_cable_by_all_its_names() {
-        for name in ["CABLE Input (VB-Audio Virtual Cable)", "Speakers (VB-Audio Virtual Cable)", "Lautsprecher (VB-Audio Virtual Cable)", "OpenGameBar Microphone (VB-Audio Virtual Cable)"] {
+        for name in [
+            "CABLE Input (VB-Audio Virtual Cable)",
+            "Speakers (VB-Audio Virtual Cable)",
+            "Lautsprecher (VB-Audio Virtual Cable)",
+            "OpenGameBar Microphone (VB-Audio Virtual Cable)",
+        ] {
             assert!(is_cable(name) && is_virtual(name), "{name}");
         }
         for name in ["CABLE In 16 Ch (VB-Audio Virtual Cable)", "Headset", "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)", "Cable Matters USB Audio"] {

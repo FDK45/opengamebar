@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/FDK45/opengamebar/compare/v0.8.1...v0.9.0) (2026-12-27)
+
+
+### Features
+
+* state of the music as symbols, a switch for the Xbox Game Bar, shortcuts that are free in other overlays ([#40](https://github.com/FDK45/opengamebar/issues/40)) ([b13c770](https://github.com/FDK45/opengamebar/commit/b13c770e93d9ea30ef5e84ac75b80de7d671475c))
+
 ## [0.8.1](https://github.com/FDK45/opengamebar/compare/v0.8.0...v0.8.1) (2026-12-27)
 
 

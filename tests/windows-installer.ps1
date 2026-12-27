@@ -71,11 +71,15 @@ Test-That 'but not the settings or files of others' { (Test-Path "$app\config.js
 Invoke-Quiet $Setup @('/TASKS=cable')
 function Get-Devices { Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | Where-Object FriendlyName -match 'VB-Audio' | Select-Object -Expand FriendlyName }
 "        devices: $((Get-Devices) -join ', ')"
-Test-That 'the virtual microphone is there' { @(Get-Devices).Count -ge 2 }
+Test-That 'the virtual microphone is there, and nothing one does not need' { @(Get-Devices).Count -ge 2 -and -not (@(Get-Devices) -match '16 ?ch') }
 Test-That 'under a name one recognises' { @(Get-Devices) -match '^OpenGameBar Microphone \(VB-Audio' }
 & "$app\ogb.exe" set noise_filter on | Out-Null
 Test-That 'the filter finds it' { ((& "$app\ogb.exe" check) -join '') -match 'choose \\"OpenGameBar Microphone' }
 "        $((& "$app\ogb.exe" get cable_by_us) -join '')"
+# setting it up puts the user's own devices back; here is at least one more to switch to
+$switch = cargo test --locked --lib windows_takes_the_default_device -- --ignored 2>&1 | Out-String
+Test-That 'Windows lets the app hide its spare device and put back the default' { $switch -match '1 passed' }
+if ($switch -notmatch '1 passed') { $switch }
 Invoke-Quiet "$app\unins000.exe"
 Test-That 'removing the app removes the driver it set up' { -not (Get-Devices) }
 "        left: $((Get-Devices) + (Get-ChildItem 'C:\Program Files\VB\CABLE' -ErrorAction SilentlyContinue).Name -join ', ')"

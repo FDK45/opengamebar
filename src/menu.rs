@@ -62,6 +62,11 @@ pub fn window(ctx: &egui::Context, state: &State, controls: &Controls) {
         // dark over the game, whatever the app itself looks like
         ui.set_style(ui.ctx().style_of(egui::Theme::Dark));
         let frame = Frame::new().fill(DARK.back).stroke(Stroke::new(1.0, DARK.line)).corner_radius(8).inner_margin(Margin::same(18));
+        let alpha = ui.ctx().data(|d| d.get_temp::<Opened>(opened())).map_or(1.0, |o| o.alpha());
+        ui.set_opacity(alpha);
+        if alpha < 1.0 {
+            ui.ctx().request_repaint();
+        }
         let close = ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
             let shown = frame.show(ui, |ui| content(ui, &state, &controls));
             let now = shown.response.rect.height();
@@ -106,7 +111,7 @@ fn content(ui: &mut egui::Ui, state: &State, controls: &Controls) -> bool {
         (Icon::Rules, tr("Mix rules", "Mix-Regeln"), state_of(c.auto_mix), c.auto_mix, Action::AutoMix, false),
         (Icon::Party, tr("Party Mode", "Party-Modus"), state_of(c.party), c.party, Action::Party, false),
         (Icon::Voice, tr("Noise filter", "Rauschfilter"), filter, c.noise_filter, Action::NoiseFilter, false),
-        (Icon::Sound, tr("Too-loud warning", "Zu-laut-Warnung"), warning, c.warn_loud, Action::LoudWarning, false),
+        (Icon::Sound, tr("Too loud", "Zu laut"), warning, c.warn_loud, Action::LoudWarning, false),
         (Icon::Overlay, "Overlay", state_of(c.overlay), c.overlay, Action::Overlay, false),
         (Icon::Edit, tr("Arrange", "Anordnen"), tr("Move the overlay", "Overlay verschieben"), false, Action::Arrange, true),
         (Icon::Camera, "Screenshot", tr("Take now", "Jetzt aufnehmen"), false, Action::Screenshot, true),

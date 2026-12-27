@@ -200,12 +200,13 @@ print(int(10*math.log10(sum(x*x for x in a)/max(len(a),1)+1e-10)))"
 source_there() { pactl list short sources | grep -c opengamebar_mic; }
 ogb set noise_filter on >/dev/null; check "virtual microphone appears" 1 source_there
 measure() { # description, required attenuation in dB (min max), ffmpeg source
-  play "${@:4}" & sleep 0.8; level headset >"$T/a" & level opengamebar_mic >"$T/b"; wait $!; local drop=$(($(cat "$T/a") - $(cat "$T/b")))
+  play "${@:4}" & sleep 1.8; # the filter needs a moment to learn the noise, on a busy computer longer
+   level headset >"$T/a" & level opengamebar_mic >"$T/b"; wait $!; local drop=$(($(cat "$T/a") - $(cat "$T/b")))
   if [ $drop -ge "$2" ] && [ $drop -le "$3" ]; then echo "ok    $1: $drop dB quieter"; else echo "FAILED $1: $drop dB quieter, expected $2 to $3"; FAILED=1; fi
 }
-measure "whistling" 30 200 -f lavfi -i "sine=1500:duration=3.5"
-sleep 0.5; measure "fan" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=3.5"
-[ -f "${SPEECH:-}" ] && sleep 0.5 && measure "voice stays" -3 3 -i "$SPEECH" -t 3.5
+measure "whistling" 30 200 -f lavfi -i "sine=1500:duration=4.5"
+sleep 0.5; measure "fan" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=4.5"
+[ -f "${SPEECH:-}" ] && sleep 0.5 && measure "voice stays" -3 3 -i "$SPEECH" -t 4.5
 # the microphone in voice chat only opens when talking
 ogb mute remove discord >/dev/null; ogb set voice_gate on >/dev/null; check "silent: microphone closed, even with nothing selected" True muted discord
 "$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null

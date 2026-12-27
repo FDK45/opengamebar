@@ -1097,6 +1097,7 @@ impl Engine {
         let mut scene = Scene::default();
         // front program, last check, since when the graphics card has been busy
         let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
+        let mut ours = Instant::now() - Duration::from_secs(1); // when our menu was last open
         let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
         let mut output_at = Instant::now();
         let mut kits_at = Instant::now();
@@ -1178,8 +1179,13 @@ impl Engine {
 
             let mut front = config::voice_app(&platform::front_app());
             let over = |live: &Live| live.menu || live.arranging.is_some();
-            if front == own && over(&lock(&state).live) {
-                front = seen.0.clone(); // our menu over the game does not end the game's mix
+            if over(&lock(&state).live) {
+                ours = Instant::now();
+            }
+            // our menu over the game does not end the game's mix, nor does the moment until the game is back in front
+            let closing = front.is_empty() || front == own;
+            if closing && ours.elapsed() < Duration::from_millis(400) {
+                front = seen.0.clone();
             }
             if front != seen.0 {
                 seen = (front.clone(), Instant::now(), None);

@@ -4,8 +4,8 @@
 
 # OpenGameBar
 
-Music, game and voice chat at the right volume, without touching anything.<br>
-A small open-source game bar for Windows and Linux.
+An open-source game bar for Windows and Linux.<br>
+Volume per app, an overlay, a quick menu, screenshots and recording, and music that gets quieter when you play.
 
 [![Check](https://github.com/FDK45/opengamebar/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/FDK45/opengamebar/actions/workflows/check.yml)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-f27a35)](LICENSE)
@@ -14,77 +14,87 @@ A small open-source game bar for Windows and Linux.
 
 </div>
 
-![Music plays, a game starts and the music steps back, a friend talks and it gets quieter still, then everything returns to normal](docs/demo.gif)
+![The music gets quieter when a game starts and again when a friend talks, a message shows up, the quick menu opens, and after the game the music is as loud as before](docs/demo.gif)
 
 *The real app over a drawn example scene. The curve is the measured volume of the music. [As a video](docs/demo.mp4)*
 
-I like music while I play. That meant missing footsteps and friends, or alt-tabbing to Spotify all the time. So I made this. It turns the music down when I play, further down when someone talks, and back up when I am waiting for the next round. Afterwards everything is as loud as it was before.
+I listen to music while I play. I kept missing footsteps and friends, or alt-tabbing to Spotify to turn it down, so I wrote this. It started with the volume and has since picked up most of what I used other overlays for.
 
-## What people use it for
+## What it does
 
-| | |
-|---|---|
-| **Music while gaming** | It steps back when a game is in front and returns when you leave. How far and how fast is up to you, for all games or just one. |
-| **Hearing your friends** | Music drops while someone talks in Discord, TeamSpeak or another voice chat, and while you talk yourself. |
-| **One key per app** | Turn Spotify or Discord up and down with any key, mouse button or volume wheel, without leaving the game. Works on the desktop too. |
-| **Two voice chats at once** | Your mic in Discord is muted while you hold the voice key of the game, so nobody hears you twice. |
-| **A clean microphone** | A filter removes fans, typing and whistling on your own computer. The mic can also stay closed until you talk. |
-| **Thin walls** | The edge of the screen glows when you get too loud for the neighbours. |
-| **An evening with music** | Party Mode puts the music first and still gets quiet when someone talks. |
+### Volume
 
-Screenshots, recording, skip and pause are there as well. Everything can be switched on or off.
+- Your music gets quieter when a game is in front, quieter again when someone talks in Discord, TeamSpeak or another voice chat, and goes back to where it was afterwards.
+- Any key, mouse button or volume wheel can control one app, so the wheel can turn Spotify down and leave the game alone. This works on the desktop too.
+- You decide how far and how fast the volume changes, for all games or for a single one. There are presets to start from.
+- Party Mode keeps the music in front of the game sound and still turns it down when someone talks.
 
-![The main window](docs/home.png)
-
-**The mixer** shows how loud each program is, what a rule does to it right now and why. Move the slider and the rule remembers it. The level bars need Windows.
+The mixer shows how loud each program is and which rule is changing it. If you move a slider, the rule remembers it. The level bars need Windows.
 
 ![The mixer: level of each program, and that the music is lower because the round is on](docs/mixer.png)
 
-**The overlay** says what just got quieter and why, whether you are muted, and in TeamSpeak also who is talking. It only shows up when something happens. Each part can be a full entry, one line or just an icon, and every game can have its own corner and size. Bind a key to “Arrange the overlay” and you move it right over the game with the mouse.
+### Quick menu
 
-It can also show who writes to you on WhatsApp, Signal, Telegram and others while you play. This is off until you pick the programs under Overlay. OpenGameBar then reads their notifications on your computer; it does not save or send them.
+<kbd>Alt</kbd>+<kbd>G</kbd> opens it over the game: skip or pause the song, change volumes, switch features on and off, take a screenshot or start a recording. You can put it on another key.
+
+![The quick menu over a game](docs/menu.png)
+
+### Overlay
+
+A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, who is talking in TeamSpeak. It disappears again after a few seconds. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
+
+You choose the entries, how detailed they are, and the corner and size for each game. With a key for "Arrange the overlay" you can drag it into place while the game is running.
+
+It can also show messages from WhatsApp, Signal, Telegram and others. This is off until you pick the programs. OpenGameBar then reads their notifications on your computer and does not save or send them.
 
 ![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
 
-*Usually you see only one of these at a time.*
+*All entries at once, for the picture. In a game you usually see one.*
 
-**The too-loud warning** goes by how your voice sounds, not by the level. It is not perfect: loud laughter can set it off and it misses some shouts. [Here is how it was measured](training/README.md).
+### Voice
+
+- While you hold the voice key of your game, your mic in Discord or TeamSpeak is muted, so your friends there don't hear the callouts.
+- The mic can stay closed until you start talking.
+- A noise filter removes fans, typing and whistling. It runs on your own computer and uses [RNNoise](https://github.com/xiph/rnnoise).
+- If you live with thin walls, the edge of the screen glows when you get too loud. It judges how your voice sounds and not only the level. It makes mistakes: loud laughter can set it off, and it misses some shouts. [How it was measured](training/README.md).
 
 ![The too-loud warning glows at the screen edge](docs/too-loud.png)
 
-**The rules** are plain sentences you can change:
+### Rules
+
+The volume follows rules you can read and change. You can save your own set as a preset or add one for your game to [`presets/rules.json`](presets/rules.json).
 
 ![Mix rules](docs/rules.png)
 
-Save your own mix as a preset, or take one made for your kind of game. More are welcome in [`presets/rules.json`](presets/rules.json).
+## Which games
+
+Any game, from any launcher. Most are recognised automatically, and you can add the others by hand.
+
+**Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. The music then fades down during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Mix rules > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays. For other games, a small script can [report the same](AGENTS.md#other-games).
+
+**Anti-cheat:** OpenGameBar does not inject anything into the game, read its memory or send it input. It has no macros and no snap tap. The overlay is an ordinary window, so run the game borderless. I can't promise how any anti-cheat will judge it.
 
 ## Which music and voice chat
 
 It controls the Spotify app until you pick another player under Mix rules. A browser works too, but then everything in that browser gets quieter.
 
-Friends are noticed by the sound of the voice chat, so on Windows the Discord and TeamSpeak apps work without any setup. Discord in a browser tab does not. Names need a free TeamSpeak ClientQuery key.
-
-## Which games
-
-Any game, from any launcher. Most are recognised by themselves; if one is not, add it with two clicks. While the game is in front, the music is quieter.
-
-Some games can say more. **Counter-Strike 2** reports whether you are alive, through Valve's own Game State Integration. The music is then quiet only during the round and plays at full volume while you wait. Click *Connect* once under Mix rules > Counter-Strike 2 and restart the game. It can also silence the CS2 music kits while your own music plays; the app shows the launch option for that. For other games, a small script can [report the same](AGENTS.md#other-games).
-
-**Anti-cheat:** nothing is injected into the game, its memory is not read, and it gets no input. There are no macros and no snap tap. The overlay is an ordinary window, so run the game borderless. I still cannot promise how any anti-cheat will judge it.
+On Windows, it notices friends by the sound of the voice chat, so the Discord and TeamSpeak apps need no setup. Discord in a browser tab does not work. To see who is talking, connect TeamSpeak 3 under Overlay with one click. Discord and the voice chat of a game do not tell other programs who is talking.
 
 ## Install
 
 This is an early version. Get it from [Releases](https://github.com/FDK45/opengamebar/releases).
 
-**Windows:** run `…-windows-x64-setup.exe`. It needs no administrator rights. The files are not signed yet, so Windows will probably warn you. If you would rather not install anything, the `.zip` runs from any folder.
+**Windows:** run `…-windows-x64-setup.exe`. It needs no administrator rights. The files are not signed yet, so Windows will probably warn you. The `.zip` runs from any folder without installing.
 
 **Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak with its ClientQuery key. You also need `pactl`, `libxkbcommon-x11`, `ffmpeg` for recording and `dbus-monitor` for messages over the game.
 
-**Noise filter on Windows:** the installer or a button in the app can set up [VB-CABLE](https://www.vb-cable.com). It is made by VB-Audio and is donationware, so please support them if you find it useful.
+**Noise filter on Windows:** it needs a virtual microphone, and Windows only allows that through a signed driver. OpenGameBar comes with [VB-CABLE](https://www.vb-cable.com) by VB-Audio and sets it up when you turn the filter on and click *Set up*. Windows asks for permission once. VB-CABLE is donationware, so please support them if you find it useful.
 
-There is no account and there are no ads. Your voice and settings stay on your computer. The only thing it does online is look for a new version on GitHub every few hours and install it for the next start. You can turn that off.
+You don't need an account and there are no ads. Your voice and settings stay on your computer. OpenGameBar goes online to look for a new version on GitHub every few hours, which it installs for the next start. You can turn that off.
 
-## For tinkerers
+The app is available in English and German. Spanish, Portuguese, French, Russian, Polish, Turkish and Chinese were translated by an AI and nobody has checked them yet. If you speak one of them, corrections in [`lang/`](lang) are very welcome.
+
+## Command line and contributing
 
 Every setting is also available on the command line, with JSON output. [AGENTS.md](AGENTS.md) has the details.
 
@@ -95,6 +105,6 @@ ogb bind add F13 VolumeDown --app music
 
 It is written in Rust, with a lot of help from AI. The tests run on Windows and Linux for every change.
 
-If a game is not recognised or something sounds wrong, please [open an issue](https://github.com/FDK45/opengamebar/issues). If you want to change something yourself, start with [CONTRIBUTING.md](CONTRIBUTING.md). What I have in mind next is in the [roadmap](ROADMAP.md).
+If a game is not recognised or something sounds wrong, please [open an issue](https://github.com/FDK45/opengamebar/issues). To change something yourself, start with [CONTRIBUTING.md](CONTRIBUTING.md). The [roadmap](ROADMAP.md) lists what I want to do next.
 
 [MIT licence](LICENSE)

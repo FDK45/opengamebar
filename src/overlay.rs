@@ -502,6 +502,11 @@ impl Opened {
     pub fn now(screen: Rect) -> Self {
         Opened { screen, since: Instant::now(), focused: None }
     }
+
+    /// Opacity while it fades in
+    pub fn alpha(&self) -> f32 {
+        (self.since.elapsed().as_secs_f32() / 0.12).min(1.0)
+    }
 }
 
 fn arranging_now() -> egui::Id {

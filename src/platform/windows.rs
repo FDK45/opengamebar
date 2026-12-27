@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use windows::Media::Control::*;
 use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
@@ -283,7 +284,12 @@ pub struct Inbox {
     listener: Option<UserNotificationListener>,
     /// Those of the last look; None = the next look only finds out what is already there
     seen: Option<HashSet<u32>>,
+    /// Permission is there and Windows still said no, for example to a program run as administrator
+    refused: Option<Instant>,
 }
+
+/// After a refusal
+const TRY_AGAIN: Duration = Duration::from_secs(60);
 
 impl Inbox {
     pub fn allowed(&mut self) -> bool {
@@ -292,7 +298,8 @@ impl Inbox {
             // once only: a refusal is not asked again until the user switches this off and on
             let _ = self.listener.as_ref().map(|l| l.RequestAccessAsync().and_then(|o| o.join()));
         }
-        self.listener.as_ref().is_some_and(|l| l.GetAccessStatus().is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed))
+        let refused = self.refused.is_some_and(|at| at.elapsed() < TRY_AGAIN);
+        !refused && self.listener.as_ref().is_some_and(|l| l.GetAccessStatus().is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed))
     }
 
     pub fn pause(&mut self) {
@@ -302,7 +309,10 @@ impl Inbox {
     /// What is new since the last look. The content is only read if the sender is wanted.
     pub fn read(&mut self, wanted: &dyn Fn(&str) -> bool) -> Vec<Incoming> {
         let Some(listener) = &self.listener else { return Vec::new() };
-        let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|o| o.join()) else { return Vec::new() };
+        let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|o| o.join()) else {
+            self.refused = Some(Instant::now());
+            return Vec::new();
+        };
         let all: Vec<(u32, UserNotification)> = all.into_iter().filter_map(|n| Some((n.Id().ok()?, n))).collect();
         let before = self.seen.replace(all.iter().map(|(id, _)| *id).collect());
         let Some(before) = before else { return Vec::new() };
@@ -773,6 +783,9 @@ unsafe extern "system" fn whole_window(window: HWND, message: u32, w: WPARAM, l:
     unsafe { DefSubclassProc(window, message, w, l) }
 }
 
+/// Marks a window that has `whole_window`
+const WHOLE: PCWSTR = w!("OpenGameBarWhole");
+
 /// Windows 11 draws a border, shadow and round corners on every window, even a transparent one.
 /// On the overlay this would show an empty box.
 pub fn no_frame(title: &str) {
@@ -790,9 +803,11 @@ pub fn no_frame(title: &str) {
         // winit leaves a frame style even on borderless windows; a thin line would remain at the top
         let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER).0 as i32;
         let style = GetWindowLongW(window, GWL_STYLE);
-        let whole = GetWindowSubclass(window, Some(whole_window), 1, None).as_bool();
+        // not GetWindowSubclass: the comctl32 of programs without a manifest does not have it, and nothing would start
+        let whole = !GetPropW(window, WHOLE).is_invalid();
         if style & frame != 0 || !whole {
             let _ = SetWindowSubclass(window, Some(whole_window), 1, 0);
+            let _ = SetPropW(window, WHOLE, Some(HANDLE(1 as _)));
             SetWindowLongW(window, GWL_STYLE, style & !frame | WS_POPUP.0 as i32);
             let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }

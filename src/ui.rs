@@ -83,6 +83,7 @@ struct App {
     preview: Option<Instant>,
     /// Game whose place for the overlay is being edited; None = all others
     overlay_of: Option<String>,
+    no_teamspeak_key: bool,
     /// Language the fonts were loaded for
     fonts_for: &'static str,
     /// Name for the preset that is about to be saved
@@ -161,6 +162,7 @@ pub fn run() -> eframe::Result {
                 own_mix: None,
                 preview: None,
                 overlay_of: None,
+                no_teamspeak_key: false,
                 fonts_for: i18n::code(),
                 preset_name: None,
                 autostart: platform::autostart(),
@@ -1503,8 +1505,8 @@ impl App {
             });
             if s.live.messages_blocked && cfg!(windows) {
                 let detail = tr(
-                    "Allow desktop apps to access notifications in the Windows settings",
-                    "Erlaube Desktop-Apps in den Windows-Einstellungen den Zugriff auf Benachrichtigungen",
+                    "Allow desktop apps to access notifications in the Windows settings, and do not run OpenGameBar as administrator",
+                    "Erlaube Desktop-Apps in den Windows-Einstellungen den Zugriff auf Benachrichtigungen und starte OpenGameBar nicht als Administrator",
                 );
                 row(ui, tr("Windows blocks this", "Windows blockiert das"), detail, |ui| {
                     if primary(ui, tr("Open settings", "Einstellungen öffnen")).clicked() {
@@ -1532,8 +1534,21 @@ impl App {
                 Link::Online(_) => tr("Connected", "Verbunden"),
             };
             row(ui, tr("API key", "API-Schlüssel"), status, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(220.0));
+                let width = if c.teamspeak_key.is_empty() { 120.0 } else { 220.0 };
+                ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(width));
+                if c.teamspeak_key.is_empty() && primary(ui, tr("Find it for me", "Für mich suchen")).clicked() {
+                    self.no_teamspeak_key = match crate::teamspeak::find_key() {
+                        Some(key) => {
+                            c.teamspeak_key = key;
+                            false
+                        }
+                        None => true,
+                    };
+                }
             });
+            if self.no_teamspeak_key && c.teamspeak_key.is_empty() {
+                hint(ui, tr("No key found. Start TeamSpeak 3 once with the ClientQuery addon", "Kein Schlüssel gefunden. Starte TeamSpeak 3 einmal mit dem Addon ClientQuery"));
+            }
             hint(
                 ui,
                 tr(
@@ -1839,6 +1854,7 @@ impl eframe::App for App {
         self.demo(s);
         // Mica shines through only slightly, the content always stays on solid ground
         let side = if self.glass == Some(true) { p.back.gamma_multiply(0.72) } else { p.surface };
+        let mut shown = 1.0; // a page fades in when it is chosen
         egui::Panel::left("navigation").exact_size(NAVIGATION).resizable(false).show_separator_line(false).frame(Frame::new().fill(side).inner_margin(Margin::same(12))).show(
             ui,
             |ui| {
@@ -1853,11 +1869,14 @@ impl eframe::App for App {
                     let selected = self.page == page;
                     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
                     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, page.name()));
-                    if selected || response.hovered() || response.has_focus() {
-                        ui.painter().rect_filled(rect, 5.0, p.raised.gamma_multiply(if selected { 1.0 } else { 0.5 }));
+                    let chosen = ui.ctx().animate_bool_with_time(response.id.with("chosen"), selected, 0.12);
+                    let near = ui.ctx().animate_bool_with_time(response.id.with("near"), response.hovered() || response.has_focus(), 0.1);
+                    if selected {
+                        shown = chosen;
                     }
-                    let color = if selected { p.text } else { p.weak };
-                    page.icon().paint(ui.painter(), Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), vec2(18.0, 18.0)), if selected { p.accent } else { color });
+                    ui.painter().rect_filled(rect, 5.0, p.raised.gamma_multiply(chosen.max(near * 0.5)));
+                    let color = p.weak.lerp_to_gamma(p.text, chosen);
+                    page.icon().paint(ui.painter(), Rect::from_center_size(rect.left_center() + vec2(20.0, 0.0), vec2(18.0, 18.0)), p.weak.lerp_to_gamma(p.accent, chosen));
                     ui.painter().text(rect.left_center() + vec2(40.0, 0.0), egui::Align2::LEFT_CENTER, page.name(), egui::FontId::proportional(14.0), color);
                     if response.clicked() {
                         self.page = page;
@@ -1870,7 +1889,9 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(Frame::new().fill(p.back).inner_margin(Margin::symmetric(28, 22))).show(ui, |ui| {
             // measure before the scrollbar, otherwise the width jumps between pages
             let width = (ui.available_width() - 16.0).min(CONTENT);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // every page keeps its own scroll position
+            egui::ScrollArea::vertical().id_salt(self.page.name()).auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_opacity(0.25 + 0.75 * shown);
                 ui.set_max_width(width);
                 ui.label(bold(self.page.name(), 24.0));
                 if s.live.stopped {

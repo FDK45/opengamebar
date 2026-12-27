@@ -39,6 +39,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   apps                              programs that have sound right now, for --app
   cable install|remove              Windows: the virtual microphone for the noise filter (driver VB-CABLE); Windows asks the user
   connect-cs2                       write the official Game State Integration file for CS2
+  connect-teamspeak                 take over the ClientQuery key of TeamSpeak 3, to show who is talking; never prints it
   disconnect-cs2                    remove that file again
   restore                           put volumes and microphones back if the app was killed
   check                             what is ready, what is missing and what to do next
@@ -303,7 +304,7 @@ fn check(config: &Config) -> Value {
     }
     let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::TeamSpeak && i.show != Show::Off);
     if config.overlay && teamspeak && config.teamspeak_key.is_empty() {
-        need("user", "to see TeamSpeak in the overlay, enter the ClientQuery API key in OpenGameBar > Overlay".into());
+        need("user", "to see in the overlay who is talking in TeamSpeak, click \"Find it for me\" in OpenGameBar > Overlay > Connect TeamSpeak, or run `connect-teamspeak`".into());
     }
     let hook = config.bindings.iter().any(|b| b.enabled && matches!(b.key, crate::config::VOLUME_DOWN | crate::config::VOLUME_UP));
     json!({
@@ -407,6 +408,10 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             Ok(json!({ "microphone": crate::filter::virtual_microphone() }))
         }
         ["cable", ..] => Err("use cable install or cable remove".into()),
+        ["connect-teamspeak"] => {
+            config.teamspeak_key = crate::teamspeak::find_key().ok_or("no key found; TeamSpeak 3 must have been started once with the ClientQuery addon")?;
+            Ok(json!({ "connected": true }))
+        }
         ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
         ["disconnect-cs2"] => gsi::uninstall(&config.gsi_token).map(|removed| json!({ "removed": removed })),
         ["restore"] => {
@@ -566,6 +571,6 @@ mod tests {
         let mut c = Config { gsi_token: "does-not-exist".into(), ..Config::default() };
         c.rules[0].enabled = true;
         let text = check(&c).to_string();
-        assert!(text.contains("connect-cs2") && text.contains("calibrate") && text.contains("ClientQuery"));
+        assert!(text.contains("connect-cs2") && text.contains("calibrate") && text.contains("connect-teamspeak"));
     }
 }

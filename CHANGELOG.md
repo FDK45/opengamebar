@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/FDK45/opengamebar/compare/v0.7.0...v0.8.0) (2026-12-27)
+
+
+### Features
+
+* quick menu, messages over the game, noise filter without a separate download ([#35](https://github.com/FDK45/opengamebar/issues/35)) ([fc90fb2](https://github.com/FDK45/opengamebar/commit/fc90fb22f98320f43ac5d8f6d14b6464d7a93aa2))
+
 ## [0.7.0](https://github.com/FDK45/opengamebar/compare/v0.6.0...v0.7.0) (2026-12-26)
 
 

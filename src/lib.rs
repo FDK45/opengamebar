@@ -2,6 +2,7 @@
 pub mod cable;
 pub mod cli;
 pub mod config;
+pub mod controls;
 pub mod cs2_keys;
 pub mod cs2_music;
 pub mod effort;
@@ -12,6 +13,8 @@ pub mod gsi;
 pub mod hearing;
 pub mod i18n;
 pub mod keys;
+pub mod menu;
+pub mod messages;
 pub mod options;
 pub mod overlay;
 pub mod platform;

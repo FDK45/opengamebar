@@ -35,18 +35,71 @@ OutputBaseFilename={#Name}
 [Languages]
 Name: en; MessagesFile: "compiler:Default.isl"
 Name: de; MessagesFile: "compiler:Languages\German.isl"
+; Inno Setup has no Chinese of its own, so that stays English
+Name: es; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: pt; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+Name: fr; MessagesFile: "compiler:Languages\French.isl"
+Name: ru; MessagesFile: "compiler:Languages\Russian.isl"
+Name: pl; MessagesFile: "compiler:Languages\Polish.isl"
+Name: tr; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [CustomMessages]
 en.Autostart=Start with Windows, quietly in the tray
 de.Autostart=Mit Windows starten, unauffällig neben der Uhr
+es.Autostart=Iniciar con Windows, discreto junto al reloj
+pt.Autostart=Iniciar com o Windows, discreto ao lado do relógio
+fr.Autostart=Démarrer avec Windows, discrètement près de l’horloge
+ru.Autostart=Запускать вместе с Windows, незаметно рядом с часами
+pl.Autostart=Uruchamiaj z Windows, dyskretnie obok zegara
+tr.Autostart=Windows ile başlat, saatin yanında sessizce
 en.Filter=Noise filter for the microphone (optional):
 de.Filter=Rauschfilter für das Mikrofon (freiwillig):
-en.Cable=Also install VB-CABLE, a virtual audio cable by VB-Audio. It is donationware: www.vb-cable.com. Needs administrator rights and a restart. Check your default sound device afterwards.
-de.Cable=Auch VB-CABLE installieren, ein virtuelles Audiokabel von VB-Audio. Es ist Donationware: www.vb-cable.com. Braucht Administratorrechte und einen Neustart. Prüfe danach dein Standard-Audiogerät.
+es.Filter=Filtro de ruido para el micrófono (opcional):
+pt.Filter=Filtro de ruído para o microfone (opcional):
+fr.Filter=Filtre antibruit pour le micro (facultatif) :
+ru.Filter=Шумоподавление для микрофона (по желанию):
+pl.Filter=Filtr szumów dla mikrofonu (opcjonalnie):
+tr.Filter=Mikrofon için gürültü filtresi (isteğe bağlı):
+en.Cable=Set up the virtual microphone for it (driver VB-CABLE by VB-Audio, donationware: www.vb-cable.com). Windows asks for permission.
+de.Cable=Virtuelles Mikrofon dafür einrichten (Treiber VB-CABLE von VB-Audio, Donationware: www.vb-cable.com). Windows fragt um Erlaubnis.
+es.Cable=Configurar el micrófono virtual para ello (controlador VB-CABLE de VB-Audio, donationware: www.vb-cable.com). Windows pide permiso.
+pt.Cable=Configurar o microfone virtual para isso (driver VB-CABLE da VB-Audio, donationware: www.vb-cable.com). O Windows pede permissão.
+fr.Cable=Installer le micro virtuel nécessaire (pilote VB-CABLE de VB-Audio, donationware : www.vb-cable.com). Windows demande l’autorisation.
+ru.Cable=Настроить для этого виртуальный микрофон (драйвер VB-CABLE от VB-Audio, donationware: www.vb-cable.com). Windows спросит разрешение.
+pl.Cable=Skonfiguruj potrzebny wirtualny mikrofon (sterownik VB-CABLE firmy VB-Audio, donationware: www.vb-cable.com). Windows zapyta o zgodę.
+tr.Cable=Bunun için sanal mikrofonu kur (VB-Audio VB-CABLE sürücüsü, donationware: www.vb-cable.com). Windows izin ister.
 en.StillRunning=OpenGameBar is still running. Quit it with a right click on its icon next to the clock, then try again.
 de.StillRunning=OpenGameBar läuft noch. Beende es mit einem Rechtsklick auf das Symbol neben der Uhr und versuche es dann noch einmal.
+es.StillRunning=OpenGameBar sigue abierto. Ciérralo con un clic derecho en su icono junto al reloj y vuelve a intentarlo.
+pt.StillRunning=O OpenGameBar ainda está aberto. Feche-o com um clique direito no ícone ao lado do relógio e tente de novo.
+fr.StillRunning=OpenGameBar est encore ouvert. Quitte-le par un clic droit sur son icône près de l’horloge, puis réessaie.
+ru.StillRunning=OpenGameBar ещё запущен. Закрой его правым кликом по значку рядом с часами и попробуй снова.
+pl.StillRunning=OpenGameBar nadal działa. Zamknij go prawym przyciskiem na ikonie obok zegara i spróbuj ponownie.
+tr.StillRunning=OpenGameBar hâlâ açık. Saatin yanındaki simgesine sağ tıklayıp kapat ve yeniden dene.
+en.RemoveCable=Also remove the virtual microphone (VB-CABLE by VB-Audio) that OpenGameBar set up?
+de.RemoveCable=Auch das virtuelle Mikrofon (VB-CABLE von VB-Audio) entfernen, das OpenGameBar eingerichtet hat?
+es.RemoveCable=¿Quitar también el micrófono virtual (VB-CABLE de VB-Audio) que configuró OpenGameBar?
+pt.RemoveCable=Remover também o microfone virtual (VB-CABLE da VB-Audio) que o OpenGameBar configurou?
+fr.RemoveCable=Supprimer aussi le micro virtuel (VB-CABLE de VB-Audio) installé par OpenGameBar ?
+ru.RemoveCable=Удалить также виртуальный микрофон (VB-CABLE от VB-Audio), который настроил OpenGameBar?
+pl.RemoveCable=Usunąć też wirtualny mikrofon (VB-CABLE firmy VB-Audio) skonfigurowany przez OpenGameBar?
+tr.RemoveCable=OpenGameBar’ın kurduğu sanal mikrofon (VB-Audio VB-CABLE) da kaldırılsın mı?
+en.CableStays=The virtual microphone was not removed. Its own setup can do that: www.vb-cable.com
+de.CableStays=Das virtuelle Mikrofon wurde nicht entfernt. Das geht auch mit dem Installationsprogramm von www.vb-cable.com
+es.CableStays=El micrófono virtual no se quitó. Su propio instalador puede hacerlo: www.vb-cable.com
+pt.CableStays=O microfone virtual não foi removido. O próprio instalador dele pode fazer isso: www.vb-cable.com
+fr.CableStays=Le micro virtuel n’a pas été supprimé. Son propre programme d’installation peut le faire : www.vb-cable.com
+ru.CableStays=Виртуальный микрофон не удалён. Это может сделать его установщик: www.vb-cable.com
+pl.CableStays=Wirtualny mikrofon nie został usunięty. Może to zrobić jego własny instalator: www.vb-cable.com
+tr.CableStays=Sanal mikrofon kaldırılmadı. Kendi kurulum programı bunu yapabilir: www.vb-cable.com
 en.DeleteSettings=Also delete your settings, shortcuts and rules?
 de.DeleteSettings=Auch deine Einstellungen, Tastenkürzel und Regeln löschen?
+es.DeleteSettings=¿Borrar también tus ajustes, atajos y reglas?
+pt.DeleteSettings=Apagar também suas configurações, atalhos e regras?
+fr.DeleteSettings=Supprimer aussi tes réglages, raccourcis et règles ?
+ru.DeleteSettings=Удалить также твои настройки, сочетания клавиш и правила?
+pl.DeleteSettings=Usunąć też twoje ustawienia, skróty i reguły?
+tr.DeleteSettings=Ayarların, kısayolların ve kuralların da silinsin mi?
 
 [Tasks]
 Name: autostart; Description: "{cm:Autostart}"; Flags: unchecked
@@ -59,8 +112,8 @@ Source: "{#Programs}\ogb.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\AGENTS.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-; the complete, unchanged package, as VB-Audio's licence asks: https://vb-audio.com/Services/licensing.htm
-Source: "{#Cable}\*"; DestDir: "{tmp}\cable"; Flags: recursesubdirs deleteafterinstall; Tasks: cable
+; the unchanged package of VB-Audio, for the noise filter: https://vb-audio.com/Services/licensing.htm
+Source: "{#Programs}\VB-CABLE.zip"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 ; the app keeps this one up to date itself, so it must have the same name
@@ -72,8 +125,8 @@ Name: "{userdesktop}\OpenGameBar"; Filename: "{app}\opengamebar.exe"; WorkingDir
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OpenGameBar"; ValueData: """{app}\opengamebar.exe"" --tray"; Tasks: autostart
 
 [Run]
-; VB-Audio's own window, so that everyone sees whose driver it is
-Filename: "{tmp}\cable\VBCABLE_Setup_x64.exe"; Verb: runas; Flags: shellexec waituntilterminated; Tasks: cable
+; without a window; Windows asks for permission and names VB-Audio's setup
+Filename: "{app}\ogb.exe"; Parameters: "cable install"; Flags: runhidden waituntilterminated; Tasks: cable
 Filename: "{app}\opengamebar.exe"; Description: "{cm:LaunchProgram,OpenGameBar}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\opengamebar.exe"; Parameters: "--tray"; Flags: nowait; Check: RestartQuietly
 
@@ -88,6 +141,8 @@ Type: files; Name: "{app}\ogb.exe.old*"
 Type: files; Name: "{app}\README.md.old*"
 Type: files; Name: "{app}\AGENTS.md.old*"
 Type: files; Name: "{app}\LICENSE.old*"
+Type: files; Name: "{app}\VB-CABLE.zip"
+Type: files; Name: "{app}\VB-CABLE.zip.old*"
 Type: filesandordirs; Name: "{app}\update-*-*.tmp"
 Type: files; Name: "{app}\config.*.tmp"
 
@@ -193,7 +248,17 @@ begin
     RegWriteStringValue(HKCU, RUN_KEY, 'OpenGameBar', '"' + ExpandConstant('{app}\opengamebar.exe') + '" --tray');
 end;
 
+{ Only what OpenGameBar set up itself; whoever had VB-CABLE before keeps it. }
+function CableIsOurs: Boolean;
+var
+  Text: AnsiString;
+begin
+  Result := LoadStringFromFile(ExpandConstant('{app}\config.json'), Text) and (Pos('"cable_by_us": true', String(Text)) > 0);
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Code: Integer;
 begin
   { after the question whether to uninstall, before anything is deleted }
   if (Step = usAppMutexCheck) and not QuitApp then
@@ -202,6 +267,10 @@ begin
       MsgBox(CustomMessage('StillRunning'), mbError, MB_OK);
     Abort;
   end;
+  if (Step = usUninstall) and CableIsOurs then
+    if UninstallSilent or (MsgBox(CustomMessage('RemoveCable'), mbConfirmation, MB_YESNO) = IDYES) then
+      if (not Exec(ExpandConstant('{app}\ogb.exe'), 'cable remove', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0)) and not UninstallSilent then
+        MsgBox(CustomMessage('CableStays'), mbError, MB_OK);
   if Step <> usPostUninstall then
     Exit;
   { the switch in the app may have written it }

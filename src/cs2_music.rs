@@ -1,8 +1,9 @@
 //! CS2 music kits off while the music player is running.
 //!
 //! From outside, this can only be switched instantly by sending input to the game, and this app
-//! never does that. Instead it keeps a small config file up to date that CS2 loads on start
-//! (launch option `+exec opengamebar_music`) or that the user binds to a key.
+//! never does that. Instead it keeps a small config file up to date and adds one line to the
+//! game's `autoexec.cfg`, which CS2 loads on start. Where that does not work, the launch option
+//! `+exec opengamebar_music` does the same.
 use std::collections::BTreeMap;
 
 pub const FILE: &str = "opengamebar_music.cfg";
@@ -58,11 +59,53 @@ fn plan(current: &Volumes, saved: &mut Volumes, off: bool, ours: bool, running: 
     }
 }
 
+const AUTOEXEC: &str = "autoexec.cfg";
+/// Only lines that end like this are ever removed again
+const MARK: &str = "// added by OpenGameBar";
+
+/// The user's own autoexec with or without our line; everything else stays as it is
+fn hooked(text: &str, on: bool) -> String {
+    let line = format!("exec {} {MARK}", FILE.trim_end_matches(".cfg"));
+    if on && text.lines().any(|l| l.trim_end() == line) {
+        return text.into();
+    }
+    let mut rest: String = text.split_inclusive('\n').filter(|l| !l.trim_end().ends_with(MARK)).collect();
+    if on {
+        let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        if !rest.is_empty() && !rest.ends_with('\n') {
+            rest += end;
+        }
+        rest += &(line + end);
+    }
+    rest
+}
+
+/// Makes CS2 load our file on start, or no longer.
+pub fn hook(on: bool) -> Result<(), String> {
+    let Some(folder) = crate::gsi::folder() else { return Ok(()) };
+    let path = folder.join(AUTOEXEC);
+    let old = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{AUTOEXEC}: {e}")), // unreadable, so better not touched
+    };
+    let new = hooked(&old, on);
+    if new == old {
+        return Ok(());
+    }
+    // never half a file: it may hold the user's own lines. A link to it stays a link
+    let link = path.is_symlink();
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let next = path.with_extension("cfg.new");
+    let result = if new.is_empty() && !link { std::fs::remove_file(&path) } else { std::fs::write(&next, new).and_then(|_| std::fs::rename(&next, &path)) };
+    result.map_err(|e| format!("{AUTOEXEC}: {e}"))
+}
+
 /// Does CS2 load the file on start? None if that cannot be determined.
 /// Steam writes its file with a delay, at the latest on exit.
 pub fn loaded_at_start() -> Option<bool> {
     let ours = |text: &str| text.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("opengamebar_music"));
-    if crate::gsi::folder().and_then(|f| std::fs::read_to_string(f.join("autoexec.cfg")).ok()).is_some_and(|t| ours(&t)) {
+    if crate::gsi::folder().and_then(|f| std::fs::read_to_string(f.join(AUTOEXEC)).ok()).is_some_and(|t| ours(&t)) {
         return Some(true);
     }
     let accounts = std::path::PathBuf::from(crate::platform::steam_path()?).join("userdata");
@@ -121,6 +164,21 @@ mod tests {
         let v = read(LOUD);
         assert_eq!(v.keys().map(String::as_str).collect::<Vec<_>>(), ["snd_menumusic_volume", "snd_mvp_volume", "snd_mvp_volume_casual"]);
         assert!(read("\"snd_mvp_volume$4\" \"1; quit\"\n\"snd_mvp_volume;quit\" \"1\"").is_empty());
+    }
+
+    #[test]
+    fn the_users_autoexec_stays_as_it_is() {
+        let ours = "exec opengamebar_music // added by OpenGameBar";
+        assert_eq!(hooked("", true), format!("{ours}\n"));
+        for own in ["bind x y\n", "bind x y\r\n// note\r\n", "exec opengamebar_music\n"] {
+            let with = hooked(own, true);
+            assert!(with.starts_with(own) && with.trim_end().ends_with(ours), "{with}");
+            assert_eq!(hooked(&with, true), with, "only once");
+            assert_eq!(hooked(&with, false), own);
+        }
+        // no line break at the end: the user's last line must not run into ours
+        assert_eq!(hooked("bind x y", true), format!("bind x y\n{ours}\n"));
+        assert_eq!(hooked(&format!("{ours}\n"), false), "", "nothing left, the file can go");
     }
 
     #[test]

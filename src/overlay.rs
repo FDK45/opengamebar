@@ -3,6 +3,7 @@ use crate::config::{Config, Detail, Part, Show, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
 use crate::hearing::{Change, What};
 use crate::i18n::tr;
+use crate::messages::{self, Message};
 use crate::platform::{self, Usage};
 use crate::rules::Alarm;
 use crate::teamspeak::{Link, Status};
@@ -67,19 +68,66 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
     };
     let talking = s.talking.join(", ");
     let row = |icon, color, title: &str, detail: String| Some(Row::Text(icon, color, title.into(), detail));
+    if !always {
+        // what stays muted is no event; only who can be heard is
+        return if talking.is_empty() || s.sound_muted { None } else { row(Icon::Voice, DARK.accent, &talking, String::new()) };
+    }
     match (s.sound_muted, s.mic_muted) {
         (true, _) => row(Icon::Silent, DARK.warning, tr("TeamSpeak: sound off", "TeamSpeak: Ton aus"), talking),
         (_, true) => row(Icon::Muted, DARK.warning, tr("TeamSpeak: mic off", "TeamSpeak: Mikro aus"), talking),
         _ if !talking.is_empty() => row(Icon::Voice, DARK.accent, &talking, String::new()),
-        _ if always => row(Icon::Voice, DARK.weak, "TeamSpeak", String::new()),
-        _ => None,
+        _ => row(Icon::Voice, DARK.weak, "TeamSpeak", String::new()),
     }
 }
 
+/// Who writes, below it where and what
+fn message(m: &Message) -> Row {
+    let app = messages::label(&m.app);
+    let (title, detail) = match (m.from.is_empty(), m.text.is_empty()) {
+        (true, _) => (app, m.text.clone()),
+        (_, true) => (m.from.clone(), app),
+        _ => (m.from.clone(), format!("{app}: {}", m.text)),
+    };
+    Row::Text(Icon::Message, DARK.accent, title, detail)
+}
+
+/// The voice chat that is about right now: where someone talks, else where you are with others.
+/// Names are only known from TeamSpeak; no other program tells.
+fn voice_chat(live: &Live, always: bool) -> Option<Row> {
+    let named = matches!(&live.teamspeak, Link::Online(s) if !s.talking.is_empty() && !s.sound_muted);
+    if named {
+        return teamspeak(&live.teamspeak, always);
+    }
+    let exact = matches!(live.teamspeak, Link::Online(_));
+    if let Some(app) = live.heard_from.iter().find(|app| *app != "teamspeak" || !exact) {
+        return Some(Row::Text(Icon::Voice, DARK.accent, app_label(app), tr("Someone is talking", "Jemand spricht").into()));
+    }
+    if !always {
+        return None;
+    }
+    let Some(app) = current_chat(live) else { return teamspeak(&live.teamspeak, always) };
+    match live.chats.get(&app) {
+        _ if app == "teamspeak" && exact => teamspeak(&live.teamspeak, always),
+        _ if live.gate.is_some() => None, // the part for the microphone shows it
+        Some(true) => Some(Row::Text(Icon::Muted, DARK.warning, app_label(&app), tr("Mic off", "Mikro aus").into())),
+        _ => Some(Row::Text(Icon::Voice, DARK.weak, app_label(&app), String::new())),
+    }
+}
+
+fn current_chat(live: &Live) -> Option<String> {
+    if matches!(&live.teamspeak, Link::Online(s) if !s.alone) {
+        return Some("teamspeak".into());
+    }
+    // alone in TeamSpeak and in a call elsewhere: then that one counts
+    let other = live.chats.keys().find(|app| *app != "teamspeak").or(live.chats.keys().next());
+    other.cloned().or(matches!(live.teamspeak, Link::Online(_)).then(|| "teamspeak".into()))
+}
+
 /// Is the new state shown in a row of its own anyway?
-fn lasts(config: &Config, change: &Change, playing: bool) -> bool {
-    let shown = |part| config.overlay_items.iter().any(|i| i.part == part && i.show != Show::Off && (playing || !part.only_in_game()));
-    change.muted && change.apps.iter().all(|app| app == "TeamSpeak" && shown(Part::TeamSpeak) || app == "Discord" && shown(Part::Discord))
+fn lasts(config: &Config, live: &Live, change: &Change, playing: bool) -> bool {
+    let shown = config.overlay_items.iter().any(|i| i.part == Part::VoiceChat && i.show == Show::Always && (playing || !i.part.only_in_game()));
+    let current = current_chat(live).map(|app| app_label(&app));
+    change.muted && shown && change.apps.iter().all(|app| Some(app) == current.as_ref())
 }
 
 /// Briefly show what has just been muted or unmuted
@@ -109,7 +157,7 @@ fn automatic(config: &Config, live: &Live, always: bool) -> Option<Vec<(Row, f32
 
 impl Content {
     pub fn new(config: &Config, live: &Live) -> Self {
-        let playing = live.situation.in_game || live.situation.playing || !config.overlay_only_in_game;
+        let playing = live.over_game(config);
         let rows = config.overlay_items.iter().filter(|i| i.show != Show::Off && (playing || !i.part.only_in_game())).flat_map(|item| {
             let always = item.show == Show::Always;
             if item.part == Part::Volume
@@ -117,6 +165,12 @@ impl Content {
                 && let Some(rows) = automatic(config, live, always)
             {
                 return rows.into_iter().map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect::<Vec<_>>();
+            }
+            if item.part == Part::Messages {
+                // a program that was just switched off disappears at once
+                let shown = live.messages.iter().filter(|(m, _)| config.message_apps.contains(&m.app));
+                let rows = shown.filter_map(|(m, at)| recent(&Some((message(m), *at)), messages::STAYS.as_millis() as u64));
+                return rows.map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect();
             }
             let steady = |row: Row| (row, 1.0);
             let row = match item.part {
@@ -133,7 +187,7 @@ impl Content {
                     (live.gate == Some(true)).then(|| steady(Row::Text(Icon::Voice, DARK.accent, tr("Mic open", "Mikro offen").into(), String::new())))
                 }
                 Part::MicMuted if !live.muted_apps.is_empty() => Some(steady(Row::Text(Icon::Muted, DARK.warning, live.muted_apps.join(", "), live.mute_reason.clone()))),
-                Part::MicMuted => recent(&live.mute_event, 2500).filter(|(change, _)| !lasts(config, change, playing)).map(|(change, alpha)| (switched(change), alpha)),
+                Part::MicMuted => recent(&live.mute_event, 2500).filter(|(change, _)| !lasts(config, live, change, playing)).map(|(change, alpha)| (switched(change), alpha)),
                 Part::Volume => {
                     let player = || live.apps.iter().find(|a| a.app == config.music_player).cloned();
                     match recent(&live.volume_event, 2500) {
@@ -150,16 +204,11 @@ impl Content {
                         (Row::Text(icon, color, t.title, t.artist), alpha)
                     })
                 }
-                Part::TeamSpeak => teamspeak(&live.teamspeak, always).map(steady),
-                Part::Discord if live.gate.is_some() => None,
-                Part::Discord => match live.discord {
-                    Some(true) => Some(steady(Row::Text(Icon::Muted, DARK.warning, tr("Discord: mic off", "Discord: Mikro aus").into(), String::new()))),
-                    Some(false) if always => Some(steady(Row::Text(Icon::Voice, DARK.weak, "Discord".into(), String::new()))),
-                    _ => None,
-                },
+                Part::VoiceChat => voice_chat(live, always).map(steady),
                 Part::Recording => live.recording.map(|t| steady(recording(t.elapsed()))),
                 Part::Performance => Some(steady(Row::Usage(live.perf))),
                 Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),
+                Part::Messages => None, // above, there can be several
             };
             row.into_iter().map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect()
         });
@@ -171,6 +220,8 @@ impl Content {
         let now = Instant::now();
         let track = Track { title: tr("Song title", "Songtitel").into(), artist: tr("Artist", "Künstler").into(), playing: true };
         let volume = AppVolume { app: config.music_player.clone(), volume: 0.45, muted: false };
+        let text = if config.message_text { tr("Are you coming?", "Kommst du?").into() } else { String::new() };
+        let message = config.message_apps.first().map(|app| (Message { app: app.clone(), from: "Ben".into(), text }, now));
         let live = Live {
             alarm: 0.5,
             muted_apps: vec!["Discord".into(), "TeamSpeak".into()],
@@ -180,10 +231,12 @@ impl Content {
             track: Some(track),
             situation: crate::rules::Situation { in_game: true, ..Default::default() },
             teamspeak: Link::Online(Status { talking: vec!["Anna".into()], ..Status::default() }),
-            discord: Some(true),
+            chats: [("discord".to_string(), true)].into(),
+            mute_event: Some((Change { apps: vec!["Discord".into()], what: What::Mic, muted: true }, now)),
             recording: Some(now),
             perf: Usage { cpu: 38.0, ram: 52.0, gpu: Some(71.0) },
             toast: Some((tr("Screenshot saved", "Screenshot gespeichert").into(), now)),
+            messages: message.into_iter().collect(),
             ..Live::default()
         };
         // a still image, so no fading
@@ -388,7 +441,7 @@ const OVERLAY: &str = "OpenGameBar Overlay";
 const GLOW: &str = "OpenGameBar Warning";
 const ARRANGE: &str = "OpenGameBar arranging";
 
-fn window(title: &str, rect: Rect) -> ViewportBuilder {
+pub(crate) fn window(title: &str, rect: Rect) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_title(title)
         .with_position(rect.min)
@@ -457,21 +510,33 @@ fn settle(screen: Rect, shown: Rect, dpi: f32, margin: f32) -> (u8, [f32; 2]) {
     (column + if bottom { 3 } else { 0 }, [x, y].map(|d| d / unit(screen)).map(|d| if d.abs() < 10.0 { 0.0 } else { d }))
 }
 
-/// While arranging: the screen it began on and since when, and when the window last had the focus
+/// A window over the game that takes the mouse: the screen it was opened on and since when,
+/// and when it last had the focus
 #[derive(Clone, Copy)]
-struct Arranging {
-    screen: Rect,
+pub(crate) struct Opened {
+    pub screen: Rect,
     since: Instant,
     focused: Option<Instant>,
+}
+
+impl Opened {
+    pub fn now(screen: Rect) -> Self {
+        Opened { screen, since: Instant::now(), focused: None }
+    }
+
+    /// Opacity while it fades in
+    pub fn alpha(&self) -> f32 {
+        (self.since.elapsed().as_secs_f32() / 0.12).min(1.0)
+    }
 }
 
 fn arranging_now() -> egui::Id {
     egui::Id::unique("arranging now")
 }
 
-/// Has the user gone to another window? Then the dark layer must not stay over it.
-fn left(ui: &Ui) -> bool {
-    let Some(mut now) = ui.ctx().data(|d| d.get_temp::<Arranging>(arranging_now())) else { return false };
+/// Has the user gone to another window? Then ours must not stay over it.
+pub(crate) fn left(ui: &Ui, opened: egui::Id) -> bool {
+    let Some(mut now) = ui.ctx().data(|d| d.get_temp::<Opened>(opened)) else { return false };
     ui.ctx().request_repaint_after(Duration::from_millis(200));
     // at first the focus still moves around and egui remembers that of the last time
     if now.since.elapsed() < Duration::from_millis(500) {
@@ -479,7 +544,7 @@ fn left(ui: &Ui) -> bool {
     }
     if ui.input(|i| i.focused) {
         now.focused = Some(Instant::now());
-        ui.ctx().data_mut(|d| d.insert_temp(arranging_now(), now));
+        ui.ctx().data_mut(|d| d.insert_temp(opened, now));
     }
     now.focused.is_some_and(|t| t.elapsed() > Duration::from_millis(500))
 }
@@ -554,7 +619,7 @@ fn arrange(ctx: &egui::Context, state: &State, game: Option<String>, screen: Rec
             look.scale = (look.scale * (1.0 + wheel * 0.001)).clamp(0.7, 1.6);
         }
 
-        let mut done = left(ui) || ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter) || i.viewport().close_requested());
+        let mut done = left(ui, arranging_now()) || ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter) || i.viewport().close_requested());
         egui::Area::new(egui::Id::unique("arrange help")).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ui.ctx(), |ui| {
             egui::Frame::new().fill(DARK.surface).corner_radius(8).inner_margin(egui::Margin::same(18)).show(ui, |ui| {
                 ui.set_max_width(360.0);
@@ -587,7 +652,7 @@ fn arrange(ctx: &egui::Context, state: &State, game: Option<String>, screen: Rec
 
 /// On a screen with different scaling the size is wrong after opening;
 /// here it is corrected once using the actual scaling.
-fn fit(ui: &Ui, pixels: Rect, assumed: f32) {
+pub(crate) fn fit(ui: &Ui, pixels: Rect, assumed: f32) {
     let ctx = ui.ctx();
     let dpi = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(assumed);
     let id = fitted(ctx.viewport_id());
@@ -624,7 +689,7 @@ fn fitted(id: ViewportId) -> egui::Id {
 }
 
 /// The window is gone; the next one with this name starts from scratch
-fn forget(ctx: &egui::Context, id: ViewportId) {
+pub(crate) fn forget(ctx: &egui::Context, id: ViewportId) {
     ctx.data_mut(|d| {
         d.remove::<Stage>(stage(id));
         d.remove::<(Rect, f32, f32)>(fitted(id));
@@ -702,7 +767,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>, of:
     let window_there = egui::Id::unique("arrange window");
     if arranging.is_none() && ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<bool>(window_there))) {
         forget(ctx, ViewportId::from_hash_of("arrange"));
-        ctx.data_mut(|d| d.remove::<Arranging>(arranging_now()));
+        ctx.data_mut(|d| d.remove::<Opened>(arranging_now()));
     }
     if !glow_stays && !overlay_stays && arranging.is_none() {
         return;
@@ -714,7 +779,7 @@ pub fn windows(ctx: &egui::Context, state: &State, preview: Option<Instant>, of:
     if let Some(game) = arranging {
         ctx.data_mut(|d| d.insert_temp(window_there, true));
         // it stays on the screen it began on, whichever window comes to the front meanwhile
-        let start = Arranging { screen, since: Instant::now(), focused: None };
+        let start = Opened::now(screen);
         let begun = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(arranging_now(), || start));
         arrange(ctx, state, game, begun.screen, dpi);
     }
@@ -956,13 +1021,30 @@ mod tests {
     }
 
     #[test]
+    fn messages_only_over_a_game_and_only_from_chosen_programs() {
+        crate::i18n::set("en");
+        let new = |app: &str, from: &str| (Message { app: app.into(), from: from.into(), text: "Hi".into() }, Instant::now());
+        let mut live = Live { messages: vec![new("signal", "Ben"), new("whatsapp", "Anna")], ..Live::default() };
+        let mut config = Config::default();
+        config.set_messages("signal", true);
+        assert!(Content::new(&config, &live).is_empty(), "the desktop has its own notifications");
+        live.situation.in_game = true;
+        let row = Row::Text(Icon::Message, DARK.accent, "Ben".into(), "Signal: Hi".into());
+        assert_eq!(Content::new(&config, &live).0.into_iter().map(|(r, _)| r).collect::<Vec<_>>(), [row]);
+        config.set_messages("whatsapp", true);
+        assert_eq!(Content::new(&config, &live).0.len(), 2);
+        live.messages[0].1 = Instant::now() - messages::STAYS;
+        assert_eq!(Content::new(&config, &live).0.len(), 1);
+    }
+
+    #[test]
     fn selection_and_order_decide_the_content() {
         crate::i18n::set("en");
         let mut config = Config::default();
         assert!(Content::new(&config, &Live::default()).is_empty());
         config.overlay_items.iter_mut().for_each(|i| i.show = Show::Off);
         assert!(Content::sample(&config).is_empty());
-        config.overlay_items.iter_mut().filter(|i| matches!(i.part, Part::TeamSpeak | Part::Volume)).for_each(|i| i.show = Show::Events);
+        config.overlay_items.iter_mut().filter(|i| matches!(i.part, Part::VoiceChat | Part::Volume)).for_each(|i| i.show = Show::Events);
         assert_eq!(Content::sample(&config).0.len(), 2);
         assert!(matches!(Content::sample(&config).0[0].0, Row::Volume(..)));
     }
@@ -1005,7 +1087,17 @@ mod tests {
         live.gate = Some(true);
         assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Voice, ..)]));
         live.gate = None;
-        // the TeamSpeak row already shows it
+        // in TeamSpeak too it shows briefly and then goes away, the state is no event
+        live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
+        live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
+        assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Muted, _, app, _)] if app == "TeamSpeak"));
+        live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(2_600)));
+        live.chats.insert("teamspeak".into(), true);
+        assert!(rows(&live).is_empty(), "nothing stays on the screen");
+        // whoever wants it all the time gets it once, not twice
+        let mut config = Config::default();
+        config.overlay_items.iter_mut().filter(|i| i.part == Part::VoiceChat).for_each(|i| i.show = Show::Always);
+        let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
         live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
         live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
         assert_eq!(rows(&live).len(), 1);
@@ -1015,13 +1107,47 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_voice_chat_in_use() {
+        crate::i18n::set("en");
+        let title = |live: &Live, always| match voice_chat(live, always) {
+            Some(Row::Text(_, _, title, detail)) => format!("{title}|{detail}"),
+            _ => String::new(),
+        };
+        let teamspeak = |talking: &[&str], alone| Link::Online(Status { alone, talking: talking.iter().map(|s| s.to_string()).collect(), ..Status::default() });
+        let mut live = Live::default();
+        assert_eq!((title(&live, false), title(&live, true)), (String::new(), String::new()));
+        live.chats.insert("discord".into(), false);
+        assert_eq!((title(&live, false).as_str(), title(&live, true).as_str()), ("", "Discord|"));
+        live.heard_from = vec!["discord".into()];
+        assert_eq!(title(&live, false), "Discord|Someone is talking");
+        live.heard_from = vec!["mumble".into()];
+        assert_eq!(title(&live, false), "Mumble|Someone is talking", "any program");
+        // without a key TeamSpeak is known by its sound like the others
+        live.heard_from = vec!["teamspeak".into()];
+        assert_eq!(title(&live, false), "TeamSpeak|Someone is talking");
+        live.teamspeak = teamspeak(&["Anna"], false);
+        assert_eq!(title(&live, false), "Anna|");
+        // with a key it knows better: that was only a sound of the program
+        live.teamspeak = teamspeak(&[], false);
+        assert_eq!(title(&live, false), "");
+        assert_eq!(title(&live, true), "TeamSpeak|", "with others there");
+        live.heard_from.clear();
+        live.teamspeak = teamspeak(&[], true);
+        assert_eq!(title(&live, true), "Discord|", "alone in TeamSpeak, so the call counts");
+        live.chats.insert("discord".into(), true);
+        assert_eq!(title(&live, true), "Discord|Mic off");
+    }
+
+    #[test]
     fn teamspeak_only_when_there_is_something() {
         let online = |mic_muted, talking: &[&str]| {
             Link::Online(Status { mic_muted, sound_muted: false, i_talk: false, alone: false, talking: talking.iter().map(|s| s.to_string()).collect() })
         };
         assert!(teamspeak(&online(false, &[]), false).is_none());
         assert!(teamspeak(&online(false, &[]), true).is_some());
-        assert!(teamspeak(&online(true, &[]), false).is_some());
+        assert!(teamspeak(&online(true, &[]), false).is_none(), "being muted is a state, not an event");
+        assert!(teamspeak(&online(true, &[]), true).is_some());
+        assert!(matches!(teamspeak(&online(true, &["Anna"]), false), Some(Row::Text(Icon::Voice, _, name, _)) if name == "Anna"));
         assert!(teamspeak(&online(false, &["Anna"]), false).is_some());
         assert!(teamspeak(&Link::NotRunning, true).is_none());
     }

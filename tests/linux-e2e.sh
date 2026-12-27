@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange)
+PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -68,6 +68,10 @@ if [ $2 = party ] || [ $2 = music ]; then # a music player registered with the s
   cp "$T/spotify" "$T/dota2"; "$T/dota2" --playback /dev/zero 2>/dev/null &
   # the window of the same game: a report only counts for the game in front
   mkdir "$T/window"; cp "$(which xterm)" "$T/window/dota2"; ogb game add dota2 >/dev/null
+fi
+if [ $2 = messages ]; then # notifications travel over the session bus
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+  dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 & sleep 0.5
 fi
 if [ $2 = cs2music ]; then # fake Steam folder
   STEAM=$HOME/.local/share/Steam; KITS=$STEAM/steamapps/common/Counter-Strike\ Global\ Offensive/game/csgo/cfg/opengamebar_music.cfg; ACCOUNT=$STEAM/userdata/1
@@ -196,12 +200,13 @@ print(int(10*math.log10(sum(x*x for x in a)/max(len(a),1)+1e-10)))"
 source_there() { pactl list short sources | grep -c opengamebar_mic; }
 ogb set noise_filter on >/dev/null; check "virtual microphone appears" 1 source_there
 measure() { # description, required attenuation in dB (min max), ffmpeg source
-  play "${@:4}" & sleep 0.8; level headset >"$T/a" & level opengamebar_mic >"$T/b"; wait $!; local drop=$(($(cat "$T/a") - $(cat "$T/b")))
+  play "${@:4}" & sleep 1.8; # the filter needs a moment to learn the noise, on a busy computer longer
+   level headset >"$T/a" & level opengamebar_mic >"$T/b"; wait $!; local drop=$(($(cat "$T/a") - $(cat "$T/b")))
   if [ $drop -ge "$2" ] && [ $drop -le "$3" ]; then echo "ok    $1: $drop dB quieter"; else echo "FAILED $1: $drop dB quieter, expected $2 to $3"; FAILED=1; fi
 }
-measure "whistling" 30 200 -f lavfi -i "sine=1500:duration=3.5"
-sleep 0.5; measure "fan" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=3.5"
-[ -f "${SPEECH:-}" ] && sleep 0.5 && measure "voice stays" -3 3 -i "$SPEECH" -t 3.5
+measure "whistling" 30 200 -f lavfi -i "sine=1500:duration=4.5"
+sleep 0.5; measure "fan" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=4.5"
+[ -f "${SPEECH:-}" ] && sleep 0.5 && measure "voice stays" -3 3 -i "$SPEECH" -t 4.5
 # the microphone in voice chat only opens when talking
 ogb mute remove discord >/dev/null; ogb set voice_gate on >/dev/null; check "silent: microphone closed, even with nothing selected" True muted discord
 "$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null
@@ -262,17 +267,53 @@ check "once more" 1 open; sleep 1.5; check "it stays while it has the focus" 1 w
 xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going to another window ends it" 0 windows arranging
 kill $GAME
 ;;
+menu) # quick menu over the game
+ogb bind add Ctrl+F7 Menu >/dev/null; sleep 1
+"$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
+open() { for i in 1 2 3 4; do press ctrl+F7; sleep 1; [ "$(windows 'quick menu')" = 1 ] && break; done; windows 'quick menu'; }
+check "the shortcut opens it" 1 open; sleep 1.5
+[ -n "${PICTURES:-}" ] && import -window root "$PICTURES/menu.png"
+check "it stays while it has the focus" 1 windows 'quick menu'
+xdotool key Escape; check "Escape closes it" 0 windows 'quick menu'; check "the game is in front again" $GAME game_front
+check "once more" 1 open; press ctrl+F7; check "the shortcut closes it too" 0 windows 'quick menu'
+check "and again" 1 open; sleep 0.8; xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going back to the game closes it" 0 windows 'quick menu'
+kill $GAME
+;;
+messages) # what messengers send shows over the game, only from chosen programs
+for p in Loud MicMuted Volume Music VoiceChat Recording Notices; do ogb overlay set $p off >/dev/null; done
+notify() { dbus-send --session --type=method_call --dest=org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Notify \
+  string:"$1" uint32:0 string: string:"$2" string:"$3" array:string: dict:string:string: int32:-1; }
+never() { # description, runs first
+  local i seen=0; "${@:2}"; for i in $(seq 20); do [ "$(windows Overlay)" = 0 ] || seen=1; sleep 0.1; done
+  if [ $seen = 0 ]; then echo "ok    $1"; else echo "FAILED $1"; FAILED=1; fi
+}
+monitors() { pgrep -c -P $APP dbus-monitor; }
+"$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front
+sleep 1.5; check "nothing listens by default" 0 monitors
+never "nothing shows by default" notify Signal Anna "Are you coming?"
+ogb messages add signal >/dev/null; check "chosen: listens" 1 monitors; sleep 1
+never "another program stays out" notify SignalRGB Lights "New effect"
+notify Signal Anna "Are you <b>coming</b>?"; check "a message shows" 1 windows Overlay
+sleep 0.5; [ -n "${PICTURES:-}" ] && import -window root "$PICTURES/messages.png"
+check "and the game stays in front" $GAME game_front; check "it goes by itself" 0 windows Overlay
+kill $GAME; check "without a game nothing listens" 0 monitors
+never "and nothing shows" notify Signal Anna "Desktop"
+"$T/fakegame" 2>/dev/null & GAME=$!; check "back in the game" $GAME game_front; check "listens again" 1 monitors
+ogb messages remove signal >/dev/null; check "switched off: stops at once" 0 monitors
+check "no message in the settings or the log" 0 sh -c "grep -rlE 'Anna|coming' '$OPENGAMEBAR_DIR' '$T/log' | wc -l"
+kill $GAME
+;;
 cs2music) # music kits off while the user's own music is playing
 kits() { [ -f "$KITS" ] && grep -v '^//' "$KITS" | tr -d '"' | sed 's/snd_//;s/_volume//' | xargs; }
 loaded() { ogb check | python3 -c "import json,sys; print(json.load(sys.stdin)['cs2_music_kits_file_loaded'])"; }
-sleep 6; check "switched off: no file created" 1 sh -c "[ -f '$KITS' ]; echo \$?"
+sleep 6; check "switched off: no file created" 1 sh -c "[ -f '$KITS' ]; echo \$?"; echo "bind x y" > "${KITS%/*}/autoexec.cfg"
 ogb set cs2_kits_off on >/dev/null; check "music playing: music kits muted, 10 second music not" "mvp 0 roundend 0" kits
-check "launch option missing" False loaded; launch "-novid +exec opengamebar_music"; check "launch option set" True loaded
+check "the game loads the file on start" True loaded; check "and the own autoexec is still there" "bind x y" head -1 "${KITS%/*}/autoexec.cfg"
 volumes 0 0; sleep 6; check "CS2 picked up the zeros: stays muted" "mvp 0 roundend 0" kits
 pkill -f "$T/spotify"; check "player quit: old volumes back" "mvp 0.16 roundend 0.2" kits
 volumes 0.16 0.2; check "restored: nothing left to do" "" kits
 "$T/spotify" --playback /dev/zero 2>/dev/null & check "player back: muted again" "mvp 0 roundend 0" kits
-volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "one slider changed in game: the other still comes back" "mvp 0.5 roundend 0.2" kits
+volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "one slider changed in game: the other still comes back" "mvp 0.5 roundend 0.2" kits; check "and the autoexec is as before" "bind x y" cat "${KITS%/*}/autoexec.cfg"
 volumes 0.5 0.2; sleep 6; ogb set cs2_kits_off on >/dev/null; check "switched on again" "mvp 0 roundend 0" kits; volumes 0 0
 kill $APP; wait $APP 2>/dev/null; check "app quit: music kits come back" "mvp 0.5 roundend 0.2" kits
 ;;

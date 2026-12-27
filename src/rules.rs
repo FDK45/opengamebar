@@ -39,6 +39,8 @@ pub struct Situation {
     pub tight: bool,
     /// You are out of the round and watching the others
     pub watching: bool,
+    /// You are alive, but the round only begins in a moment
+    pub starting: bool,
     pub someone_talks: bool,
     pub i_talk: bool,
 }
@@ -78,6 +80,8 @@ pub fn why(now: &Situation) -> &'static str {
         tr("Someone is talking", "Jemand spricht")
     } else if now.playing && now.tight {
         tr("It gets tight", "Es wird eng")
+    } else if now.starting {
+        tr("The round is about to start", "Die Runde beginnt gleich")
     } else if now.playing {
         tr("The round is on", "Runde läuft")
     } else if now.in_game && now.watching {
@@ -265,6 +269,16 @@ pub fn aim(now: f32, goal: f32, volume: f32) -> f32 {
     } else {
         (goal + volume - now).min(1.0)
     }
+}
+
+/// CS2 gives 15 seconds before a round; the music should be down shortly before that
+const EASE: f32 = 12.0;
+/// A rule that pauses the music only does so when the round begins; until then it gets this quiet
+pub const EASE_TO: u8 = 10;
+
+/// Seconds a calm volume change takes: long for music that `sinks` before a round, otherwise what the user has set
+pub fn fade_time(now: &Situation, restore: f32, sinks: bool) -> f32 {
+    if now.starting && sinks { EASE } else { restore }
 }
 
 /// Speed for `glide` with which a volume change takes exactly `seconds`
@@ -544,6 +558,22 @@ mod tests {
         assert_eq!(d.user_set(0.15, 0.1, Some(0.2)), Some(30), "louder must raise the rule");
         let mut d = Ducked { normal: 1.0, factor: 0.1 };
         assert_eq!(d.user_set(0.05, 0.1, Some(0.2)), Some(10));
+    }
+
+    #[test]
+    fn eases_down_evenly_before_a_round() {
+        let starting = Situation { playing: true, starting: true, ..Situation::default() };
+        let mut d = Ducked { normal: 0.5, factor: 1.0 };
+        let speed = fade_speed(d.volume(), 0.2, fade_time(&starting, 1.0, true));
+        let mut volumes = vec![d.volume()];
+        for _ in 0..12 {
+            (0..25).for_each(|_| d.glide(0.4, speed * 0.04));
+            volumes.push(d.volume());
+        }
+        assert!(volumes.windows(2).all(|v| v[1] < v[0] + 0.001), "{volumes:?}");
+        assert!(volumes[3] > 0.38 && volumes[10] > 0.21 && (volumes[12] - 0.2).abs() < 0.01, "{volumes:?}");
+        assert_eq!(fade_time(&Situation::default(), 1.0, true), 1.0);
+        assert_eq!(fade_time(&starting, 1.0, false), 1.0, "after talking the game is back as fast as ever");
     }
 
     #[test]

@@ -18,6 +18,9 @@ public static class Win {
   [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr Ask(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+  public struct Spot { public int X, Y; }
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Spot p);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
 }
@@ -37,6 +40,11 @@ function Get-Overlay { [Win]::FindWindow([NullString]::Value, 'OpenGameBar Overl
 function Test-Shown($window) {
   $cloaked = 0; [void][Win]::DwmGetWindowAttribute($window, 14, [ref]$cloaked, 4)
   $window -ne [IntPtr]::Zero -and $cloaked -eq 0 -and [Win]::IsWindowVisible($window)
+}
+# Ctrl and a key, held as long as a finger does; SendKeys lets go at once and the app may miss it
+function Send-Shortcut($key) {
+  [Win]::keybd_event(0x11, 0, 0, 0); [Win]::keybd_event($key, 0, 0, 0); Start-Sleep -Milliseconds 120
+  [Win]::keybd_event($key, 0, 2, 0); [Win]::keybd_event(0x11, 0, 2, 0)
 }
 function Get-Picture($name) {
   $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -108,11 +116,69 @@ Start-Sleep 1; Get-Picture 'overlay-again' | Out-Null
 & $ogb overlay set Performance off | Out-Null
 Test-That 'the overlay goes away' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
 
+# a message of another program, through the real notifications of Windows
+$send = {
+  param($title, $text)
+  $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+  $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
+  $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
+  $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$title</text><text>$text</text></binding></visual></toast>")
+  $id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+}
+function Send-Message($title, $text) { powershell.exe -NoProfile -Command $send -args $title, $text | Out-Host }
+foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Music', 'VoiceChat', 'Recording', 'Notices') { & $ogb overlay set $part off | Out-Null }
+Send-Message 'Old' 'Sent before it was switched on'
+& $ogb messages add 'Windows PowerShell' | Out-Null
+$old = $false
+foreach ($i in 1..40) { [Windows.Forms.Application]::DoEvents(); if (Test-Shown (Get-Overlay)) { $old = $true }; Start-Sleep -Milliseconds 100 }
+Test-That 'older messages stay away' { -not $old }
+# administrators may not read them, and on GitHub everything runs as administrator
+$probe = {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications.Management, ContentType = WindowsRuntime]
+  $null = [Windows.UI.Notifications.UserNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]
+  $wait = [WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+  $list = [Windows.UI.Notifications.Management.UserNotificationListener]::Current.GetNotificationsAsync(1)
+  try { $wait.MakeGenericMethod([Collections.Generic.IReadOnlyList[Windows.UI.Notifications.UserNotification]]).Invoke($null, @($list)).Wait(); 'readable' } catch { "refused: $($_.Exception.GetBaseException().Message)" }
+}
+$access = "$(powershell.exe -NoProfile -Command $probe)"
+Send-Message 'Anna' 'Are you coming?'
+if ($access -match '^refused') {
+  "skip  messages in the overlay: Windows does not let anyone read them here ($access)"
+} else {
+  Test-That 'a new message shows in the overlay' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Overlay) }
+  Start-Sleep -Milliseconds 500; Get-Picture 'message' | Out-Null
+}
+Test-That 'and goes by itself' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Overlay)) }
+& $ogb messages remove 'Windows PowerShell' | Out-Null
+foreach ($part in 'Loud', 'MicMuted', 'Volume', 'Music', 'VoiceChat', 'Recording', 'Notices') { & $ogb overlay set $part events | Out-Null }
+
+# Windows must not have a row of pixels of its own at the top, it paints that white
+function Test-Whole($window) {
+  $r = [Win+Rect]::new(); $p = [Win+Spot]::new(); [void][Win]::GetWindowRect($window, [ref]$r); [void][Win]::ClientToScreen($window, [ref]$p)
+  $p.X -eq $r.Left -and $p.Y -eq $r.Top
+}
+Test-That 'the overlay has no line at the top' { Test-Whole (Get-Overlay) }
+
+# the quick menu over the window in front
+function Get-Menu { [Win]::FindWindow([NullString]::Value, 'OpenGameBar quick menu') }
+$game.Activate(); [Windows.Forms.Application]::DoEvents()
+& $ogb bind add Ctrl+F7 Menu | Out-Null; Start-Sleep 1
+Send-Shortcut 0x76
+Test-That 'the shortcut opens the quick menu' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Menu) }
+Start-Sleep 1; Get-Picture 'menu' | Out-Null
+Test-That 'the quick menu has the keyboard' { [Windows.Forms.Application]::DoEvents(); [Win]::GetForegroundWindow() -eq (Get-Menu) }
+Test-That 'and no line at the top' { Test-Whole (Get-Menu) }
+[Windows.Forms.SendKeys]::SendWait('{ESC}')
+Test-That 'Escape closes the quick menu' { [Windows.Forms.Application]::DoEvents(); -not (Test-Shown (Get-Menu)) }
+Test-That 'and the game is in front again' { [Windows.Forms.Application]::DoEvents(); [Win]::GetForegroundWindow() -eq $game.Handle }
+
 # arranging the overlay with the mouse, over the window in front
 function Get-Arranging { [Win]::FindWindow([NullString]::Value, 'OpenGameBar arranging') }
 function Move-Mouse($x, $y) { [void][Win]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 60; [Windows.Forms.Application]::DoEvents() }
 & $ogb bind add Ctrl+F6 Arrange | Out-Null; Start-Sleep 1
-[Windows.Forms.SendKeys]::SendWait('^{F6}')
+Send-Shortcut 0x75
 Test-That 'the shortcut opens arranging' { [Windows.Forms.Application]::DoEvents(); Test-Shown (Get-Arranging) }
 Start-Sleep 1; Get-Picture 'arrange' | Out-Null
 $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds

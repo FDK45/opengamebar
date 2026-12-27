@@ -13,6 +13,7 @@ trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$T"' EXIT
 quiet() { "$@" >/dev/null 2>&1; }
 service() { exec "$@" >/dev/null 2>&1; } # for the background: exec, so that the trap ends the program and not just a shell around it
 ogb() { quiet "$BIN/ogb" "$@"; }
+press() { quiet xdotool keydown "$1"; sleep 0.15; quiet xdotool keyup "$1"; } # as long as a finger does
 mark() { echo "$(date +%s.%N) $*" >>"$T/marks"; } # what the viewer reads from now on
 
 service Xvfb $DISPLAY -screen 0 1280x720x24 & sleep 1; mkdir -p "$T/config"
@@ -26,25 +27,30 @@ echo Playing >"$T/status"; : >"$T/talking"
 sed -e 's/"Song"/"Night Drive"/' -e 's/"Band"/"The Example Band"/' "$HERE/../fake-player.py" >"$T/player.py"; python3 "$T/player.py" "$T/status" & python3 "$HERE/teamspeak.py" "$T/talking" &
 cp "$(which ffplay)" "$T/example-game"
 ogb game add example-game; ogb set teamspeak_key DEMO overlay_anchor top-right overlay_scale 1.15 language en restore_seconds 1.5; ogb overlay set Music off
-ogb bind add Ctrl+F7 VolumeUp --app music --step 10
+ogb bind add Ctrl+F7 VolumeUp --app music --step 10; ogb bind add Ctrl+F8 Menu; ogb bind add Ctrl+F9 Screenshot; ogb messages add signal
+notify() { quiet dbus-send --session --type=method_call --dest=org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Notify \
+  string:Signal uint32:0 string: string:"$1" string:"$2" array:string: dict:string:string: int32:-1; }
 "$BIN/opengamebar" 2>"$T/log" & sleep 4
 pactl set-sink-input-volume 0 80%; quiet xdotool search --name '^OpenGameBar$' windowminimize; sleep 1.5
 while sleep 0.04; do echo "$(date +%s.%N) $(pactl list sink-inputs | awk '/binary/{b=$3} /Volume:/{v=$5} END{print v}')"; done >"$T/volume" &
 
 mark start
-ffmpeg -v error -f x11grab -framerate 30 -video_size 1280x720 -draw_mouse 0 -i $DISPLAY -t 36 -c:v libx264 -qp 0 -preset ultrafast "$T/raw.mkv" & GRAB=$!
-mark "Your music plays."; sleep 3
+ffmpeg -v error -f x11grab -framerate 30 -video_size 1280x720 -draw_mouse 0 -i $DISPLAY -t 47 -c:v libx264 -qp 0 -preset ultrafast "$T/raw.mkv" & GRAB=$!
+mark "Your music plays."; sleep 2.5
 "$T/example-game" -v error -loop 0 -noborder -left 0 -top 0 -vf "crop=1280:720:80+80*sin(t/6):45+20*sin(t/4)" "$T/scene.png" >/dev/null 2>&1 & GAME=$!
-sleep 0.6; mark "You start a game. The music steps back."; sleep 4.5
-echo Alex >"$T/talking"; mark "A friend talks. It gets quieter still."; sleep 4.5
-: >"$T/talking"; mark "Then it comes back by itself."; sleep 4
-mark "Your own volume keys, for any app."; for i in 1 2; do quiet xdotool key ctrl+F7; sleep 1.3; done; sleep 1.4
-ogb game report example-game watching; mark "Out of the round? Full volume."; sleep 4.5
-ogb game report example-game playing; mark "Next round. Quiet again."; sleep 3.5
-kill $GAME; ogb game report example-game idle; mark "Game over. Everything is as loud as before."; sleep 2.2
+sleep 0.6; mark "You start a game. The music gets quieter."; sleep 4
+echo Alex >"$T/talking"; mark "A friend talks. It drops further."; sleep 4
+: >"$T/talking"; mark "Alex is done. It comes back up."; sleep 3.5
+notify "Anna" "Are you still playing? Pizza is here"; mark "Someone writes to you. You choose which messengers show up."; sleep 5
+mark "Your keys change the volume. Of one app only."; for i in 1 2; do press ctrl+F7; sleep 1.2; done; sleep 1.2
+press ctrl+F8; mark "The quick menu opens over the game. Alt+G, or a key you pick."; sleep 5; quiet xdotool key Escape; sleep 0.8
+press ctrl+F9; mark "Screenshots and recording. Also on a key."; sleep 3.5
+ogb game report example-game watching; mark "You are out of the round. Full volume while you wait."; sleep 4
+ogb game report example-game playing; mark "Next round. Quiet again."; sleep 3
+kill $GAME; ogb game report example-game idle; mark "You quit the game. Everything is as loud as before."; sleep 2
 quiet xdotool search --name '^OpenGameBar$' windowmap; sleep 0.3
 kill $MANAGER; sleep 0.2 # and with it the title bar; only the window itself is of interest
-quiet xdotool search --name '^OpenGameBar$' windowsize 960 680 windowmove 160 20 windowraise; mark "Every part can be changed or switched off."; sleep 4
+quiet xdotool search --name '^OpenGameBar$' windowsize 960 680 windowmove 160 20 windowraise; mark "Settings for all of it. Each part can be turned off."; sleep 4
 wait $GRAB; mark end
 cp "$T/raw.mkv" "$T/marks" "$T/volume" "$OUT"
 echo "recorded; now run: python3 tests/demo/compose.py $OUT docs"

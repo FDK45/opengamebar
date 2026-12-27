@@ -24,7 +24,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   rule --game <process> reset       use the general rules for this game again
   game list
   game add|remove <process>         programs that count as a game (found automatically; remove = never)
-  game report <process> <playing|watching|idle>  tell the running app what a game is doing (repeat every 20 s)
+  game report <process> <starting|playing|watching|idle>  tell the running app what a game is doing (repeat every 20 s)
   mute list                         voice chats muted while talking in game
   mute add|remove <app>             discord, teamspeak, mumble, steam or any other
   overlay list
@@ -34,8 +34,12 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   overlay place                     games with their own place for the overlay
   overlay place <process> anchor <corner> margin <0-300> scale <0.7-1.6> detail <icon|short|full|own>
   overlay place <process> general   the same place as everywhere
+  messages list                     messengers whose messages show over a game (none by default)
+  messages add|remove <app>         whatsapp, signal, telegram or any name as its notifications show it
   apps                              programs that have sound right now, for --app
+  cable install|remove              Windows: the virtual microphone for the noise filter (driver VB-CABLE); Windows asks the user
   connect-cs2                       write the official Game State Integration file for CS2
+  connect-teamspeak                 take over the ClientQuery key of TeamSpeak 3, to show who is talking; never prints it
   disconnect-cs2                    remove that file again
   restore                           put volumes and microphones back if the app was killed
   check                             what is ready, what is missing and what to do next
@@ -46,6 +50,8 @@ fn pick<T: std::fmt::Debug + Copy>(text: &str, all: &[T]) -> Result<T, String> {
     let names: Vec<String> = all.iter().map(|v| format!("{v:?}")).collect();
     let plain = text.replace(['-', '_', ' '], "");
     let plain = if plain.eq_ignore_ascii_case("drunk") { "Party".into() } else { plain }; // its name until 0.6.0
+    // two parts of the overlay until 0.7.0
+    let plain = if ["teamspeak", "discord"].iter().any(|old| plain.eq_ignore_ascii_case(old)) { "VoiceChat".into() } else { plain };
     names.iter().position(|n| n.eq_ignore_ascii_case(&plain)).map(|i| all[i]).ok_or_else(|| format!("unknown value \"{text}\"; use {}", names.join(", ")))
 }
 
@@ -213,11 +219,11 @@ fn game(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     match arguments {
         ["list"] => {}
         [verb @ ("add" | "remove"), name] => config.set_game(name, *verb == "add"),
-        ["report", name, state @ ("playing" | "watching" | "idle")] => {
+        ["report", name, state @ ("starting" | "playing" | "watching" | "idle")] => {
             gsi::send(&config.gsi_token, name, state).map_err(|e| format!("the app did not accept the report; is it running? ({e})"))?;
             return Ok(json!({ "reported": state, "valid_seconds": 25 }));
         }
-        _ => return Err("use game list, add, remove or report <process> <playing|watching|idle>".into()),
+        _ => return Err("use game list, add, remove or report <process> <starting|playing|watching|idle>".into()),
     }
     config.clamp();
     Ok(json!({ "games": config.games, "never": config.not_games }))
@@ -293,11 +299,17 @@ fn check(config: &Config) -> Value {
         need("user", "for the loudness warning, calibrate in OpenGameBar > Voice (a few seconds of normal talking)".into());
     }
     if config.noise_filter {
-        need("user", format!("choose \"{}\" as the microphone in every voice chat and game; on Windows, VB-CABLE must be installed", crate::filter::OUTPUT_NAME));
+        need(
+            "user",
+            match crate::filter::virtual_microphone() {
+                Some(name) => format!("choose \"{name}\" as the microphone in every voice chat and game"),
+                None => "set up the virtual microphone: OpenGameBar > Voice > Set up, or run `cable install`; Windows asks for permission".into(),
+            },
+        );
     }
-    let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::TeamSpeak && i.show != Show::Off);
+    let teamspeak = config.overlay_items.iter().any(|i| i.part == Part::VoiceChat && i.show != Show::Off);
     if config.overlay && teamspeak && config.teamspeak_key.is_empty() {
-        need("user", "to see TeamSpeak in the overlay, enter the ClientQuery API key in OpenGameBar > Overlay".into());
+        need("user", "to see in the overlay who is talking in TeamSpeak, click \"Find it for me\" in OpenGameBar > Overlay > Connect TeamSpeak, or run `connect-teamspeak`".into());
     }
     let hook = config.bindings.iter().any(|b| b.enabled && matches!(b.key, crate::config::VOLUME_DOWN | crate::config::VOLUME_UP));
     json!({
@@ -383,6 +395,46 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         }
         ["mute", ..] => Err("use mute list, mute add <app> or mute remove <app>".into()),
         ["overlay", rest @ ..] => overlay(config, rest),
+        ["messages", "list"] => Ok(json!(config.message_apps)),
+        ["messages", verb @ ("add" | "remove"), app] => {
+            if crate::messages::plain_name(app).is_empty() {
+                return Err("name a program, for example whatsapp".into());
+            }
+            config.set_messages(app, *verb == "add");
+            Ok(json!(config.message_apps))
+        }
+        ["messages", ..] => Err("use messages list, messages add <app> or messages remove <app>".into()),
+        ["cable", verb @ ("install" | "remove")] => {
+            platform::init_thread();
+            let restart;
+            if *verb == "install" {
+                let done = crate::cable::install()?;
+                // whoever had it before keeps it when OpenGameBar is removed
+                config.cable_by_us |= done != crate::cable::Installed::Before;
+                restart = done == crate::cable::Installed::AfterRestart;
+            } else {
+                // Windows only lets go of a device that nobody uses, so the app has to stop first
+                let filtered = std::mem::replace(&mut config.noise_filter, false);
+                let save = |config: &Config| config.save().map_err(|e| e.to_string());
+                if filtered && platform::is_running() {
+                    save(config)?;
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+                let gone = crate::cable::remove();
+                if gone.is_err() && filtered {
+                    config.noise_filter = true;
+                    save(config)?;
+                }
+                restart = !gone?;
+                config.cable_by_us &= restart;
+            }
+            Ok(json!({ "microphone": crate::filter::virtual_microphone(), "restart_needed": restart }))
+        }
+        ["cable", ..] => Err("use cable install or cable remove".into()),
+        ["connect-teamspeak"] => {
+            config.teamspeak_key = crate::teamspeak::find_key().ok_or("no key found; TeamSpeak 3 must have been started once with the ClientQuery addon")?;
+            Ok(json!({ "connected": true }))
+        }
         ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
         ["disconnect-cs2"] => gsi::uninstall(&config.gsi_token).map(|removed| json!({ "removed": removed })),
         ["restore"] => {
@@ -390,7 +442,7 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 return Err("OpenGameBar is running and restores everything when it quits".into());
             }
             platform::init_thread();
-            let kits = crate::cs2_music::give_back(&mut config.cs2_kits_saved);
+            let kits = crate::cs2_music::give_back(&mut config.cs2_kits_saved).and(crate::cs2_music::hook(false));
             Ok(json!({ "volumes_restored": crate::engine::repair(), "cs2_music_kits": kits.err().unwrap_or("ok".into()) }))
         }
         ["check"] => Ok(check(config)),
@@ -434,9 +486,18 @@ mod tests {
         let mut c = Config::default();
         go(&mut c, &["overlay", "set", "teamspeak", "always"]).unwrap();
         go(&mut c, &["overlay", "move", "TeamSpeak", "1"]).unwrap();
-        assert_eq!(c.overlay_items[0], Item { part: Part::TeamSpeak, show: Show::Always, detail: Detail::Full });
+        assert_eq!(c.overlay_items[0], Item { part: Part::VoiceChat, show: Show::Always, detail: Detail::Full });
         assert!(go(&mut c, &["overlay", "move", "Music", "99"]).is_err());
         assert!(go(&mut c, &["overlay", "set", "Loud", "always"]).is_err());
+    }
+
+    #[test]
+    fn messages_of_chosen_programs() {
+        let mut c = Config::default();
+        assert_eq!(go(&mut c, &["messages", "add", "WhatsApp"]).unwrap(), json!(["whatsapp"]));
+        assert!(crate::messages::wanted(&c) && go(&mut c, &["messages", "add", "?"]).is_err());
+        assert_eq!(go(&mut c, &["messages", "remove", "whatsapp"]).unwrap(), json!([]));
+        assert!(!crate::messages::wanted(&c));
     }
 
     #[test]
@@ -533,6 +594,6 @@ mod tests {
         let mut c = Config { gsi_token: "does-not-exist".into(), ..Config::default() };
         c.rules[0].enabled = true;
         let text = check(&c).to_string();
-        assert!(text.contains("connect-cs2") && text.contains("calibrate") && text.contains("ClientQuery"));
+        assert!(text.contains("connect-cs2") && text.contains("calibrate") && text.contains("connect-teamspeak"));
     }
 }

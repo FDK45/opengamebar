@@ -1,9 +1,24 @@
 //! Who hears whom? Whoever is muted disturbs nobody: music and overlay act on that.
 use crate::config::{Config, app_label, can_mute};
 use crate::engine::Live;
+use crate::rules::Hold;
 use crate::teamspeak::Link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+
+/// In which voice chats someone talks right now, judged by the sound of the program.
+#[derive(Default)]
+pub struct Voices(BTreeMap<String, Hold>);
+
+impl Voices {
+    /// `chats`: programs in a call, `sounding`: programs that make a sound right now.
+    /// Outside a call every sound is a notification, within one a single short sound still is.
+    pub fn update(&mut self, now: Instant, chats: &BTreeMap<String, bool>, sounding: &BTreeSet<String>) -> Vec<String> {
+        self.0.retain(|app, _| chats.contains_key(app));
+        // short pauses between words must not make it flicker
+        chats.keys().filter(|app| self.0.entry(app.to_string()).or_default().update(now, sounding.contains(*app), Duration::from_millis(900))).cloned().collect()
+    }
+}
 
 /// Is anyone still in the conversation at all? Only TeamSpeak tells. With the others you count as
 /// alone if nothing at all was heard from there for five minutes.
@@ -75,9 +90,8 @@ impl Watch {
             now.insert((app_label("teamspeak"), What::Mic), s.mic_muted);
             now.insert((app_label("teamspeak"), What::Sound), s.sound_muted);
         }
-        if let Some(muted) = live.discord {
-            now.insert((app_label("discord"), What::Mic), muted);
-        }
+        // what TeamSpeak says about itself is more exact
+        now.extend(live.chats.iter().filter(|(app, _)| *app != "teamspeak").map(|(app, muted)| ((app_label(app), What::Mic), *muted)));
         // other programs are only known as long as we mute them ourselves
         for app in &self.ours {
             now.entry((app.clone(), What::Mic)).or_insert(false);
@@ -100,6 +114,23 @@ impl Watch {
 mod tests {
     use super::*;
     use crate::teamspeak::Status;
+
+    #[test]
+    fn a_ping_is_not_someone_talking() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let call = BTreeMap::from([("discord".to_string(), false)]);
+        let (sound, silence) = (BTreeSet::from(["discord".to_string()]), BTreeSet::new());
+        let mut voices = Voices::default();
+        for ms in [0, 200, 400] {
+            assert!(voices.update(at(ms), &BTreeMap::new(), &sound).is_empty(), "not in a call");
+        }
+        assert!(voices.update(at(1000), &call, &sound).is_empty() && voices.update(at(1100), &call, &silence).is_empty(), "too short");
+        voices.update(at(3000), &call, &sound);
+        assert_eq!(voices.update(at(3200), &call, &sound), ["discord"]);
+        assert_eq!(voices.update(at(3900), &call, &silence), ["discord"], "a breath");
+        assert!(voices.update(at(4200), &call, &silence).is_empty());
+    }
 
     fn teamspeak(mic_muted: bool, sound_muted: bool) -> Link {
         Link::Online(Status { mic_muted, sound_muted, ..Status::default() })
@@ -186,9 +217,9 @@ mod tests {
         assert_eq!(watch.update(&live), None);
         live.gate = None;
         // whoever hangs up does not become audible again
-        live.discord = Some(true);
+        live.chats.insert("discord".into(), true);
         assert_eq!(watch.update(&live), None);
-        live.discord = None;
+        live.chats.clear();
         live.teamspeak = Link::NoServer;
         assert_eq!(watch.update(&live), None);
     }

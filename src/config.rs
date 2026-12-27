@@ -28,13 +28,14 @@ pub enum Action {
     NoiseFilter,
     Overlay,
     Arrange,
+    Menu,
     Panel,
     Screenshot,
     Record,
 }
 
 impl Action {
-    pub const ALL: [Action; 15] = [
+    pub const ALL: [Action; 16] = [
         Action::VolumeUp,
         Action::VolumeDown,
         Action::Mute,
@@ -47,6 +48,7 @@ impl Action {
         Action::NoiseFilter,
         Action::Overlay,
         Action::Arrange,
+        Action::Menu,
         Action::Panel,
         Action::Screenshot,
         Action::Record,
@@ -66,6 +68,7 @@ impl Action {
             Action::NoiseFilter => tr("Noise filter on/off", "Rauschfilter an/aus"),
             Action::Overlay => tr("Overlay on/off", "Overlay an/aus"),
             Action::Arrange => tr("Arrange the overlay", "Overlay anordnen"),
+            Action::Menu => tr("Open/close the quick menu", "Schnellmenü öffnen/schließen"),
             Action::Panel => tr("Open/hide OpenGameBar", "OpenGameBar öffnen/ausblenden"),
             Action::Screenshot => "Screenshot",
             Action::Record => tr("Start/stop recording", "Aufnahme starten/stoppen"),
@@ -366,15 +369,16 @@ pub enum Part {
     MicMuted,
     Volume,
     Music,
-    TeamSpeak,
-    Discord,
+    /// The voice chat in use, whatever program that is
+    VoiceChat,
     Recording,
     Performance,
     Notices,
+    Messages,
 }
 
 impl Part {
-    pub const ALL: [Part; 9] = [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::TeamSpeak, Part::Discord, Part::Recording, Part::Performance, Part::Notices];
+    pub const ALL: [Part; 9] = [Part::Loud, Part::MicMuted, Part::Volume, Part::Music, Part::VoiceChat, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -382,11 +386,11 @@ impl Part {
             Part::MicMuted => tr("Mic muted and why", "Mikro stumm und warum"),
             Part::Volume => tr("Volume", "Lautstärke"),
             Part::Music => tr("Music", "Musik"),
-            Part::TeamSpeak => "TeamSpeak",
-            Part::Discord => "Discord",
+            Part::VoiceChat => tr("Voice chat", "Voice-Chat"),
             Part::Recording => tr("Recording", "Aufnahme"),
             Part::Performance => tr("Performance", "Leistung"),
             Part::Notices => tr("Notices", "Hinweise"),
+            Part::Messages => tr("Messages", "Nachrichten"),
         }
     }
 
@@ -399,11 +403,14 @@ impl Part {
                 "Bei Ereignissen: welches Programm leiser oder lauter wird und warum. Immer: dein Musik-Player",
             ),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
-            Part::TeamSpeak => tr("Your mic and sound, who is talking", "Dein Mikro und Ton, wer gerade spricht"),
-            Part::Discord => tr("Whether Discord uses your mic or is muted", "Ob Discord dein Mikro benutzt oder stumm ist"),
+            Part::VoiceChat => tr(
+                "On events: who is talking. Always: your mic too, in the program you are talking in right now",
+                "Bei Ereignissen: wer spricht. Immer: auch dein Mikro, jeweils in dem Programm, in dem du gerade sprichst",
+            ),
             Part::Recording => tr("Running time", "Laufende Zeit"),
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
+            Part::Messages => tr("From the messengers you choose below", "Von den Messengern, die du unten auswählst"),
         }
     }
 
@@ -415,11 +422,11 @@ impl Part {
     /// Parts that only exist on an event
     /// Without a game in front it is just in the way
     pub fn only_in_game(self) -> bool {
-        matches!(self, Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
+        matches!(self, Part::Music | Part::VoiceChat | Part::Performance | Part::Messages)
     }
 
     pub fn has_always(self) -> bool {
-        matches!(self, Part::Volume | Part::Music | Part::TeamSpeak | Part::Discord | Part::Performance)
+        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Performance)
     }
 }
 
@@ -454,6 +461,17 @@ pub struct Item {
     pub detail: Detail,
 }
 
+/// TeamSpeak and Discord had a part each until 0.7.0. The one that showed more decides.
+fn join_voice_chats(items: &mut Vec<Value>) {
+    let old = |item: &Value| item["part"] == "TeamSpeak" || item["part"] == "Discord";
+    let rank = |item: &Value| ["Off", "Events", "Always"].iter().position(|s| item["show"] == *s);
+    let Some(mut best) = items.iter().filter(|i| old(i)).max_by_key(|i| (rank(i), i["part"] == "TeamSpeak")).cloned() else { return };
+    best["part"] = "VoiceChat".into();
+    let place = items.iter().position(old).unwrap_or(0);
+    items[place] = best;
+    items.retain(|i| !old(i));
+}
+
 /// Place and size of the overlay over one game
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub struct Look {
@@ -486,6 +504,8 @@ pub struct Config {
     pub balance: bool,
     /// Out of the round and watching: the music gets this volume instead of its normal one
     pub music_watching: bool,
+    /// Before a round the music gets quieter slowly, and it is back as soon as the round is decided
+    pub music_between_rounds: bool,
     pub music_watching_volume: f32,
     /// Seconds from the last word until everything is back at its normal volume
     pub restore_seconds: f32,
@@ -552,6 +572,10 @@ pub struct Config {
     pub overlay_nudge: [f32; 2],
     /// Games with a place of their own
     pub overlay_games: BTreeMap<String, Look>,
+    /// Programs whose messages the overlay shows, names as from `messages::plain_name`. Empty: none are read
+    pub message_apps: Vec<String>,
+    /// Show the text too, not only who writes
+    pub message_text: bool,
     /// API key for TeamSpeak 3 (ClientQuery)
     pub teamspeak_key: String,
     /// Program name of the player that `MUSIC` refers to
@@ -561,6 +585,8 @@ pub struct Config {
     pub close_to_tray: bool,
     /// The hint about the icon next to the clock was already shown
     pub tray_explained: bool,
+    /// OpenGameBar set up the driver VB-CABLE, so it may also remove it
+    pub cable_by_us: bool,
     pub gsi_token: String,
 }
 
@@ -569,14 +595,14 @@ impl Default for Config {
         // The volume wheel needs a keyboard hook. It should not run without being asked for.
         let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
-            version: 3,
+            version: 4,
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
                 Binding::new(0, 0x21, Action::VolumeUp, MUSIC, 10, true),
                 Binding::new(0, 0x22, Action::VolumeDown, MUSIC, 10, true),
                 Binding::new(0, 0x23, Action::AutoMix, "", 5, true),
-                Binding::new(ALT, 0x47, Action::Panel, "", 5, false),
+                Binding::new(ALT, 0x47, Action::Menu, "", 5, false),
                 Binding::new(ALT, 0x78, Action::Screenshot, "", 5, false),
                 Binding::new(ALT, 0x79, Action::Record, "", 5, false),
             ],
@@ -588,6 +614,7 @@ impl Default for Config {
             music_player: "spotify".into(),
             balance: false,
             music_watching: true,
+            music_between_rounds: true,
             music_watching_volume: 1.0,
             restore_seconds: 1.0,
             rules: Preset::Standard.rules(),
@@ -622,7 +649,7 @@ impl Default for Config {
             overlay: true,
             overlay_only_in_game: true,
             overlay_items: Part::ALL
-                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Discord | Part::Performance) { Show::Off } else { Show::Events } })
+                .map(|part| Item { part, detail: Detail::Full, show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events } })
                 .into(),
             overlay_anchor: 0,
             overlay_margin: 24.0,
@@ -631,11 +658,14 @@ impl Default for Config {
             overlay_nudge: [0.0; 2],
             // in CS2 the kill feed starts a little below the top right corner; one line fits above it
             overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short), nudge: [0.0; 2] })].into(),
+            message_apps: Vec::new(),
+            message_text: true,
             teamspeak_key: String::new(),
             language: "auto".into(),
             theme: "auto".into(),
             close_to_tray: true,
             tray_explained: false,
+            cable_by_us: false,
             gsi_token: String::new(),
         }
     }
@@ -663,6 +693,14 @@ impl Config {
                 all.retain(known);
             }
         }
+        // the same for a part of the overlay
+        if let Some(parts) = given.remove("overlay_parts") {
+            given.insert("overlay_items".into(), parts);
+        }
+        if let Some(Value::Array(all)) = given.get_mut("overlay_items") {
+            join_voice_chats(all);
+            all.retain(|item| serde_json::from_value::<Item>(item.clone()).is_ok());
+        }
         let old = !given.contains_key("overlay_games");
         let mut merged = serde_json::to_value(Config::default()).ok()?;
         for (key, value) in given {
@@ -687,7 +725,12 @@ impl Config {
         if config.version < 3 {
             config.lower_talk_rules();
         }
-        config.version = 3;
+        if config.version < 4 {
+            // the usual shortcut now opens the quick menu, and from there the app
+            let before = Binding::new(ALT, 0x47, Action::Panel, "", 5, false);
+            config.bindings.iter_mut().filter(|b| **b == before).for_each(|b| b.action = Action::Menu);
+        }
+        config.version = 4;
         Some(config)
     }
 
@@ -758,6 +801,8 @@ impl Config {
         self.not_games.dedup();
         self.games.sort();
         self.games.dedup();
+        let mut seen = std::collections::BTreeSet::new();
+        self.message_apps = self.message_apps.iter().map(|a| crate::messages::plain_name(a)).filter(|a| !a.is_empty() && seen.insert(a.clone())).collect();
         self.loud_growth = self.loud_growth.clamp(2.0, 30.0);
         self.restore_seconds = self.restore_seconds.clamp(0.3, 5.0);
         // every part exactly once, also after an update with new ones
@@ -791,6 +836,19 @@ impl Config {
         self.loud_night_to = self.loud_night_to.min(23);
         // without calibration the warning would only be guessing
         self.warn_loud &= self.voice_profile.is_some();
+    }
+
+    /// Show messages of this program or not. The first one also switches on the part of the overlay.
+    pub fn set_messages(&mut self, app: &str, on: bool) {
+        let app = crate::messages::plain_name(app);
+        if app.is_empty() {
+            return;
+        }
+        self.message_apps.retain(|a| *a != app);
+        if on {
+            self.message_apps.push(app);
+            self.overlay_items.iter_mut().filter(|i| i.part == Part::Messages && i.show == Show::Off).for_each(|i| i.show = Show::Events);
+        }
     }
 
     /// The settings as they apply over this game: with its own place for the overlay, if it has one
@@ -916,6 +974,22 @@ impl Config {
         for b in all["bindings"].as_array_mut().into_iter().flatten().filter(|b| b["action"] == "Party") {
             b["action"] = "Drunk".into();
         }
+        // 0.7.0 drops all parts of the overlay as soon as it does not know one of them
+        all["overlay_parts"] = all["overlay_items"].take();
+        let mut before = Vec::new();
+        for item in all["overlay_parts"].as_array().into_iter().flatten() {
+            let part = |name: &str| serde_json::json!({ "part": name, "show": item["show"], "detail": item["detail"] });
+            match item["part"].as_str() {
+                Some("VoiceChat") => {
+                    let mut discord = part("Discord");
+                    discord["show"] = "Off".into();
+                    before.extend([part("TeamSpeak"), discord]);
+                }
+                Some("Messages") | None => {}
+                Some(name) => before.push(part(name)),
+            }
+        }
+        all["overlay_items"] = before.into();
         Ok(all)
     }
 
@@ -1152,6 +1226,26 @@ mod tests {
     }
 
     #[test]
+    fn a_part_only_a_newer_version_knows_costs_just_this_part() {
+        let text = r#"{"overlay_items": [{"part":"Hologram","show":"Always"},{"part":"Music","show":"Always"}]}"#;
+        let items = Config::from_json(text).unwrap().overlay_items;
+        assert_eq!((items[0].part, items[0].show, items.len()), (Part::Music, Show::Always, Part::ALL.len()));
+    }
+
+    #[test]
+    fn messages_are_off_after_an_update_and_the_first_program_switches_them_on() {
+        let show = |c: &Config| c.overlay_items.iter().find(|i| i.part == Part::Messages).unwrap().show;
+        let mut config = Config::from_json(r#"{"overlay_items": [{"part":"Music","show":"Always"}]}"#).unwrap();
+        assert_eq!((show(&config), config.message_apps.len()), (Show::Off, 0));
+        config.set_messages("WhatsApp", true);
+        config.set_messages("whatsapp", true);
+        config.set_messages(" - ", true);
+        assert_eq!((show(&config), config.message_apps.as_slice()), (Show::Events, ["whatsapp".to_string()].as_slice()));
+        config.set_messages("WhatsApp", false);
+        assert!(config.message_apps.is_empty());
+    }
+
+    #[test]
     fn overlay_parts_are_complete_and_unique() {
         let text = r#"{"overlay_items": [{"part":"Music","show":"Always"},{"part":"Music","show":"Off"},{"part":"Performance","show":"Events"},{"part":"Loud","show":"Always"}]}"#;
         let items = Config::from_json(text).unwrap().overlay_items;
@@ -1210,6 +1304,44 @@ mod tests {
         config.warn_loud = true;
         let config = Config::from_json(&serde_json::to_string(&config).unwrap()).unwrap();
         assert_eq!((config.bindings[0].step, config.overlay_anchor, config.warn_loud), (50, 5, false));
+    }
+
+    #[test]
+    fn an_old_version_still_running_keeps_the_overlay() {
+        let mut config = Config::default();
+        config.overlay_items.reverse();
+        for item in &mut config.overlay_items {
+            item.detail = Detail::Short;
+            match item.part {
+                Part::VoiceChat => item.show = Show::Always,
+                Part::Messages => item.show = Show::Events,
+                _ => {}
+            }
+        }
+        let mut file = config.for_file().unwrap();
+        assert_eq!(Config::from_json(&file.to_string()).unwrap(), config);
+        let known = ["Loud", "MicMuted", "Volume", "Music", "TeamSpeak", "Discord", "Recording", "Performance", "Notices"];
+        let names: Vec<_> = file["overlay_items"].as_array().unwrap().iter().map(|i| i["part"].as_str().unwrap()).collect();
+        assert!(names.len() == known.len() && known.iter().all(|k| names.contains(k)), "{names:?}");
+        // it saves only what it knows; the choice and the order survive that
+        file.as_object_mut().unwrap().remove("overlay_parts");
+        let back = Config::from_json(&file.to_string()).unwrap().overlay_items;
+        let without = |items: &[Item]| items.iter().filter(|i| i.part != Part::Messages).cloned().collect::<Vec<_>>();
+        assert_eq!(without(&back), without(&config.overlay_items));
+    }
+
+    #[test]
+    fn teamspeak_and_discord_became_one_part() {
+        let load = |teamspeak: &str, discord: &str| {
+            let item = |part: &str, show: &str| serde_json::json!({ "part": part, "show": show, "detail": "Short" });
+            let file = serde_json::json!({ "overlay_items": [item("Volume", "Events"), item("TeamSpeak", teamspeak), item("Discord", discord), item("Loud", "Off")] });
+            Config::from_json(&file.to_string()).unwrap().overlay_items
+        };
+        for (teamspeak, discord, show) in [("Always", "Off", Show::Always), ("Events", "Always", Show::Always), ("Off", "Off", Show::Off)] {
+            let items = load(teamspeak, discord);
+            assert_eq!(items[1], Item { part: Part::VoiceChat, show, detail: Detail::Short });
+            assert_eq!((items[0].part, items[2].part, items.len()), (Part::Volume, Part::Loud, Part::ALL.len()));
+        }
     }
 
     #[test]

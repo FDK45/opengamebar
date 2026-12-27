@@ -6,7 +6,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 
 ## Install it
 
-- Windows: `OpenGameBar-v<version>-windows-x64-setup.exe` from the releases. For the current user, no administrator needed. Quiet: `/VERYSILENT /SUPPRESSMSGBOXES`, with `/TASKS=autostart` or `/TASKS=desktopicon` only if the user wants that. It takes over an unpacked version with its settings. Leave the task `cable` to the user: it installs the driver VB-CABLE by VB-Audio in a window of its own and needs a restart.
+- Windows: `OpenGameBar-v<version>-windows-x64-setup.exe` from the releases. For the current user, no administrator needed. Quiet: `/VERYSILENT /SUPPRESSMSGBOXES`, with `/TASKS=autostart` or `/TASKS=desktopicon` only if the user wants that. It takes over an unpacked version with its settings. The task `cable` sets up the virtual microphone for the noise filter (driver VB-CABLE by VB-Audio); use it only if the user wants the filter, because Windows asks them for permission.
 - Linux: unpack `OpenGameBar-v<version>-linux-x64.tar.gz` and run `./install.sh`; `./install.sh --remove` uninstalls.
 
 ## Configure it with `ogb`
@@ -33,12 +33,15 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb rule [--game <process>] remove\|enable\|disable <number>` | Change a rule |
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
 | `ogb game list`, `ogb game add\|remove <process>` | Programs that count as a game |
-| `ogb game report <process> <playing\|watching\|idle>` | Tell the running app what a game is doing; `watching` = out of the round, looking at the others |
+| `ogb connect-teamspeak` | Take over the ClientQuery key of TeamSpeak 3, to show who is talking. It is a secret: the command does not print it |
+| `ogb cable install\|remove` | Windows: set up or remove the virtual microphone for the noise filter. Windows asks the user for permission |
+| `ogb game report <process> <starting\|playing\|watching\|idle>` | Tell the running app what a game is doing; `starting` = alive, but the round has not begun; `watching` = out of the round, looking at the others |
 | `ogb overlay list` | Overlay parts, top to bottom |
 | `ogb overlay set <part> <off\|events\|always>` | When a part is shown |
 | `ogb overlay move <part> <position>` | Order, starting at 1 |
 | `ogb overlay detail <part> <icon\|short\|full>` | How much a part says: the symbol (volumes with their value), one line, or everything |
 | `ogb overlay place <process> anchor <corner> margin <n> scale <n> detail <icon\|short\|full\|own>` | Own place over one game; `general` instead of the values removes it. CS2 has one by default: top right, one line, above the kill feed |
+| `ogb messages list`, `ogb messages add\|remove <app>` | Messengers whose messages show over a game. They are private and others see them on a shared screen, so switch this on only when the user asks |
 | `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
 | `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same |
 | `ogb disconnect-cs2` | Removes that file again; uninstalling does this by itself |
@@ -51,6 +54,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `balance` | on, off | Keep the game as audible as before while anyone talks (at most 6 dB) |
 | `music_watching` | on, off | Turn the music up while the user is out of the round and watches; fades evenly, drops when anyone talks |
 | `restore_seconds` | 0.3 to 5 | Seconds from the last word until everything is back at its normal volume, default 1. Also the length of the fades between rounds. Short values can make the music rise between two sentences |
+| `music_between_rounds` | on, off | Before a round the music gets quieter slowly (about 12 s), and it is back as soon as the round is decided |
 | `music_watching_volume` | 0 to 1 | How loud the music gets then; volume shortcuts used while watching change this |
 | `music_player` | text | Process name of the music player, e.g. `spotify` (default) or `vlc`; any player the system's media controls know |
 | `rules` | `ogb rule` | Mix rules for all games |
@@ -62,13 +66,13 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `not_games` | `ogb game remove` | Never a game |
 | `own_presets` | `ogb rule save` | Mixes the user saved under a name |
 | `casual_rounds` | on, off | Round rules in warmup, deathmatch and arms race too. Off (default): dying there does not move the music, only talking lowers it |
-| `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; needs the launch option `+exec opengamebar_music` once |
+| `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; adds one line to the game's `autoexec.cfg`, applies from the next start of CS2 |
 | `voice` | a key | The key the user holds to talk in the game. Setting it turns `voice_from_game` off |
 | `voice_from_game` | on, off | Read that key from the settings of the game if known (CS2); otherwise `voice` applies |
 | `mute_all` | on, off | Mute every voice chat while that key is held, never the game or a recording program |
 | `mute_apps` | `ogb mute` | Only these voice chats instead of all |
 | `mute_except` | `ogb mute` | Voice chats that stay open while `mute_all` is on |
-| `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: needs VB-CABLE, an option in the installer. Then every voice chat and game must use the microphone `CABLE Output` (Linux: `OpenGameBar Microphone`) |
+| `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: run `ogb cable install` once. Then every voice chat and game must use the microphone `OpenGameBar Microphone`; `ogb check` tells the exact name |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
 | `mute_on_claude` | on, off | Mute them also while the Claude app uses the microphone |
 | `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
@@ -90,6 +94,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `overlay_margin` | 0 to 300 | Distance from the edge |
 | `overlay_scale` | 0.7 to 1.6 | Size |
 | `overlay_opacity` | 0.3 to 1 | Background opacity |
+| `message_apps` | `ogb messages` | Programs whose notifications the overlay shows over a game; empty (default) = none are read |
+| `message_text` | on, off | Show the text too, or only who writes |
 | `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
 | `language` | auto, en, de, es, pt, fr, ru, pl, tr, zh | `zh` needs a Chinese font on the system, otherwise the app stays English |
 | `theme` | auto, light, dark | |
@@ -97,11 +103,11 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `auto_update` | on, off | Look for a new version on GitHub every six hours, never during a game |
 | `close_to_tray` | on, off | Windows: keep running when the window closes |
 | `bindings` | `ogb bind` | Shortcuts |
-| `voice_profile`, `cs2_kits_saved`, `tray_explained`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
+| `voice_profile`, `cs2_kits_saved`, `tray_explained`, `cable_by_us`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
-Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Panel` (open or hide the window), `Screenshot`, `Record`.
+Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`.
 
-Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `TeamSpeak`, `Discord`, `Recording`, `Performance`, `Notices`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording` and `Notices` only off and events.
+Overlay parts: `Loud`, `MicMuted`, `Volume`, `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
@@ -122,7 +128,7 @@ Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume wheel up`; c
 3. Say what you are about to change, then change it. Ask before `connect-cs2` (it writes a file into the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
 4. Run `ogb check` again and give the user the steps marked `user`.
 
-Only the user can: calibrate their voice (app > Voice, a few seconds of talking), copy the TeamSpeak key, restart CS2, and turn on autostart (app > Settings). Do not ask them to paste the TeamSpeak key into the chat; they can type it into the app under Overlay.
+Only the user can: calibrate their voice (app > Voice, a few seconds of talking), restart CS2, and turn on autostart (app > Settings). For TeamSpeak names, ask first and run `ogb connect-teamspeak`, or let them click "Find it for me" under Overlay. Never ask for the key in the chat.
 
 Example: "Quieter music while I play, and Discord should not hear my callouts":
 
@@ -145,7 +151,7 @@ Shortcuts only listen. They never press, change or combine a key for the game. D
 Rules never mention a particular game. They only know "a game is in front" and "the player is active". There are three ways to feed that, from easy to thorough:
 
 1. Nothing: most games are recognised by themselves. If not, `ogb game add <process>`. While the game is in front, it counts as playing.
-2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter, `"tight": true` when it gets tight, and `"watching": true` while the player is out of the round and looks at the others. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
+2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter, `"tight": true` when it gets tight, `"watching": true` while the player is out of the round and looks at the others, `"starting": true` before a round begins and `"over": true` once it is decided. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
 3. Teach the app the game's own format: add an entry to `ALL` in `src/games.rs` with a `parse` function that turns the game's JSON into "active or not", plus tests. CS2 (`src/gsi.rs`) is the example.
 
 ## Change the code
@@ -161,11 +167,11 @@ Rules never mention a particular game. They only know "a game is in front" and "
 |---|---|
 | `src/engine.rs` | Background loop: events, rules, muting, music, warning |
 | `src/platform/` | Windows, Linux and a stub for everything else behind one interface |
-| `src/ui.rs`, `src/overlay.rs`, `src/widgets.rs` | Window, overlay and warning, look |
+| `src/ui.rs`, `src/menu.rs`, `src/overlay.rs`, `src/widgets.rs` | Window, quick menu, overlay and warning, look |
 | `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
 | `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
-| `src/filter.rs` | Noise filter and virtual microphone |
+| `src/filter.rs`, `src/cable.rs` | Noise filter; the driver for its virtual microphone on Windows |
 | `src/voice.rs`, `src/effort.rs` | Hearing the voice; model that rates how loud it sounds |
 | `packaging/` | Installers for Windows and Linux; every release must have both |
 | `training/` | How that model was trained and tested |

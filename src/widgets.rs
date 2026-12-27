@@ -194,6 +194,8 @@ pub enum Icon {
     Party,
     Load,
     Notice,
+    /// speech bubble
+    Message,
 }
 
 enum Part {
@@ -272,6 +274,11 @@ impl Icon {
             ],
             Icon::Load => &[Line(&[(5.5, 19.0), (5.5, 13.0)]), Line(&[(12.0, 19.0), (12.0, 5.0)]), Line(&[(18.5, 19.0), (18.5, 9.5)])],
             Icon::Notice => &[Ring(12.0, 12.0, 8.5), Line(&[(12.0, 11.0), (12.0, 16.5)]), Disc(12.0, 7.8, 1.2)],
+            Icon::Message => &[
+                Line(&[(3.5, 5.0), (20.5, 5.0), (20.5, 16.5), (11.5, 16.5), (7.0, 20.5), (7.0, 16.5), (3.5, 16.5), (3.5, 5.0)]),
+                Line(&[(7.5, 9.0), (16.5, 9.0)]),
+                Line(&[(7.5, 12.5), (13.5, 12.5)]),
+            ],
             Icon::Music => &[Ring(7.5, 17.0, 2.6), Ring(16.5, 15.0, 2.6), Line(&[(10.1, 17.0), (10.1, 6.5), (19.1, 4.5), (19.1, 15.0)])],
         }
     }
@@ -537,9 +544,15 @@ pub fn level_row(ui: &mut Ui, level: Option<f32>, mixed: Option<(f32, f32, &str)
 #[derive(Clone, Copy)]
 pub struct Heard {
     pub score: f32,
-    pub limit: f32,
-    /// The warning was visible
-    pub warned: bool,
+    /// A voice was heard; a normal one has the score 0 and should still be visible
+    pub speaking: bool,
+}
+
+/// Height of a bar, and is it above the limit? None: silence. Judged by the limit as it is now,
+/// so that the colours always fit the line the user sees.
+fn voice_bar(heard: Heard, limit: f32, height: f32) -> Option<(f32, bool)> {
+    let bar = height * (heard.score / 2.0).clamp(0.0, 1.0);
+    (heard.speaking || heard.score > 0.02).then_some((bar.max(5.0), heard.score > limit))
 }
 
 /// History of the user's voice with a draggable limit. `history`: one bar per
@@ -549,7 +562,7 @@ pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<Heard>, len
     let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::click_and_drag());
     let response = response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
     let rect = outer.with_min_x(outer.left() + 74.0);
-    let (low, height) = (rect.bottom() - 4.0, rect.height() - 12.0);
+    let (low, height) = (rect.bottom() - 9.0, rect.height() - 18.0);
     let y = |v: f32| low - height * (v / 2.0).clamp(0.0, 1.0);
     if let Some(at) = response.interact_pointer_pos() {
         *limit = ((low - at.y) / height * 2.0).clamp(*range.start(), *range.end());
@@ -564,13 +577,9 @@ pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<Heard>, len
     let step = rect.width() / length as f32;
     for (i, heard) in history.iter().rev().take(length).enumerate() {
         let right = rect.right() - i as f32 * step;
-        let bar = egui::Rect::from_min_max(egui::pos2(right - step + 1.0, y(heard.score)), egui::pos2(right, low));
-        if heard.score > 0.02 {
-            painter.rect_filled(bar, 1.0, if heard.warned || heard.score > heard.limit { p.danger } else { p.accent });
-        }
-        // where the limit was back then, else an old warning would seem to have happened below it
-        if (heard.limit - *limit).abs() > 0.02 {
-            painter.hline(right - step..=right, y(heard.limit), Stroke::new(1.0, p.weak));
+        if let Some((bar, over)) = voice_bar(*heard, *limit, height) {
+            let bar = egui::Rect::from_min_max(egui::pos2(right - step + 1.0, low - bar), egui::pos2(right, low));
+            painter.rect_filled(bar, 1.0, if over { p.danger } else { p.accent });
         }
     }
     let at = y(*limit);
@@ -579,4 +588,20 @@ pub fn voice_graph(ui: &mut Ui, history: &std::collections::VecDeque<Heard>, len
     // above the line, below it at the very top
     let (side, gap) = if at - rect.top() > 22.0 { (egui::Align2::LEFT_BOTTOM, -4.0) } else { (egui::Align2::LEFT_TOP, 4.0) };
     painter.text(egui::pos2(rect.left() + 8.0, at + gap), side, tr("Warns from here", "Ab hier Warnung"), egui::FontId::proportional(12.0), p.text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_graph_shows_the_voice_and_not_the_limit() {
+        let heard = |score, speaking| Heard { score, speaking };
+        assert_eq!(voice_bar(heard(0.0, false), 1.0, 100.0), None, "silence");
+        assert_eq!(voice_bar(heard(0.0, true), 1.0, 100.0), Some((5.0, false)), "a normal voice can be seen");
+        let loud = |limit| voice_bar(heard(1.2, true), limit, 100.0).map(|(height, over)| (height.round(), over));
+        assert_eq!(loud(1.3), Some((60.0, false)));
+        // the limit moves: the bar stays as high as the voice was, only its colour follows
+        assert_eq!(loud(0.7), Some((60.0, true)));
+    }
 }

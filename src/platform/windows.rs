@@ -3,10 +3,15 @@ use super::{ICON_SIZE, Native, Usage, icon};
 use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
+use crate::messages::Incoming;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use windows::Media::Control::*;
+use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
+use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
@@ -32,10 +37,65 @@ pub fn hour() -> u8 {
     unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as u8
 }
 
-/// Opens a program that needs administrator rights; Windows asks the user.
-pub fn run_as_admin(program: &std::path::Path) -> bool {
-    let (file, folder) = (HSTRING::from(program), HSTRING::from(program.parent().unwrap_or(program)));
-    unsafe { windows::Win32::UI::Shell::ShellExecuteW(None, windows::core::w!("runas"), &file, None, &folder, SW_SHOWNORMAL) }.0 as isize > 32
+/// Runs a program that needs administrator rights, without a window, and waits for it. Windows
+/// asks the user. true: it ran and reports success.
+pub fn run_as_admin(program: &std::path::Path, arguments: &str) -> bool {
+    use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let (file, folder, arguments) = (HSTRING::from(program), HSTRING::from(program.parent().unwrap_or(program)), HSTRING::from(arguments));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(arguments.as_ptr()),
+        lpDirectory: PCWSTR(folder.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
+            return false;
+        }
+        let mut code = 1;
+        let done = WaitForSingleObject(info.hProcess, 180_000) == WAIT_OBJECT_0 && GetExitCodeProcess(info.hProcess, &mut code).is_ok();
+        let _ = CloseHandle(info.hProcess);
+        done && code == 0
+    }
+}
+
+/// Gives the two ends of our virtual cable a name one recognises. Windows adds the driver's name
+/// in brackets, and that stays. No other device is touched.
+pub fn name_cable(microphone: &str, speaker: &str) -> Result<(), String> {
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{STGM_READ, STGM_READWRITE};
+    use windows::Win32::System::Variant::VT_LPWSTR;
+    let key = |fmtid: u128, pid| PROPERTYKEY { fmtid: windows::core::GUID::from_u128(fmtid), pid };
+    let full = key(0xa45c254e_df1c_4efd_8020_67d146a850e0, 14);
+    let first = key(0xa45c254e_df1c_4efd_8020_67d146a850e0, 2);
+    let rename = || unsafe {
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        for (flow, name) in [(eCapture, microphone), (eRender, speaker)] {
+            let devices = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+            for i in 0..devices.GetCount()? {
+                let device = devices.Item(i)?;
+                let known = device.OpenPropertyStore(STGM_READ)?.GetValue(&full)?.to_string();
+                if !known.contains("(VB-Audio Virtual Cable)") || !crate::filter::is_cable(&known) || known.starts_with(name) {
+                    continue;
+                }
+                let text = HSTRING::from(name);
+                let mut value = PROPVARIANT::default();
+                let inner = &mut *value.Anonymous.Anonymous;
+                inner.vt = VT_LPWSTR;
+                inner.Anonymous.pwszVal = PWSTR(text.as_ptr() as *mut _);
+                let store = device.OpenPropertyStore(STGM_READWRITE)?;
+                let result = store.SetValue(&first, &value).and_then(|_| store.Commit());
+                std::mem::forget(value); // the text belongs to us
+                result?;
+            }
+        }
+        windows::core::Result::Ok(())
+    };
+    rename().map_err(|e| e.message().to_string())
 }
 
 /// Two letters, for example "de"
@@ -213,6 +273,72 @@ unsafe fn device_sessions(device: &IMMDevice, found: &mut Vec<Session>) -> windo
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- Messages
+
+/// The notifications Windows keeps, through the interface made for reading them. Windows asks or
+/// decides by its privacy settings whether this app may.
+#[derive(Default)]
+pub struct Inbox {
+    listener: Option<UserNotificationListener>,
+    /// Those of the last look; None = the next look only finds out what is already there
+    seen: Option<HashSet<u32>>,
+    /// Permission is there and Windows still said no, for example to a program run as administrator
+    refused: Option<Instant>,
+}
+
+/// After a refusal
+const TRY_AGAIN: Duration = Duration::from_secs(60);
+
+impl Inbox {
+    pub fn allowed(&mut self) -> bool {
+        if self.listener.is_none() {
+            self.listener = UserNotificationListener::Current().ok();
+            // once only: a refusal is not asked again until the user switches this off and on
+            let _ = self.listener.as_ref().map(|l| l.RequestAccessAsync().and_then(|o| o.join()));
+        }
+        let refused = self.refused.is_some_and(|at| at.elapsed() < TRY_AGAIN);
+        !refused && self.listener.as_ref().is_some_and(|l| l.GetAccessStatus().is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed))
+    }
+
+    pub fn pause(&mut self) {
+        self.seen = None;
+    }
+
+    /// What is new since the last look. The content is only read if the sender is wanted.
+    pub fn read(&mut self, wanted: &dyn Fn(&str) -> bool) -> Vec<Incoming> {
+        let Some(listener) = &self.listener else { return Vec::new() };
+        let Ok(all) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|o| o.join()) else {
+            self.refused = Some(Instant::now());
+            return Vec::new();
+        };
+        let all: Vec<(u32, UserNotification)> = all.into_iter().filter_map(|n| Some((n.Id().ok()?, n))).collect();
+        let before = self.seen.replace(all.iter().map(|(id, _)| *id).collect());
+        let Some(before) = before else { return Vec::new() };
+        let mut new: Vec<_> = all.into_iter().filter(|(id, _)| !before.contains(id)).collect();
+        new.sort_by_key(|(_, n)| n.CreationTime().map_or(0, |t| t.universal_time));
+        new.iter().filter_map(|(_, n)| content(n, wanted).ok().flatten()).collect()
+    }
+}
+
+fn content(notification: &UserNotification, wanted: &dyn Fn(&str) -> bool) -> windows::core::Result<Option<Incoming>> {
+    let app = notification.AppInfo()?.DisplayInfo()?.DisplayName()?.to_string_lossy();
+    if !wanted(&app) {
+        return Ok(None);
+    }
+    let binding = notification.Notification()?.Visual()?.GetBinding(&KnownNotificationBindings::ToastGeneric()?)?;
+    let mut lines = binding.GetTextElements()?.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string_lossy());
+    let title = lines.next().unwrap_or_default();
+    Ok(Some(Incoming { app, title, text: lines.collect::<Vec<_>>().join(" ") }))
+}
+
+pub fn open_notification_settings() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-notifications"), None, None, SW_SHOWNORMAL) };
+}
+
+pub fn open_sound_settings() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:sound"), None, None, SW_SHOWNORMAL) };
 }
 
 // ---------------------------------------------------------------- Media
@@ -648,6 +774,18 @@ pub fn cloak(title: &str, on: bool) {
     }
 }
 
+/// egui always asks winit for a shadow on borderless windows, and winit then leaves the top row
+/// of pixels to Windows, which paints it white. The content has to fill the whole window.
+unsafe extern "system" fn whole_window(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if message == WM_NCCALCSIZE && w.0 != 0 {
+        return LRESULT(0); // the rectangle stays as it is: no frame at all
+    }
+    unsafe { DefSubclassProc(window, message, w, l) }
+}
+
+/// Marks a window that has `whole_window`
+const WHOLE: PCWSTR = w!("OpenGameBarWhole");
+
 /// Windows 11 draws a border, shadow and round corners on every window, even a transparent one.
 /// On the overlay this would show an empty box.
 pub fn no_frame(title: &str) {
@@ -665,7 +803,11 @@ pub fn no_frame(title: &str) {
         // winit leaves a frame style even on borderless windows; a thin line would remain at the top
         let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER).0 as i32;
         let style = GetWindowLongW(window, GWL_STYLE);
-        if style & frame != 0 {
+        // not GetWindowSubclass: the comctl32 of programs without a manifest does not have it, and nothing would start
+        let whole = !GetPropW(window, WHOLE).is_invalid();
+        if style & frame != 0 || !whole {
+            let _ = SetWindowSubclass(window, Some(whole_window), 1, 0);
+            let _ = SetPropW(window, WHOLE, Some(HANDLE(1 as _)));
             SetWindowLongW(window, GWL_STYLE, style & !frame | WS_POPUP.0 as i32);
             let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }

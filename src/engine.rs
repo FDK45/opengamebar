@@ -65,8 +65,10 @@ pub struct Live {
     pub alarm: f32,
     pub alarm_since: Option<Instant>,
     pub teamspeak: Link,
-    /// Is Discord using the microphone, and is it muted while doing so?
-    pub discord: Option<bool>,
+    /// Voice chats that use the microphone right now, and whether they are muted while doing so
+    pub chats: BTreeMap<String, bool>,
+    /// Voice chats from which someone can be heard right now
+    pub heard_from: Vec<String>,
     /// Programs that currently have a microphone open
     pub mic_apps: Vec<String>,
     /// A voice chat is really listening right now, not merely open
@@ -110,6 +112,10 @@ pub struct Live {
     /// what the mix sets to which volume on its own, and why
     pub mix_event: Option<((Vec<AppVolume>, &'static str), Instant)>,
     pub toast: Option<(String, Instant)>,
+    /// Messages for the overlay, the newest last
+    pub messages: Vec<(crate::messages::Message, Instant)>,
+    /// The system does not let this app read notifications
+    pub messages_blocked: bool,
     /// State of the game as the game reports it
     pub alive: Option<bool>,
     pub situation: Situation,
@@ -135,19 +141,33 @@ pub struct Live {
     pub toggle_panel: bool,
     /// The overlay is being arranged with the mouse: over this game, or everywhere (None)
     pub arranging: Option<Option<String>>,
+    /// The quick menu is open
+    pub menu: bool,
+    /// Device that plays the sound of all programs
+    pub output: Option<String>,
+    /// Full name of the filtered microphone that the user has to choose elsewhere
+    pub virtual_microphone: Option<String>,
     /// Setup of the virtual cable for the noise filter
     pub cable: Cable,
     pub stopped: bool,
     pub quit: bool,
 }
 
+impl Live {
+    /// May the overlay show what only belongs over a game?
+    pub fn over_game(&self, config: &Config) -> bool {
+        self.situation.in_game || self.situation.playing || !config.overlay_only_in_game
+    }
+}
+
 #[derive(Default, Clone, PartialEq, Debug)]
 pub enum Cable {
     #[default]
     Idle,
-    Loading,
-    /// The setup of its maker is open or was run
-    Started,
+    /// The driver is being installed or removed
+    Working,
+    /// Windows only finishes it with a restart
+    Restart,
     Failed(String),
 }
 
@@ -265,6 +285,7 @@ struct Engine {
     voices: Vec<platform::Session>,
     voices_at: Instant,
     someone: Hold,
+    heard_from: hearing::Voices,
     /// levels for the balance
     voice_level: Loudness,
     game_level: Loudness,
@@ -275,6 +296,8 @@ struct Engine {
     /// speed of the running fade
     speeds: BTreeMap<String, f32>,
     talked: Option<Instant>,
+    /// The round is about to begin, as of the last look
+    starting: bool,
     announce: rules::Announce,
     game_session: Vec<platform::Session>,
     /// Programs whose level the mixer page shows
@@ -316,6 +339,11 @@ fn rule_set(now: &Situation, party: bool) -> Option<&str> {
 }
 
 /// Voice chats that count as such even without an open microphone
+/// Programs that are voice chats even if the user never chose them
+fn is_voice_chat(app: &str, config: &Config) -> bool {
+    KNOWN.contains(&app) || config.mute_apps.iter().any(|a| a == app)
+}
+
 const KNOWN: [&str; 6] = ["discord", "teamspeak", "mumble", "ventrilo", "guilded", "zoom"];
 
 impl Engine {
@@ -411,10 +439,16 @@ impl Engine {
             }
             Action::Arrange => {
                 let live = &mut lock(&self.state).live;
+                live.menu = false;
                 live.arranging = match live.arranging {
                     Some(_) => None,
                     None => Some(live.situation.game.clone().filter(|_| live.situation.in_game)),
                 };
+            }
+            Action::Menu => {
+                let live = &mut lock(&self.state).live;
+                live.menu ^= true;
+                live.arranging = None;
             }
             Action::Panel => lock(&self.state).live.toggle_panel = true,
             Action::Screenshot => {
@@ -463,18 +497,18 @@ impl Engine {
         let sessions = platform::sessions(true);
         let plain: Vec<MicSession> = sessions.iter().map(|s| MicSession { id: s.id.clone(), app: config::voice_app(&s.app), muted: s.muted }).collect();
         let wanted: Vec<String> = plain.iter().filter(|s| now && config.mutes(&s.app)).map(|s| s.app.clone()).collect();
-        let mut discord = None;
+        let mut switched = BTreeMap::new();
         for (i, mute) in mute_changes(&plain, &self.undo.muted, &wanted) {
             if mute {
                 // remember first, so that even a crash right afterwards can be repaired
                 self.undo.muted.insert(sessions[i].id.clone());
                 self.undo.save();
                 sessions[i].set_mute(true);
-                discord = discord.or((plain[i].app == "discord").then_some(true));
+                switched.insert(plain[i].app.clone(), true);
             } else if sessions[i].set_mute(false) {
                 self.undo.muted.remove(&sessions[i].id);
                 self.undo.save();
-                discord = discord.or((plain[i].app == "discord").then_some(false));
+                switched.entry(plain[i].app.clone()).or_insert(false);
             }
         }
         let mut apps: Vec<String> = plain.iter().filter(|s| wanted.contains(&s.app) && self.undo.muted.contains(&s.id)).map(|s| app_label(&s.app)).collect();
@@ -482,7 +516,9 @@ impl Engine {
         apps.dedup();
         let mut s = lock(&self.state);
         s.live.muted_apps = apps;
-        s.live.discord = s.live.discord.map(|old| discord.unwrap_or(old));
+        for (app, muted) in &mut s.live.chats {
+            *muted = switched.get(app).copied().unwrap_or(*muted);
+        }
     }
 
     /// Remembers that the user changed the volume while a rule applies.
@@ -521,20 +557,23 @@ impl Engine {
 
     /// Is someone talking in voice chat? Measured by the program's peak level, so it works with any client.
     fn someone_talks(&mut self, config: &Config) -> bool {
-        if !config.needs(When::SomeoneTalks) {
+        let shown = config.overlay && config.overlay_items.iter().any(|i| i.part == config::Part::VoiceChat && i.show != config::Show::Off);
+        // what only the overlay wants to know must not change the mix
+        let needed = config.needs(When::SomeoneTalks);
+        if !needed && !shown {
             self.voices.clear();
+            lock(&self.state).live.heard_from.clear();
             return false;
         }
         let now = Instant::now();
         if self.voices.is_empty() || now.duration_since(self.voices_at) > Duration::from_secs(1) {
             if now.duration_since(self.voices_at) < Duration::from_millis(500) {
-                return self.someone.update(now, false, config.pause());
+                return self.someone.update(now, false, config.pause()) && needed;
             }
             self.voices_at = now;
-            let is_voice = |app: &str| KNOWN.contains(&app) || config.mute_apps.iter().any(|a| a == app);
             let (game, all) = (lock(&self.state).live.situation.game.clone(), platform::sessions(false));
             self.game_session = all.iter().filter(|s| game.as_deref().is_some_and(|g| same(&s.app, g))).cloned().collect();
-            self.voices = all.into_iter().filter(|s| is_voice(&config::voice_app(&s.app))).collect();
+            self.voices = all.into_iter().filter(|s| is_voice_chat(&config::voice_app(&s.app), config)).collect();
         }
         let link = lock(&self.state).live.teamspeak.clone();
         // whoever has voice chat muted hears nobody; then the music need not get quieter either
@@ -551,12 +590,17 @@ impl Engine {
                 self.company.notice(now, config::voice_app(&s.app), !audible(&s) || s.peak() > 0.01);
             }
         }
+        let sounding = self.voices.iter().filter(audible).filter(|s| s.peak() > 0.01).map(|s| config::voice_app(&s.app)).collect();
+        {
+            let live = &mut lock(&self.state).live;
+            live.heard_from = self.heard_from.update(now, &live.chats, &sounding);
+        }
         let peak = self.voices.iter().filter(audible).map(|s| s.peak()).fold(0.0, f32::max);
         let talking = self.someone.update(now, teamspeak || peak > 0.01, config.pause());
         if talking {
             self.voice_level.update(peak, 0.03);
         }
-        talking
+        talking && needed
     }
 
     /// Applies the mix rules: pause via the media controls, everything else via the volume.
@@ -568,7 +612,7 @@ impl Engine {
             self.player = config.music_player.clone();
         }
         let mut wanted = if config.auto_mix || party { mix(config.rules_for(rule_set(now, party)), now) } else { BTreeMap::new() };
-        let music = wanted.remove(MUSIC);
+        let music = wanted.remove(MUSIC).map(|percent| if now.starting { percent.max(rules::EASE_TO) } else { percent });
         let pause = music == Some(0);
         if let Some(percent) = music.filter(|_| !pause) {
             let other = wanted.entry(self.player.clone()).or_insert(100);
@@ -629,10 +673,18 @@ impl Engine {
         // after talking, part of the time has already passed waiting
         let waited = if self.talked.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) { config.pause().as_secs_f32() } else { 0.0 };
         for (app, d) in &self.undo.volumes {
-            if self.goals.get(app) != Some(&goals[app]) || !self.speeds.contains_key(app) {
-                self.speeds.insert(app.clone(), rules::fade_speed(d.volume(), d.normal * goals[app], config.restore_seconds - waited));
+            if self.goals.get(app) != Some(&goals[app]) || self.starting != now.starting || !self.speeds.contains_key(app) {
+                self.speeds.insert(
+                    app.clone(),
+                    rules::fade_speed(
+                        d.volume(),
+                        d.normal * goals[app],
+                        rules::fade_time(now, config.restore_seconds, *app == self.player && goals[app] * d.normal < d.volume()) - waited,
+                    ),
+                );
             }
         }
+        self.starting = now.starting;
         self.goals = goals;
         if !news.is_empty() && self.announce.allows(Instant::now(), now.someone_talks || now.i_talk) {
             news.sort_by_key(|v| v.app != self.player);
@@ -857,6 +909,11 @@ impl Engine {
             match Filter::start(&config.microphone) {
                 Ok(f) => {
                     self.filter = Some((f, config.microphone.clone()));
+                    if config.cable_by_us {
+                        crate::cable::name_devices(); // not possible yet if Windows needed a restart
+                    }
+                    let name = filter::virtual_microphone();
+                    lock(&self.state).live.virtual_microphone = name;
                     filter::Status::Running
                 }
                 Err(status) => status,
@@ -976,6 +1033,7 @@ fn watch_teamspeak(state: State) {
 
 pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
     platform::init_thread();
+    crate::cable::forget_if_gone(&state);
     let token = lock(&state).config.gsi_token.clone();
     let gsi_sender = sender.clone();
     let port_busy = gsi::serve(token.clone(), move |report| {
@@ -997,6 +1055,8 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
     });
     let query = state.clone();
     std::thread::spawn(move || watch_teamspeak(query));
+    let messages = state.clone();
+    std::thread::spawn(move || crate::messages::watch(messages));
     let update = state.clone();
     std::thread::spawn(move || crate::update::watch(update));
     let keys = (state.clone(), sender);
@@ -1021,12 +1081,14 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         voices: Vec::new(),
         voices_at: now,
         someone: Hold::default(),
+        heard_from: hearing::Voices::default(),
         voice_level: Loudness::default(),
         game_level: Loudness::default(),
         goals: BTreeMap::new(),
         written: BTreeMap::new(),
         speeds: BTreeMap::new(),
         talked: None,
+        starting: false,
         announce: rules::Announce::default(),
         game_session: Vec::new(),
         meters: Vec::new(),
@@ -1071,11 +1133,14 @@ impl Engine {
         let mut scene = Scene::default();
         // front program, last check, since when the graphics card has been busy
         let mut seen: (String, Instant, Option<Instant>) = (String::new(), Instant::now(), None);
+        let mut ours = Instant::now() - Duration::from_secs(1); // when our menu was last open
         let (mut fast, mut slow) = (Instant::now(), Instant::now() - Duration::from_secs(1));
         let mut output_at = Instant::now();
         let mut kits_at = Instant::now();
+        let mut hooked = None; // whether CS2 loads our file; also cleans up once after switching off
         let mut keys_at: Option<(Instant, u32, bool)> = None;
         let mut claude = false;
+        let own = std::env::current_exe().ok().and_then(|p| Some(p.file_stem()?.to_str()?.to_lowercase())).unwrap_or_default();
         let mut was_muting = false;
 
         loop {
@@ -1104,8 +1169,11 @@ impl Engine {
                         }
                     }
                     Event::Game(new) => {
-                        let casual = lock(&state).config.casual_rounds;
-                        scene.report(new.settle(casual), Instant::now());
+                        let (casual, between) = {
+                            let config = &lock(&state).config;
+                            (config.casual_rounds, config.music_between_rounds)
+                        };
+                        scene.report(new.settle(casual, between), Instant::now());
                     }
                     Event::Run(binding) => self.run(&binding),
                     Event::SetVolume(app, volume) => {
@@ -1146,7 +1214,16 @@ impl Engine {
             i18n::set(&config.language);
             platform::set_wheel(config::wheel_mask(&config.bindings, lock(&state).live.situation.in_game), capturing);
 
-            let front = config::voice_app(&platform::front_app());
+            let mut front = config::voice_app(&platform::front_app());
+            let over = |live: &Live| live.menu || live.arranging.is_some();
+            if over(&lock(&state).live) {
+                ours = Instant::now();
+            }
+            // our menu over the game does not end the game's mix, nor does the moment until the game is back in front
+            let closing = front.is_empty() || front == own;
+            if closing && ours.elapsed() < Duration::from_millis(400) {
+                front = seen.0.clone();
+            }
             if front != seen.0 {
                 seen = (front.clone(), Instant::now(), None);
             }
@@ -1236,6 +1313,7 @@ impl Engine {
                         lock(&state).toast(format!("{}: {new}", tr("Sound now comes from", "Ton kommt jetzt aus")));
                     }
                     self.output = output.or(self.output.take());
+                    lock(&state).live.output = self.output.clone();
                 }
                 let mut apps: Vec<AppVolume> = Vec::new();
                 let sessions = platform::sessions(false);
@@ -1248,7 +1326,10 @@ impl Engine {
                 apps.sort_by(|a, b| (a.app != config.music_player, &a.app).cmp(&(b.app != config.music_player, &b.app)));
                 let open = platform::sessions(true);
                 let mics: Vec<(String, bool, bool)> = open.iter().map(|s| (config::voice_app(&s.app), s.active, s.muted)).collect();
-                let discord = mics.iter().filter(|(app, active, _)| app == "discord" && *active).map(|m| m.2).reduce(|a, b| a && b);
+                let mut chats: BTreeMap<String, bool> = BTreeMap::new();
+                for (app, _, muted) in mics.iter().filter(|(app, active, _)| *active && is_voice_chat(app, &config)) {
+                    chats.entry(app.clone()).and_modify(|all| *all &= muted).or_insert(*muted);
+                }
                 let chatting = mics.iter().any(|(app, active, _)| *active && config::can_mute(app) && app != "parec");
                 let (heard, chat_hears, gated, alone) = {
                     // what the app mutes itself opens again when talking; only the user's own mutes count
@@ -1278,10 +1359,17 @@ impl Engine {
                 let music_playing = (config.party || self.music.paused_by_us) && self.media.track(&config.music_player, true).is_some_and(|t| t.playing);
                 self.music.notice(music_playing);
                 let kits_off = config.cs2_kits_off || config.party;
+                if !kits_off && hooked != Some(false) && cs2_music::hook(false).is_ok() {
+                    hooked = Some(false);
+                }
                 if (kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
                     let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player), apps.iter().any(|a| a.app == "cs2"));
+                    let result = result.and(cs2_music::hook(kits_off));
+                    if kits_off {
+                        hooked = Some(true);
+                    }
                     let unloaded = kits_off && result.is_ok() && cs2_music::loaded_at_start() == Some(false);
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();
@@ -1299,7 +1387,7 @@ impl Engine {
                 }
                 s.live.track = track;
                 s.live.music_playing = music_playing;
-                s.live.discord = discord;
+                s.live.chats = chats;
                 s.live.mic_apps = mic_apps;
                 s.live.chatting = chatting;
                 s.live.heard = heard;

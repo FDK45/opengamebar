@@ -18,7 +18,7 @@ const PACKAGE: &str = "windows-x64.zip";
 #[cfg(not(windows))]
 const PACKAGE: &str = "linux-x64.tar.gz";
 /// Only these files are ever touched; settings live elsewhere
-const FILES: [&str; 7] = ["opengamebar.exe", "ogb.exe", "opengamebar", "ogb", "README.md", "AGENTS.md", "LICENSE"];
+pub const FILES: [&str; 8] = ["opengamebar.exe", "ogb.exe", "opengamebar", "ogb", "README.md", "AGENTS.md", "LICENSE", crate::cable::FILE];
 
 #[derive(Default, Clone, PartialEq, Debug)]
 pub enum Status {

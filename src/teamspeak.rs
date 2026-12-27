@@ -123,6 +123,19 @@ impl Client {
     }
 }
 
+/// The key TeamSpeak 3 has made for programs on this computer. Only read when the user asks for it.
+pub fn find_key() -> Option<String> {
+    #[cfg(windows)]
+    let folder = std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("TS3Client");
+    #[cfg(not(windows))]
+    let folder = std::path::PathBuf::from(std::env::var_os("HOME")?).join(".ts3client");
+    key_in(&String::from_utf8_lossy(&std::fs::read(folder.join("clientquery.ini")).ok()?))
+}
+
+fn key_in(file: &str) -> Option<String> {
+    file.lines().filter_map(|l| l.split_once('=')).find(|(name, _)| name.trim() == "api_key").map(|(_, key)| key.trim().to_string()).filter(|k| !k.is_empty())
+}
+
 pub fn address() -> SocketAddr {
     ([127, 0, 0, 1], 25639).into()
 }
@@ -167,6 +180,13 @@ mod tests {
             }
         });
         address
+    }
+
+    #[test]
+    fn finds_the_key_of_teamspeak() {
+        assert_eq!(key_in("[General]\r\nopen_remote=false\r\napi_key=AB-1\r\n").as_deref(), Some("AB-1"));
+        assert_eq!(key_in("[General]\napi_key=\n"), None);
+        assert_eq!(key_in("other_api_key=AB-1"), None);
     }
 
     #[test]

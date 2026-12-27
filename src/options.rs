@@ -39,6 +39,11 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this, such as Counter-Strike 2.",
     ),
+    opt(
+        "music_between_rounds",
+        Kind::Switch,
+        "Before a round begins (freeze time in Counter-Strike 2) the music keeps playing and gets quieter slowly, over about 12 seconds; once the round is decided it is back up, even if the user is still alive. Off: the round rules count as long as the user is alive.",
+    ),
     opt("restore_seconds", Kind::Number(0.3, 5.0), "Seconds from the last word until everything is back at its normal volume. Also how long the fades between rounds take."),
     opt("music_watching_volume", Kind::Number(0.0, 1.0), "Volume of the music then, 1 = full. Volume shortcuts used while watching change this."),
     opt(
@@ -67,9 +72,14 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "cs2_kits_off",
         Kind::Switch,
-        "Mute the CS2 music kits while the music player is running (bomb and 10-second music stay). Works through a config file: the user adds the CS2 launch option `+exec opengamebar_music` once in Steam.",
+        "Mute the CS2 music kits while the music player is running (bomb and 10-second music stay). Works through a config file that the game's autoexec.cfg loads on start; OpenGameBar adds that line itself. If the kits still play after a restart of CS2, the user adds the launch option `+exec opengamebar_music` in Steam.",
     ),
     opt("tray_explained", Kind::Special("Managed by OpenGameBar."), "The hint about the icon next to the clock was shown."),
+    opt(
+        "cable_by_us",
+        Kind::Special("Managed by OpenGameBar, see `cable`."),
+        "OpenGameBar set up the driver for the virtual microphone and removes it again when it is uninstalled.",
+    ),
     opt("cs2_kits_saved", Kind::Special("Managed by OpenGameBar."), "The music kit volumes the user had before."),
     opt(
         "games",
@@ -132,6 +142,12 @@ pub const OPTIONS: &[Opt] = &[
         "Distance of the overlay from its corner. `reset overlay_nudge` puts it back.",
     ),
     opt("overlay_opacity", Kind::Number(0.3, 1.0), "Opacity of the overlay background."),
+    opt(
+        "message_apps",
+        Kind::Special("Use `messages list`, `messages add <app>` and `messages remove <app>`."),
+        "Programs whose notifications the overlay shows over a game, for example whatsapp. Empty: no notification is read. Private; ask the user first.",
+    ),
+    opt("message_text", Kind::Switch, "Show the text of a message too. Off: only who writes."),
     opt(
         "teamspeak_key",
         Kind::Secret,

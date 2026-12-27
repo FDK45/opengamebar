@@ -123,12 +123,34 @@ pub enum Status {
     Failed(String),
 }
 
-/// Name under which other programs see the filtered microphone
-pub const OUTPUT_NAME: &str = if cfg!(target_os = "linux") { "OpenGameBar Microphone" } else { "CABLE Output" };
+/// Name under which other programs see the filtered microphone. On Windows the driver's own name follows.
+pub const OUTPUT_NAME: &str = "OpenGameBar Microphone";
 
 fn is_virtual(name: &str) -> bool {
     let name = name.to_lowercase();
     ["cable", "voicemeeter", "opengamebar"].iter().any(|v| name.contains(v))
+}
+
+/// One end of the virtual cable. Depending on version and language it is called "CABLE Input",
+/// "Speakers (VB-Audio Virtual Cable)" or what OpenGameBar has named it. The second pair with
+/// 16 channels is not the one.
+pub fn is_cable(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let ours = ["vb-audio virtual cable", "cable input", "cable output"].iter().any(|v| name.contains(v)) || cfg!(windows) && name.starts_with("opengamebar");
+    ours && !name.contains("16 ch") && !name.contains("16ch")
+}
+
+/// The microphone that voice chats and games have to choose, by its full name. None: not set up yet
+pub fn virtual_microphone() -> Option<String> {
+    if cfg!(target_os = "linux") {
+        return Some(OUTPUT_NAME.into()); // appears with the filter
+    }
+    cpal::default_host().input_devices().ok()?.map(|d| name(&d)).find(|n| is_cable(n))
+}
+
+/// Has the virtual device become the one that plays all sound? Then nothing can be heard.
+pub fn swallows_sound(output: &str) -> bool {
+    cfg!(windows) && is_virtual(output) && !output.to_lowercase().contains("voicemeeter")
 }
 
 /// The wanted microphone, else the default device, but never the virtual one: otherwise the
@@ -253,7 +275,7 @@ mod io {
     pub fn start(input: &str, lost: Arc<AtomicBool>) -> Result<Parts, Status> {
         let failed = |e: String| Status::Failed(e);
         let outputs = cpal::default_host().output_devices().map_err(|e| failed(e.to_string()))?;
-        let cable = outputs.into_iter().find(|d| name(d).to_lowercase().contains("cable input")).ok_or(Status::NeedsCable)?;
+        let cable = outputs.into_iter().find(|d| is_cable(&name(d))).ok_or(Status::NeedsCable)?;
         let config = cable.default_output_config().map_err(|e| failed(e.to_string()))?;
         let rate = config.sample_rate();
         let buffer = Arc::new(Mutex::new(Buffer::new(rate)));
@@ -441,6 +463,23 @@ mod tests {
         assert_eq!(pick(&names, Some(2), "unplugged"), Some(2));
         assert_eq!(pick(&names, Some(2), "CABLE Output (VB-Audio Virtual Cable)"), Some(2));
         assert_eq!(pick(&names[..1], Some(0), ""), None);
+    }
+
+    #[test]
+    fn knows_the_cable_by_all_its_names() {
+        for name in [
+            "CABLE Input (VB-Audio Virtual Cable)",
+            "Speakers (VB-Audio Virtual Cable)",
+            "Lautsprecher (VB-Audio Virtual Cable)",
+            "OpenGameBar Microphone (VB-Audio Virtual Cable)",
+        ] {
+            assert!(is_cable(name) && is_virtual(name), "{name}");
+        }
+        for name in ["CABLE In 16 Ch (VB-Audio Virtual Cable)", "Headset", "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)", "Cable Matters USB Audio"] {
+            assert!(!is_cable(name), "{name}");
+        }
+        assert_eq!(swallows_sound("Speakers (VB-Audio Virtual Cable)"), cfg!(windows));
+        assert!(!swallows_sound("Speakers (Realtek Audio)"));
     }
 
     #[test]

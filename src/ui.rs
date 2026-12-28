@@ -474,6 +474,10 @@ impl App {
     }
 
     fn mixer(&mut self, ui: &mut Ui, s: &mut Shared) {
+        group(ui, tr("Game against voice chat", "Spiel gegen Voice-Chat"), |ui| {
+            Controls::fader(ui, &mut s.config.chat_mix);
+            hint(ui, tr("In the middle both are as loud as you set them", "In der Mitte sind beide so laut, wie du sie eingestellt hast"));
+        });
         group(ui, "", |ui| {
             if s.live.apps.is_empty() {
                 hint(ui, tr("Programs appear here as soon as they play sound.", "Programme erscheinen hier, sobald sie Ton ausgeben."));
@@ -1729,7 +1733,7 @@ impl App {
                             if item.part.has_always() {
                                 options.push((Show::Always, tr("Always", "Immer")));
                             }
-                            if item.show != Show::Off && !matches!(item.part, crate::config::Part::Notices | crate::config::Part::Performance) {
+                            if item.show != Show::Off && item.part.has_detail() {
                                 egui::ComboBox::from_id_salt("detail").width(86.0).selected_text(item.detail.name()).show_ui(ui, |ui| {
                                     for detail in Detail::ALL {
                                         ui.selectable_value(&mut item.detail, detail, detail.name());
@@ -1760,6 +1764,22 @@ impl App {
                 c.overlay_items.swap(a, b);
             }
         });
+        group(ui, tr("Reminders", "Erinnerungen"), |ui| {
+            let off = tr("Off", "Aus");
+            let detail = tr("Says how long you have been playing, after a round if possible", "Sagt, wie lange du schon spielst, möglichst nach einer Runde");
+            row(ui, tr("Time for a break", "Zeit für eine Pause"), detail, |ui| {
+                choice(ui, &mut c.break_after, &[(0, off), (60, "1 h"), (120, "2 h"), (180, "3 h")]);
+            });
+            line(ui);
+            let detail = if cfg!(windows) {
+                tr("Of a laptop or an Xbox controller", "Bei Laptop und Xbox-Controller")
+            } else {
+                tr("Of a laptop or a wireless device", "Bei Laptop und kabellosen Geräten")
+            };
+            row(ui, tr("Weak battery", "Schwacher Akku"), detail, |ui| {
+                choice(ui, &mut c.battery_warning, &[(0, off), (10, "10 %"), (15, "15 %"), (25, "25 %")]);
+            });
+        });
         group(ui, tr("Messages over the game", "Nachrichten über dem Spiel"), |ui| {
             let mut apps: Vec<String> = messages::KNOWN.iter().map(|(app, _)| app.to_string()).collect();
             apps.extend(c.message_apps.iter().filter(|a| !messages::KNOWN.iter().any(|(k, _)| k == a)).cloned());
@@ -1783,6 +1803,14 @@ impl App {
             row(ui, text, tr("Off: only who writes", "Aus: nur, wer schreibt"), |ui| {
                 switch(ui, &mut c.message_text, text);
             });
+            let detail = tr(
+                "Then only the program is shown. Works for recordings by OpenGameBar and while OBS or a similar program is open. A screen shared in Discord is not noticed",
+                "Dann steht nur das Programm da. Gilt für Aufnahmen mit OpenGameBar und solange OBS oder ein ähnliches Programm offen ist. Bildschirmteilen in Discord wird nicht erkannt",
+            );
+            let text = tr("Hide while recording and streaming", "Bei Aufnahme und Stream verbergen");
+            row(ui, text, detail, |ui| {
+                switch(ui, &mut c.message_private, text);
+            });
             if s.live.messages_blocked && cfg!(windows) {
                 let detail = tr(
                     "Allow desktop apps to access notifications in the Windows settings, and do not run OpenGameBar as administrator",
@@ -1796,13 +1824,7 @@ impl App {
             } else if s.live.messages_blocked {
                 hint(ui, tr("Not possible: the program dbus-monitor or the session bus is missing", "Nicht möglich: Das Programm dbus-monitor oder der Sitzungsbus fehlt"));
             }
-            hint(
-                ui,
-                tr(
-                    "Messages stay on this computer and are not saved. Others can see them when you share your screen or record.",
-                    "Nachrichten bleiben auf diesem Computer und werden nicht gespeichert. Andere sehen sie, wenn du deinen Bildschirm teilst oder aufnimmst.",
-                ),
-            );
+            hint(ui, tr("Messages stay on this computer and are not saved.", "Nachrichten bleiben auf diesem Computer und werden nicht gespeichert."));
         });
         group(ui, tr("Position and look", "Position und Aussehen"), |ui| {
             if self.overlay_of.as_ref().is_some_and(|g| !c.games.contains(g)) {

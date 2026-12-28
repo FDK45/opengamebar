@@ -172,6 +172,13 @@ pub fn reason(rules: &[Rule], now: &Situation, app: &str) -> Option<When> {
 
 /// Keeps the game as audible as before while someone talks.
 ///
+/// What the slider between game and voice chat leaves of each: (game, voice chat). One side always
+/// stays as it is, and neither falls silent.
+pub fn fader(chat_mix: i32) -> (f32, f32) {
+    let less = |percent: i32| (1.0 - percent.clamp(0, 100) as f32 / 100.0).max(0.05);
+    (less(chat_mix), less(-chat_mix))
+}
+
 /// Voices mask the game the more, the louder they are compared to it. The balance raises the game
 /// by exactly this masking: equally loud = 3 dB, at most 6 dB, so that shots do not
 /// startle. Whatever would go above 100 % is instead taken away from the others.
@@ -444,6 +451,11 @@ mod tests {
         assert!(mix(&rules, &Situation::default()).is_empty());
         // disabled does not count
         assert!(mix(&[Rule::new(When::ITalk, "spotify", 20, Only::Anytime)], &now).is_empty());
+    }
+
+    #[test]
+    fn the_fader_only_ever_lowers_one_side() {
+        assert_eq!([0, 40, -40, 100, -100].map(fader), [(1.0, 1.0), (0.6, 1.0), (1.0, 0.6), (0.05, 1.0), (1.0, 0.05)]);
     }
 
     #[test]

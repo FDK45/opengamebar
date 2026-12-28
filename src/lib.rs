@@ -20,6 +20,7 @@ pub mod messages;
 pub mod options;
 pub mod overlay;
 pub mod platform;
+pub mod reminders;
 pub mod rules;
 pub mod scene;
 pub mod share;

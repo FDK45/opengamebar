@@ -5,6 +5,7 @@ use crate::hearing::{Change, What};
 use crate::i18n::tr;
 use crate::messages::{self, Message};
 use crate::platform::{self, Usage};
+use crate::reminders;
 use crate::rules::Alarm;
 use crate::teamspeak::{Link, Status};
 use crate::voice::Grade;
@@ -80,9 +81,17 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
     }
 }
 
-/// Who writes, below it where and what
-fn message(m: &Message) -> Row {
+/// Local time
+pub fn clock(live: &Live) -> String {
+    format!("{:02}:{:02}", live.clock.0, live.clock.1)
+}
+
+/// Who writes, below it where and what. `hidden`: others can see the screen
+fn message(m: &Message, hidden: bool) -> Row {
     let app = messages::label(&m.app);
+    if hidden {
+        return Row::Text(Icon::Message, DARK.accent, app, tr("New message", "Neue Nachricht").into());
+    }
     let (title, detail) = match (m.from.is_empty(), m.text.is_empty()) {
         (true, _) => (app, m.text.clone()),
         (_, true) => (m.from.clone(), app),
@@ -208,7 +217,8 @@ impl Content {
             if item.part == Part::Messages {
                 // a program that was just switched off disappears at once
                 let shown = live.messages.iter().filter(|(m, _)| config.message_apps.contains(&m.app));
-                let rows = shown.filter_map(|(m, at)| recent(&Some((message(m), *at)), messages::STAYS.as_millis() as u64));
+                let hidden = config.message_private && live.watched;
+                let rows = shown.filter_map(|(m, at)| recent(&Some((message(m, hidden), *at)), messages::STAYS.as_millis() as u64));
                 return rows.map(|(row, alpha)| (shorten(row, item.detail), alpha)).collect();
             }
             if item.part == Part::Status {
@@ -256,6 +266,7 @@ impl Content {
                 Part::VoiceChat => voice_chat(live, always).map(steady),
                 Part::Status => None, // above, it consists of several symbols
                 Part::Recording => live.recording.map(|t| steady(recording(t.elapsed()))),
+                Part::Clock => Some(steady(Row::Line(Icon::Clock, DARK.weak, clock(live), reminders::duration(live.played)))),
                 Part::Performance => Some(steady(Row::Usage(live.perf))),
                 Part::Notices => recent(&live.toast, 3500).map(|(text, alpha)| (notice(text), alpha)),
                 Part::Messages => None, // above, there can be several
@@ -296,6 +307,8 @@ impl Content {
             heard_from: if named { Vec::new() } else { vec![config.mute_apps.first().cloned().unwrap_or_else(|| tr("Voice chat", "Voice-Chat").into())] },
             mute_event: Some((Change { apps: vec![first], what: What::Mic, muted: true }, now)),
             recording: Some(now),
+            clock: (21, 43),
+            played: Duration::from_secs(80 * 60),
             perf: Usage { cpu: 38.0, ram: 52.0, gpu: Some(71.0) },
             toast: Some((tr("Screenshot saved", "Screenshot gespeichert").into(), now)),
             messages: message.into_iter().collect(),
@@ -1095,6 +1108,11 @@ mod tests {
         assert_eq!(Content::new(&config, &live).0.into_iter().map(|(r, _)| r).collect::<Vec<_>>(), [row]);
         config.set_messages("whatsapp", true);
         assert_eq!(Content::new(&config, &live).0.len(), 2);
+        live.watched = true;
+        let hidden = format!("{:?}", Content::new(&config, &live).0);
+        assert!(hidden.contains("Signal") && !hidden.contains("Ben") && !hidden.contains("Hi"), "others can see the screen: {hidden}");
+        config.message_private = false;
+        assert!(format!("{:?}", Content::new(&config, &live).0).contains("Ben"));
         live.messages[0].1 = Instant::now() - messages::STAYS;
         assert_eq!(Content::new(&config, &live).0.len(), 1);
     }

@@ -129,6 +129,15 @@ pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 100%; og
 ogb game report dota2 watching >/dev/null; sleep 2; press_until ctrl+F8 100 volume spotify
 check "turned down even with full normal volume" 70 volume spotify; sleep 2.5; check "and that stays too" 70 volume spotify
 ogb game report dota2 idle >/dev/null; check "the normal volume is unchanged" 100 volume spotify
+# one slider for the game against the voice chat
+"$T/discord" --playback /dev/zero 2>/dev/null &
+sides() { echo "$(volume dota2) $(volume discord)"; }
+check "game and voice chat as they are" "100 100" sides
+ogb set chat_mix 40 >/dev/null; check "more voice chat: the game steps back" "60 100" sides
+ogb set chat_mix -50 >/dev/null; check "more game: the voice chat steps back" "100 50" sides
+ogb bind add Ctrl+F5 MoreChat --step 20 >/dev/null; sleep 1; press_until ctrl+F5 "100 50" sides; check "with a key" "100 70" sides
+sleep 1; pactl set-sink-input-volume "$(field sink-inputs discord "s['index']")" 90%; sleep 2.5; check "turned up by hand: it stays" "100 90" sides
+ogb set chat_mix 0 >/dev/null; check "in the middle again: both as before" "100 100" sides
 kill $GAME
 ;;
 music)
@@ -180,6 +189,11 @@ encoders() { pgrep -c -P $APP ffmpeg; }
 press ctrl+F10; check "second recording" 2 videos; echo 500000 >"$T/free"; check "disk almost full: it ends by itself" 0 encoders
 check "and the file is complete" 2 sh -c "for f in '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4; do ffprobe -v error \"\$f\" && echo; done | wc -l"
 press ctrl+F10; sleep 1; check "no new one without space" 2 videos; rm "$T/free"
+for p in Loud MicMuted Volume Status Music VoiceChat Recording; do ogb overlay set $p off >/dev/null; done; check "no notice" 0 windows Overlay
+pactl load-module module-null-sink sink_name=headset sink_properties=device.description=Headset >/dev/null; pactl set-default-sink headset; check "another output device: a notice" 1 windows Overlay
+pactl set-default-sink out; sleep 4; check "read and gone" 0 windows Overlay
+pactl set-default-source headset.monitor; check "another microphone: a notice" 1 windows Overlay; pactl set-default-source mic; sleep 4
+check "gone again" 0 windows Overlay; ogb overlay set Clock always >/dev/null; check "the clock shows" 1 windows Overlay
 ;;
 crash)
 "$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5

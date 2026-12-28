@@ -4,6 +4,7 @@ use crate::filter::{self, Filter};
 use crate::i18n::{self, tr};
 use crate::keys::key_label;
 use crate::platform::{self, Native};
+use crate::reminders;
 use crate::rules::{self, Alarm, Ducked, Hold, Linger, Loudness, MicSession, Music, MusicRule, Situation, balance, mix, mute_changes};
 use crate::scene::{Scene, Seen};
 use crate::teamspeak::{self, Link};
@@ -148,6 +149,12 @@ pub struct Live {
     pub capture: Capture,
     pub perf: platform::Usage,
     pub recording: Option<Instant>,
+    /// The screen is recorded or streamed, by this app or by a program known for it
+    pub watched: bool,
+    /// Local time, hour and minute
+    pub clock: (u8, u8),
+    pub played: Duration,
+    pub batteries: Vec<reminders::Battery>,
     /// the file it goes to
     pub recording_file: Option<std::path::PathBuf>,
     /// Counts screenshots and recordings, so that the gallery looks again
@@ -322,8 +329,17 @@ struct Engine {
     metered: Instant,
     silent: rules::Silence,
     output: Option<String>,
-    /// Hour of the day and when it was read
-    hour: (u8, Instant),
+    /// Microphone wanted in the settings, and the one that is really used
+    input: (String, Option<String>),
+    /// Local time and when it was read
+    clock: ((u8, u8), Instant),
+    play_time: reminders::PlayTime,
+    batteries: reminders::Batteries,
+    batteries_at: Option<Instant>,
+    /// a streaming program is running, and when that was checked
+    streaming: (bool, Option<Instant>),
+    /// the slider between game and voice chat, and when it last moved
+    chat_mix: (i32, Instant),
     stream: Option<cpal::Stream>,
     /// microphone that `stream` was opened for
     heard: String,
@@ -480,6 +496,16 @@ impl Engine {
             }
             Action::Panel => lock(&self.state).live.toggle_panel = true,
             Action::Screenshot => {
+                {
+                    // a message on the screen would be in the picture
+                    let mut s = lock(&self.state);
+                    let shown = s.config.message_private && s.live.messages.iter().any(|(_, at)| at.elapsed() < crate::messages::STAYS);
+                    s.live.watched |= shown;
+                    drop(s);
+                    if shown {
+                        std::thread::sleep(Duration::from_millis(150));
+                    }
+                }
                 let text = match platform::screenshot(self.game_title().as_deref()) {
                     Ok(path) => {
                         lock(&self.state).live.captures += 1;
@@ -490,6 +516,13 @@ impl Engine {
                 lock(&self.state).toast(text);
             }
             Action::Record => self.record(),
+            Action::MoreGame | Action::MoreChat => {
+                let mut s = lock(&self.state);
+                let step = i32::from(b.step) * if b.action == Action::MoreChat { 1 } else { -1 };
+                s.config.chat_mix = (s.config.chat_mix + step).clamp(-100, 100);
+                let (game, chat) = rules::fader(s.config.chat_mix);
+                s.toast(format!("{} {:.0} % · {} {:.0} %", tr("Game", "Spiel"), game * 100.0, tr("Voice chat", "Voice-Chat"), chat * 100.0));
+            }
         }
     }
 
@@ -567,6 +600,65 @@ impl Engine {
         }
     }
 
+    /// Time, how long the user has been playing, batteries, and whether others can see the screen
+    fn remind(&mut self, config: &Config) {
+        let now = Instant::now();
+        if self.clock.1.elapsed() > Duration::from_secs(10) {
+            self.clock = (platform::clock(), now);
+        }
+        let (in_game, in_round) = {
+            let live = &lock(&self.state).live;
+            (live.situation.in_game, live.alive == Some(true))
+        };
+        self.play_time.update(now, in_game);
+        let mut news = Vec::new();
+        if self.play_time.remind(now, config.break_after, in_round) {
+            news.push(format!("{} {}", tr("You have been playing for", "Du spielst seit"), reminders::duration(self.play_time.played)));
+        }
+        let batteries = self.batteries_at.is_none_or(|at| at.elapsed() > Duration::from_secs(60)).then(platform::batteries);
+        if let Some(all) = &batteries {
+            self.batteries_at = Some(now);
+            news.extend(self.batteries.update(all, config.battery_warning));
+        }
+        let matters = config.message_private && !config.message_apps.is_empty();
+        if matters && self.streaming.1.is_none_or(|at| at.elapsed() > Duration::from_secs(5)) {
+            self.streaming = (platform::running(&reminders::STREAMING), Some(now));
+        }
+        let mut s = lock(&self.state);
+        s.live.clock = self.clock.0;
+        s.live.played = self.play_time.played;
+        s.live.watched = s.live.recording.is_some() || matters && self.streaming.0;
+        if let Some(all) = batteries {
+            s.live.batteries = all;
+        }
+        for text in news {
+            s.toast(text);
+        }
+    }
+
+    /// Windows changes devices on its own when one is plugged in or its battery is empty. In the
+    /// middle of a game nobody notices that the team hears another microphone.
+    fn watch_devices(&mut self, config: &Config) {
+        let output = filter::output();
+        if let (Some(_), Some(new)) = (&self.output, &output)
+            && output != self.output
+        {
+            lock(&self.state).toast(format!("{}: {new}", tr("Sound now comes from", "Ton kommt jetzt aus")));
+        }
+        self.output = output.or(self.output.take());
+        let input = filter::input(&config.microphone);
+        if self.input.0 != config.microphone {
+            self.input = (config.microphone.clone(), None); // the user's own choice is no news
+        }
+        if let (Some(_), Some(new)) = (&self.input.1, &input)
+            && input != self.input.1
+        {
+            lock(&self.state).toast(format!("{}: {new}", tr("Microphone is now", "Mikrofon ist jetzt")));
+        }
+        self.input.1 = input.or(self.input.1.take());
+        lock(&self.state).live.output = self.output.clone();
+    }
+
     /// Brings the voice chat microphones into the desired state.
     fn mute(&mut self, config: &Config, now: bool) {
         let now = now && config.mutes_any();
@@ -616,6 +708,14 @@ impl Engine {
         let rule = mixed.iter().filter(|(a, percent)| **percent > 0 && names.contains(&a.as_str())).map(|(_, percent)| *percent as f32 / 100.0).reduce(f32::min);
         let goal = self.goals.get(&app).copied().unwrap_or(ducked.factor);
         let balanced = config.balance && !live.party && now.in_game && (now.someone_talks || now.i_talk);
+        let (less_game, less_chat) = rules::fader(config.chat_mix);
+        let faded = if now.game.as_ref() == Some(&app) {
+            less_game
+        } else if config.is_voice_chat(&app, true) {
+            less_chat
+        } else {
+            1.0
+        };
         if full && app == config.music_player && ducked.normal > 0.01 {
             // applies to watching; in the round it stays as before
             config.music_watching_volume = rules::aim(ducked.volume(), (ducked.normal * goal).min(1.0), volume);
@@ -624,7 +724,12 @@ impl Engine {
         } else if let Some(percent) = ducked.user_set(volume, goal, rule) {
             rules::retune(config.rules_for_mut(game), now, names, percent);
             self.goals.insert(app, percent as f32 / 100.0 * goal / rule.unwrap_or(goal).max(0.001));
-        } else if balanced && goal > 0.0 {
+        } else if faded < 1.0 && !balanced && volume > faded {
+            // louder than the slider allows even at full volume: the slider gives way
+            config.chat_mix = config.chat_mix.signum() * ((1.0 - volume) * 100.0).round() as i32;
+            *ducked = Ducked { normal: 1.0, factor: volume };
+            self.goals.insert(app, volume);
+        } else if (balanced || faded < 1.0) && goal > 0.0 {
             // the balance is added again in a moment, it is not part of the normal volume
             ducked.unbalance(volume, goal);
         } else {
@@ -639,7 +744,7 @@ impl Engine {
         let shown = config.overlay && config.overlay_items.iter().any(|i| i.part == config::Part::VoiceChat && i.show != config::Show::Off);
         // what only the overlay wants to know must not change the mix
         let needed = config.needs(When::SomeoneTalks);
-        if !needed && !shown {
+        if !needed && !shown && config.chat_mix == 0 {
             self.voices.clear();
             lock(&self.state).live.heard_from.clear();
             return false;
@@ -730,6 +835,17 @@ impl Engine {
             }
         }
 
+        if self.chat_mix.0 != config.chat_mix {
+            self.chat_mix = (config.chat_mix, Instant::now());
+        }
+        if let (true, Some(game)) = (config.chat_mix != 0 && !self.game_session.is_empty(), &now.game) {
+            let (less_game, less_chat) = rules::fader(config.chat_mix);
+            let chats: BTreeSet<String> = self.voices.iter().map(|s| config::voice_app(&s.app)).filter(|app| app != game && *app != self.player).collect();
+            for (app, factor) in std::iter::once((game.clone(), less_game)).chain(chats.into_iter().map(|app| (app, less_chat))).filter(|(_, factor)| *factor < 1.0) {
+                *wanted.entry(app).or_insert(1.0) *= factor;
+            }
+        }
+
         let full = full_music(config, now, party).then(|| config.music_watching_volume.clamp(0.0, 1.0));
         if full.is_some() {
             wanted.entry(self.player.clone()).or_insert(1.0);
@@ -771,7 +887,9 @@ impl Engine {
         }
         self.starting = now.starting;
         self.goals = goals;
-        if !news.is_empty() && self.announce.allows(Instant::now(), now.someone_talks || now.i_talk) {
+        // whoever moves the slider already sees what it does
+        let by_hand = self.chat_mix.1.elapsed() < Duration::from_secs(2);
+        if !news.is_empty() && !by_hand && self.announce.allows(Instant::now(), now.someone_talks || now.i_talk) {
             news.sort_by_key(|v| v.app != self.player);
             lock(&self.state).live.mix_event = Some(((news, rules::why(now)), Instant::now()));
         }
@@ -865,10 +983,8 @@ impl Engine {
             }
         }
 
-        if self.hour.1.elapsed() > Duration::from_secs(30) {
-            self.hour = (platform::hour(), now);
-        }
-        let limit = voice::limit_at(self.hour.0, config.loud_limit, config.loud_night, config.loud_night_from, config.loud_night_to);
+        let hour = self.clock.0.0;
+        let limit = voice::limit_at(hour, config.loud_limit, config.loud_night, config.loud_night_from, config.loud_night_to);
         while let Ok(message) = self.messages.1.try_recv() {
             let Some(block) = message else {
                 self.stream = None; // unplugged or default device changed: reopen
@@ -899,7 +1015,7 @@ impl Engine {
         s.live.listening = self.stream.is_some() && !silent;
         s.live.score = self.detector.score;
         s.live.loud_limit = limit;
-        s.live.night = voice::is_night(self.hour.0, config.loud_night_from, config.loud_night_to);
+        s.live.night = voice::is_night(hour, config.loud_night_from, config.loud_night_to);
         s.live.speaking = !silent && self.detector.speaking();
         s.live.alarm = self.alarm.update(now.duration_since(self.alarm_at).as_secs_f32(), excess, config.loud_growth);
         self.alarm_at = now;
@@ -1182,7 +1298,13 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         metered: now,
         silent: rules::Silence::default(),
         output: filter::output(),
-        hour: (platform::hour(), now),
+        input: Default::default(),
+        clock: (platform::clock(), now),
+        play_time: Default::default(),
+        batteries: Default::default(),
+        batteries_at: None,
+        streaming: (false, None),
+        chat_mix: (0, now),
         stream: None,
         heard: String::new(),
         tried: None,
@@ -1413,16 +1535,13 @@ impl Engine {
                 slow = Instant::now();
                 self.filter(&config);
                 self.watch_recording();
+                self.remind(&config);
                 if output_at.elapsed() > Duration::from_secs(3) {
                     output_at = Instant::now();
-                    let output = filter::output();
-                    if let (Some(_), Some(new)) = (&self.output, &output)
-                        && output != self.output
-                    {
-                        lock(&state).toast(format!("{}: {new}", tr("Sound now comes from", "Ton kommt jetzt aus")));
+                    // on Linux every look starts two programs
+                    if cfg!(windows) || situation.in_game {
+                        self.watch_devices(&config);
                     }
-                    self.output = output.or(self.output.take());
-                    lock(&state).live.output = self.output.clone();
                 }
                 let mut apps: Vec<AppVolume> = Vec::new();
                 let sessions = platform::sessions(false);

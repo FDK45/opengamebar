@@ -88,8 +88,14 @@ pub fn free_space(_: &std::path::Path) -> Option<u64> {
 pub fn screenshot(_: Option<&str>) -> Result<PathBuf, String> {
     Err("not supported on this system yet".into())
 }
-pub fn hour() -> u8 {
-    12
+pub fn clock() -> (u8, u8) {
+    (12, 0)
+}
+pub fn batteries() -> Vec<crate::reminders::Battery> {
+    Vec::new()
+}
+pub fn running(_: &[&str]) -> bool {
+    false
 }
 pub fn run_as_admin(_program: &std::path::Path, _arguments: &str) -> bool {
     false // only for the driver on Windows

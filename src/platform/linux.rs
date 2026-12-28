@@ -6,6 +6,7 @@ use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
 use crate::messages::Incoming;
+use crate::reminders::Battery;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -34,9 +35,54 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-/// Hour of the local time
-pub fn hour() -> u8 {
-    output("date", &["+%H"]).and_then(|t| t.trim().parse().ok()).unwrap_or(12)
+/// Local time, hour and minute
+pub fn clock() -> (u8, u8) {
+    let read = || {
+        let text = output("date", &["+%H:%M"])?;
+        let (hour, minute) = text.trim().split_once(':')?;
+        Some((hour.parse().ok()?, minute.parse().ok()?))
+    };
+    read().unwrap_or((12, 0))
+}
+
+/// Is one of these programs running? Only the names in /proc are read.
+pub fn running(names: &[&str]) -> bool {
+    let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    processes.filter_map(|p| std::fs::read_to_string(p.path().join("comm")).ok()).any(|name| names.contains(&name.trim().to_lowercase().as_str()))
+}
+
+pub fn batteries() -> Vec<Battery> {
+    batteries_in(std::path::Path::new("/sys/class/power_supply"))
+}
+
+fn batteries_in(folder: &std::path::Path) -> Vec<Battery> {
+    let mut all: Vec<Battery> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|supply| {
+            let read = |name: &str| std::fs::read_to_string(supply.path().join(name)).ok().map(|t| t.trim().to_string());
+            let own = read("scope").as_deref() != Some("Device");
+            (read("type")? == "Battery").then(|| Battery {
+                name: if own { "Laptop".into() } else { read("model_name").filter(|n| !n.is_empty()).unwrap_or_else(|| supply.file_name().to_string_lossy().into_owned()) },
+                percent: read("capacity").and_then(|p| p.parse().ok()),
+                weak: matches!(read("capacity_level").as_deref(), Some("Low" | "Critical")),
+                charging: matches!(read("status").as_deref(), Some("Charging" | "Full")),
+            })
+        })
+        .collect();
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    all
+}
+
+/// Name of the device for the sound of all programs, or of the microphone
+pub fn default_device(sound: bool) -> Option<String> {
+    let (which, list) = if sound { ("get-default-sink", "sinks") } else { ("get-default-source", "sources") };
+    let id = output("pactl", &[which])?.trim().to_string();
+    let all: Value = serde_json::from_str(&output("pactl", &["-f", "json", "list", list])?).ok()?;
+    let device = all.as_array()?.iter().find(|d| d["name"] == id.as_str())?;
+    let name = device["description"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
+    (id != crate::filter::SOURCE).then(|| name.to_string())
 }
 
 pub fn run_as_admin(_program: &std::path::Path, _arguments: &str) -> bool {

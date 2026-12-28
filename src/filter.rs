@@ -168,10 +168,21 @@ fn name(device: &cpal::Device) -> String {
 
 /// Name of the device that plays the sound of all programs. None: not known on this system
 pub fn output() -> Option<String> {
-    if cfg!(target_os = "linux") {
-        return None;
-    }
+    #[cfg(target_os = "linux")]
+    return crate::platform::default_device(true);
+    #[cfg(not(target_os = "linux"))]
     cpal::default_host().default_output_device().map(|d| name(&d)).filter(|n| !n.is_empty())
+}
+
+/// The microphone that is really used right now. None: unknown, or it is the virtual one
+pub fn input(wanted: &str) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return crate::platform::default_device(false).filter(|_| wanted.is_empty());
+    #[cfg(not(target_os = "linux"))]
+    {
+        let device = if wanted.is_empty() { cpal::default_host().default_input_device() } else { microphone(wanted).ok() };
+        device.map(|d| name(&d)).filter(|n| !n.is_empty() && !is_virtual(n))
+    }
 }
 
 /// Real microphones to choose from

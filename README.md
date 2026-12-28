@@ -101,7 +101,7 @@ This is an early version. Get it from [Releases](https://github.com/FDK45/openga
 
 **Noise filter on Windows:** it needs a virtual microphone, and Windows only allows that through a signed driver. OpenGameBar comes with [VB-CABLE](https://www.vb-cable.com) by VB-Audio and sets it up when you turn the filter on and click *Set up*. Windows asks for permission once. VB-CABLE is donationware, so please support them if you find it useful.
 
-You don't need an account and there are no ads. Your voice and settings stay on your computer. OpenGameBar goes online to look for a new version on GitHub every few hours, which it installs for the next start. You can turn that off.
+You don't need an account and there are no ads. Your voice and settings stay on your computer. OpenGameBar goes online to look for a new version on GitHub every few hours, which it installs for the next start. You can turn that off. The [privacy policy](PRIVACY.md) lists everything it reads, keeps and sends.
 
 The app is available in English and German. Spanish, Portuguese, French, Russian, Polish, Turkish and Chinese were translated by an AI and nobody has checked them yet. If you speak one of them, corrections in [`lang/`](lang) are very welcome.
 

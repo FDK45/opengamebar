@@ -116,7 +116,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `message_apps` | `ogb messages` | Programs whose notifications the overlay shows over a game; empty (default) = none are read |
 | `message_text` | on, off | Show the text too, or only who writes |
 | `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
-| `discord` | on, off | Show who is talking in Discord. On makes Discord ask the user for permission, so tell them first; off gives the permission back. Until Discord approves OpenGameBar it only works for invited testers |
+| `discord` | on, off | Show who is talking in Discord. On makes Discord ask the user for permission, so tell them first, and set it while the app runs; off gives the permission back. Until Discord approves OpenGameBar it only works for invited testers |
 | `language` | auto, en, de, es, pt, fr, ru, pl, tr, zh | `zh` needs a Chinese font on the system, otherwise the app stays English |
 | `theme` | auto, light, dark | |
 | `menu_entry` | on, off | Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts. |

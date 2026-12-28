@@ -7,7 +7,7 @@ use crate::links::{Link, Status};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, ErrorKind, Read, Result, Write};
-use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Public number of the application OpenGameBar, no secret
@@ -30,8 +30,10 @@ pub enum Trouble {
     Gone,
     /// the user or Discord said no
     Refused,
-    /// the saved access is no longer valid
+    /// the access is no longer valid
     Expired,
+    /// Discord does not give access without asking the user, or could not just now
+    Unasked,
 }
 
 impl From<Error> for Trouble {
@@ -135,14 +137,17 @@ impl Client {
         self.ask(command, event, args, ANSWER, &mut || true)
     }
 
-    /// Lets Discord ask the user and returns the code for the access, and the proof that belongs to it.
-    fn authorize(&mut self, wanted: &mut dyn FnMut() -> bool) -> std::result::Result<(String, String), Trouble> {
+    /// Returns the code for the access and the proof that belongs to it. Whoever has agreed before is
+    /// not asked again. `may_ask`: otherwise Discord shows its question
+    fn authorize(&mut self, may_ask: bool, wanted: &mut dyn FnMut() -> bool) -> std::result::Result<(String, String), Trouble> {
         let proof = random_token() + &random_token();
         let mut args = json!({ "client_id": APP, "scopes": SCOPES, "code_challenge": base64url(&sha256(proof.as_bytes())), "code_challenge_method": "S256" });
-        // whoever has agreed before is not asked again
         args["prompt"] = "none".into();
         let mut answer = self.quick("AUTHORIZE", None, args.clone())?;
         if answer.is_err() {
+            if !may_ask {
+                return Err(Trouble::Unasked);
+            }
             args["prompt"] = "consent".into();
             answer = self.ask("AUTHORIZE", None, args, DECISION, wanted).map_err(|e| match e.kind() {
                 // nobody answered: asking again and again would be a nuisance
@@ -247,8 +252,9 @@ impl Client {
     }
 }
 
-/// The permission the user has given, kept in a file of its own next to the settings
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+/// The permission the user has given. It is only kept in memory: Discord remembers that the user
+/// agreed and gives a new one at the next start.
+#[derive(serde::Deserialize, Clone, PartialEq, Debug)]
 struct Access {
     access: String,
     refresh: String,
@@ -256,30 +262,26 @@ struct Access {
     until: u64,
 }
 
-fn file() -> PathBuf {
-    crate::config::folder().join("discord.json")
+static ACCESS: Mutex<Option<Access>> = Mutex::new(None);
+
+fn access() -> std::sync::MutexGuard<'static, Option<Access>> {
+    ACCESS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Version 0.16.0 wrote the access into a file. Takes it from there and deletes the file.
+pub fn take_old() {
+    let file = crate::config::folder().join("discord.json");
+    if let Ok(data) = std::fs::read(&file) {
+        *access() = serde_json::from_slice(&data).ok();
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 impl Access {
-    fn load() -> Option<Self> {
-        serde_json::from_slice(&std::fs::read(file()).ok()?).ok()
-    }
-
-    fn save(&self) {
-        let _ = std::fs::create_dir_all(crate::config::folder());
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        if let Ok(mut f) = options.open(file()) {
-            let _ = f.write_all(json!(self).to_string().as_bytes());
-        }
-    }
-
     /// The answer of Discord to a request for access
     fn from(answer: &Value) -> Option<Self> {
         let text = |key: &str| answer[key].as_str().filter(|t| plain(t)).map(String::from);
@@ -299,8 +301,15 @@ fn post(what: &str, form: &str) -> Option<Value> {
     serde_json::from_str(&crate::update::post(&format!("https://discord.com/api/oauth2/{what}"), form)?).ok()
 }
 
-/// Logs in with the saved access. Without one, or if it no longer counts, Discord asks the user.
-fn open(line: Box<dyn Line>, saved: Option<Access>, wanted: &mut dyn FnMut() -> bool, post: Post, keep: &dyn Fn(&Access)) -> std::result::Result<(Client, Access), Trouble> {
+/// Logs in with the access from before. Without one, or if it no longer counts, Discord gives a new one.
+fn open(
+    line: Box<dyn Line>,
+    saved: Option<Access>,
+    may_ask: bool,
+    wanted: &mut dyn FnMut() -> bool,
+    post: Post,
+    keep: &dyn Fn(&Access),
+) -> std::result::Result<(Client, Access), Trouble> {
     let mut client = Client::new(line)?;
     if let Some(old) = saved {
         if old.until > now() + 86_400 {
@@ -321,7 +330,7 @@ fn open(line: Box<dyn Line>, saved: Option<Access>, wanted: &mut dyn FnMut() -> 
             return Err(Trouble::Gone);
         }
     }
-    let (code, proof) = client.authorize(wanted)?;
+    let (code, proof) = client.authorize(may_ask, wanted)?;
     if !plain(&code) {
         return Err(Trouble::Refused);
     }
@@ -332,20 +341,22 @@ fn open(line: Box<dyn Line>, saved: Option<Access>, wanted: &mut dyn FnMut() -> 
     Ok((client, new))
 }
 
-/// Connects to the running Discord. `wanted`: the user has not changed their mind meanwhile
-pub fn connect(wanted: &mut dyn FnMut() -> bool) -> std::result::Result<Client, Trouble> {
+/// Connects to the running Discord. `may_ask`: the user has just asked for it, so Discord may show
+/// its question. `wanted`: they have not changed their mind meanwhile
+pub fn connect(may_ask: bool, wanted: &mut dyn FnMut() -> bool) -> std::result::Result<Client, Trouble> {
     let line = (0..10).find_map(pipe::open).ok_or(Trouble::Gone)?;
-    let result = open(line, Access::load(), wanted, &post, &Access::save);
+    let old = access().clone();
+    let result = open(line, old, may_ask, wanted, &post, &|new| *access() = Some(new.clone()));
     if matches!(result, Err(Trouble::Expired)) {
-        let _ = std::fs::remove_file(file());
+        *access() = None;
     }
     result.map(|(client, _)| client)
 }
 
-/// Gives the permission back and deletes it here.
+/// Gives the permission back.
 pub fn forget() {
-    if let Some(old) = Access::load() {
-        let _ = std::fs::remove_file(file());
+    let old = access().take();
+    if let Some(old) = old {
         let _ = post("token/revoke", &format!("client_id={APP}&token={}&token_type_hint=refresh_token", old.refresh));
     }
 }
@@ -585,12 +596,13 @@ mod tests {
         let good = json!({ "access_token": "good", "refresh_token": "r2", "expires_in": 604_800 });
         let saved = |access: &str, until| Some(Access { access: access.into(), refresh: "r1".into(), until });
         let far = now() + 500_000;
-        let run = |yes, saved, post: Post| {
+        let ask = |yes, saved, may_ask, post: Post| {
             let (_say, events) = channel();
             let (line, asked) = fake(yes, "good", events);
-            let result = open(line, saved, &mut || true, post, &|_| ()).map(|(_, access)| access.refresh);
+            let result = open(line, saved, may_ask, &mut || true, post, &|_| ()).map(|(_, access)| access.refresh);
             (result, asked.try_iter().any(|a| a == "AUTHORIZE"))
         };
+        let run = |yes, saved, post: Post| ask(yes, saved, true, post);
         assert_eq!(run(true, saved("good", far), &answers(good.clone())), (Ok("r1".into()), false));
         assert!(forms.borrow().is_empty(), "still valid, so nothing goes online");
         assert_eq!(run(true, saved("good", 0), &answers(good.clone())), (Ok("r2".into()), false));
@@ -600,6 +612,8 @@ mod tests {
         let last = forms.borrow().last().unwrap().clone();
         assert!(last.contains("code=c0de") && last.contains("code_verifier=") && !last.contains("secret"));
         assert_eq!(run(false, None, &answers(good)), (Err(Trouble::Refused), true));
+        // at the start of the app nobody clicked: then Discord must not show its question
+        assert_eq!(ask(false, None, false, &|_, _| None), (Err(Trouble::Unasked), true));
         // no network: the access is kept and nobody is asked
         assert_eq!(run(true, saved("good", 0), &|_, _| None), (Err(Trouble::Gone), false));
         assert_eq!(run(true, saved("good", 0), &answers(json!({ "message": "too many" }))), (Err(Trouble::Gone), false));
@@ -611,7 +625,7 @@ mod tests {
     #[ignore = "needs a running Discord"]
     fn real_discord() {
         let start = Instant::now();
-        let mut client = connect(&mut || true).map_err(|t| format!("{t:?}")).unwrap();
+        let mut client = connect(true, &mut || true).map_err(|t| format!("{t:?}")).unwrap();
         println!("connected after {:?}", start.elapsed());
         let mut last = String::new();
         while start.elapsed() < Duration::from_secs(25) {
@@ -624,9 +638,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         drop(client);
-        // a second start uses the saved access
-        assert!(Access::load().is_some());
-        connect(&mut || true).map_err(|t| format!("{t:?}")).unwrap();
+        // the next start of the app: nothing is saved, and nobody is asked
+        *access() = None;
+        let start = Instant::now();
+        connect(false, &mut || true).map_err(|t| format!("{t:?}")).unwrap();
+        println!("again after {:?}", start.elapsed());
+        assert!(!crate::config::folder().join("discord.json").exists());
     }
 
     #[test]

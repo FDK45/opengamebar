@@ -751,6 +751,9 @@ impl App {
             } else if primary(ui, tr("Connect", "Verbinden")).clicked() {
                 c.discord = true;
             }
+            if ui.button(tr("Privacy", "Datenschutz")).clicked() {
+                open_privacy();
+            }
         });
     }
 
@@ -2138,6 +2141,14 @@ impl App {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             }
         });
+        group(ui, tr("Privacy", "Datenschutz"), |ui| {
+            let detail = tr("Your voice and settings stay on this computer", "Deine Stimme und deine Einstellungen bleiben auf diesem Computer");
+            row(ui, tr("What OpenGameBar reads and keeps", "Was OpenGameBar liest und behält"), detail, |ui| {
+                if ui.button(tr("Read", "Lesen")).clicked() {
+                    open_privacy();
+                }
+            });
+        });
         group(ui, tr("Updates", "Updates"), |ui| {
             row(
                 ui,
@@ -2171,6 +2182,11 @@ impl App {
             });
         });
     }
+}
+
+/// Opens the privacy policy in the browser.
+fn open_privacy() {
+    platform::open_file(std::path::Path::new("https://github.com/FDK45/opengamebar/blob/main/PRIVACY.md"));
 }
 
 impl eframe::App for App {

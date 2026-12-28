@@ -1378,6 +1378,10 @@ fn watch_teamspeak(state: State) {
 fn watch_discord(state: State) {
     let mut client: Option<discord::Client> = None;
     let mut wanted_before = true;
+    // Discord only shows its question right after the user switched this on
+    let mut may_ask = false;
+    let mut failed = 0;
+    discord::take_old();
     loop {
         let wanted = lock(&state).config.discord;
         if !wanted {
@@ -1392,18 +1396,25 @@ fn watch_discord(state: State) {
         } else {
             if !wanted_before {
                 lock(&state).live.links.discord = Link::Off;
+                (may_ask, failed) = (true, 0);
             }
             wanted_before = true;
             let connected = match client.take() {
                 Some(c) => Ok(c),
-                None => discord::connect(&mut || lock(&state).config.discord),
+                None => discord::connect(may_ask, &mut || lock(&state).config.discord),
             };
             let link = match connected {
                 Ok(mut c) => c.read().map_or(Link::NotRunning, |link| {
                     client = Some(c);
+                    (may_ask, failed) = (false, 0);
                     link
                 }),
                 Err(discord::Trouble::Refused) => Link::Refused,
+                // no network, or the user withdrew the permission in Discord: which one, it does not say
+                Err(discord::Trouble::Unasked) => {
+                    failed += 1;
+                    if failed < 10 { Link::NotRunning } else { Link::Refused }
+                }
                 Err(_) => Link::NotRunning,
             };
             let mut s = lock(&state);
@@ -1414,6 +1425,7 @@ fn watch_discord(state: State) {
         }
         std::thread::sleep(Duration::from_millis(match client {
             Some(_) => 100,
+            None if wanted && failed > 0 => 30_000,
             None if wanted => 3000,
             None => 500,
         }));

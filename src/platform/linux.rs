@@ -816,8 +816,25 @@ pub fn video_look(path: &std::path::Path) -> Result<crate::share::Look, String> 
     Ok(crate::share::Look { width, height, fps })
 }
 
-/// The picture shown at this moment, as a compressed image file
-pub fn video_frame(path: &std::path::Path, at: Duration, width: u32) -> Result<Vec<u8>, String> {
+/// The pictures shown at these moments, as compressed image files, one after the other until `take` returns false
+pub fn video_frames(path: &std::path::Path, times: &[Duration], width: u32, take: &mut dyn FnMut(usize, Vec<u8>) -> bool) -> Result<(), String> {
+    for (i, at) in times.iter().enumerate() {
+        // the very end has no picture
+        let Ok(data) = video_frame(path, *at, width).or_else(|_| video_frame(path, at.saturating_sub(Duration::from_millis(200)), width)) else { continue };
+        if !take(i, data) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Can this computer write H.265?
+pub fn can_hevc() -> bool {
+    static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CAN.get_or_init(|| output("ffmpeg", &["-hide_banner", "-encoders"]).is_some_and(|all| all.contains("libx265")))
+}
+
+fn video_frame(path: &std::path::Path, at: Duration, width: u32) -> Result<Vec<u8>, String> {
     let (at, scale) = (format!("{:.3}", at.as_secs_f64()), format!("scale='min({width},iw)':-2"));
     let data =
         run(Command::new("ffmpeg").args(["-loglevel", "error", "-ss", &at, "-i"]).arg(path).args(["-frames:v", "1", "-vf", &scale, "-f", "image2pipe", "-c:v", "png", "-"]))?;
@@ -825,15 +842,21 @@ pub fn video_frame(path: &std::path::Path, at: Duration, width: u32) -> Result<V
 }
 
 /// Writes the part between `start` and `end` as a new file.
-pub fn cut_video(path: &std::path::Path, start: Duration, end: Duration, target: &std::path::Path, shape: Option<&crate::share::Shape>) -> Result<(), String> {
+pub fn cut_video(path: &std::path::Path, start: Duration, end: Duration, target: &std::path::Path, shape: Option<&crate::share::Shape>, hevc: bool) -> Result<(), String> {
     let time = |t: Duration| format!("{:.3}", t.as_secs_f64());
     let (start, length) = (time(start), time(end.saturating_sub(start)));
     let mut command = Command::new("ffmpeg");
     command.args(["-loglevel", "error", "-y", "-ss", &start, "-i"]).arg(path).args(["-t", &length]);
-    command.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"]);
+    if hevc {
+        // the tag that Apple devices ask for
+        command.args(["-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "log-level=error"]);
+    } else {
+        command.args(["-c:v", "libx264"]);
+    }
+    command.args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"]);
     match shape {
         None => {
-            command.args(["-preset", "veryfast", "-crf", "18", "-b:a", "192k"]);
+            command.args(["-preset", "veryfast", "-crf", if hevc { "22" } else { "18" }, "-b:a", "192k"]);
         }
         Some(s) => {
             let picture = format!("fps={},scale={}:{}", s.look.fps, s.look.width, s.look.height);

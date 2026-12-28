@@ -166,7 +166,7 @@ fn gallery(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 _ => return Err("use gallery clip <file> <from> <to> [--size <MB>]".into()),
             };
             let (from, to) = (gallery::parse_time(from).ok_or("from: use seconds or mm:ss")?, gallery::parse_time(to).ok_or("to: use seconds or mm:ss")?);
-            gallery::cut(&video(config, file)?, from, to, size).map(|new| json!({ "written": new }))
+            gallery::cut(&video(config, file)?, from, to, size, config.clip_hevc && platform::can_hevc()).map(|new| json!({ "written": new }))
         }
         ["link", file] => {
             let file = gallery::playable(&video(config, file)?)?;

@@ -311,7 +311,7 @@ fn new_file(item: &Item) -> Result<PathBuf, String> {
 
 /// Writes a part as a new file into our folder, with at most this many MB (0 = best quality).
 /// The original stays as it is.
-pub fn cut(item: &Item, start: Duration, end: Duration, megabytes: u32) -> Result<PathBuf, String> {
+pub fn cut(item: &Item, start: Duration, end: Duration, megabytes: u32, hevc: bool) -> Result<PathBuf, String> {
     let source = playable(item)?;
     let length = crate::platform::video_length(&source)?;
     let (start, end) = part(start, end, length)?;
@@ -323,12 +323,12 @@ pub fn cut(item: &Item, start: Duration, end: Duration, megabytes: u32) -> Resul
     }
     let mut shape = match megabytes {
         0 => None,
-        n => Some(crate::share::shape(crate::platform::video_look(&source)?, end - start, n)?),
+        n => Some(crate::share::shape(crate::platform::video_look(&source)?, end - start, n, hevc)?),
     };
     let target = new_file(item)?;
     finish(&target, |half| {
         for _ in 0..4 {
-            crate::platform::cut_video(&source, start, end, half, shape.as_ref())?;
+            crate::platform::cut_video(&source, start, end, half, shape.as_ref(), hevc)?;
             let (Some(shape), size) = (&mut shape, size(half)?) else { return Ok(()) };
             if size <= most {
                 return Ok(());

@@ -114,7 +114,7 @@ struct App {
     preset_name: Option<String>,
     autostart: bool,
     xbox: Xbox,
-    gallery: crate::gallery_ui::Gallery,
+    gallery: Arc<Mutex<crate::gallery_ui::Gallery>>,
     visible: bool,
     /// Frames until the window is really hidden after a quiet start
     quiet: u8,
@@ -1763,7 +1763,7 @@ impl App {
                 switch(ui, &mut s.config.record_voice, tr("My microphone in videos", "Mein Mikrofon im Video"));
             });
         });
-        self.gallery.show(ui, s);
+        self.gallery.lock().unwrap_or_else(|e| e.into_inner()).show(ui, s);
     }
 
     /// Small screen for clicking the position
@@ -2269,7 +2269,8 @@ impl eframe::App for App {
         overlay::windows(ctx, &self.state, self.preview, self.overlay_of.as_deref().filter(|_| self.page == Page::Overlay));
         menu::window(ctx, &self.state, &self.controls);
         ctx.request_repaint_after(Duration::from_millis(if self.visible { 50 } else { 100 }));
-        self.gallery.rest();
+        self.gallery.lock().unwrap_or_else(|e| e.into_inner()).rest();
+        crate::viewer::window(ctx, &self.gallery, &self.state);
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
     }
@@ -2283,7 +2284,13 @@ impl eframe::App for App {
         let mut shared = lock(&state);
         let s = &mut *shared;
         #[cfg(feature = "shots")]
-        self.demo(s);
+        {
+            self.demo(s);
+            let mut gallery = self.gallery.lock().unwrap_or_else(|e| e.into_inner());
+            if gallery.open.is_some() {
+                return gallery.viewer(ui, s);
+            }
+        }
         // Mica shines through only slightly, the content always stays on solid ground
         let side = if self.glass == Some(true) { p.back.gamma_multiply(0.72) } else { p.surface };
         let mut shown = 1.0; // a page fades in when it is chosen
@@ -2464,7 +2471,7 @@ impl App {
                 })
                 .collect();
         }
-        self.gallery.demo(ctx, (number as i32 - 2 * pages as i32 - 6).clamp(0, 3) as u8);
+        self.gallery.lock().unwrap_or_else(|e| e.into_inner()).demo(ctx, (number as i32 - 2 * pages as i32 - 6).clamp(0, 3) as u8);
         self.overlay_of = (number > 2 * pages + 4).then(|| "cs2".into());
         if number > 2 * pages + 4 {
             // the long pages from top to bottom

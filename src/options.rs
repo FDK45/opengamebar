@@ -147,6 +147,11 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "While OpenGameBar records or a streaming program such as OBS is open, the overlay shows only which program has a message, not who writes or what. Screen sharing in Discord cannot be noticed.",
     ),
+    opt(
+        "clip_hevc",
+        Kind::Switch,
+        "Write new clips as H.265 instead of H.264: a better picture at the same size, but some browsers and older devices cannot play it. Ignored if the computer has no encoder for it.",
+    ),
     opt("clip_size", Kind::Whole(0, 2000), "Largest size of a new clip in MB, so that it fits into a chat; picture size and quality follow from it. 0 = best quality."),
     opt(
         "replay",

@@ -216,10 +216,41 @@ pub fn video_length(_: &std::path::Path) -> Result<std::time::Duration, String> 
 pub fn video_look(_: &std::path::Path) -> Result<crate::share::Look, String> {
     Err("not supported on this system yet".into())
 }
-pub fn video_frame(_: &std::path::Path, _: std::time::Duration, _: u32) -> Result<Vec<u8>, String> {
+pub fn video_frames(_: &std::path::Path, _: &[std::time::Duration], _: u32, _: &mut dyn FnMut(usize, Vec<u8>) -> bool) -> Result<(), String> {
     Err("not supported on this system yet".into())
 }
-pub fn cut_video(_: &std::path::Path, _: std::time::Duration, _: std::time::Duration, _: &std::path::Path, _: Option<&crate::share::Shape>) -> Result<(), String> {
+pub fn can_hevc() -> bool {
+    false
+}
+pub struct Player;
+impl Player {
+    pub fn open(_: &std::path::Path, _: impl Fn() + Send + Sync + 'static) -> Result<Player, String> {
+        Err("not supported on this system yet".into())
+    }
+    pub fn failed(&self) -> bool {
+        true
+    }
+    pub fn picture(&mut self) -> Option<eframe::egui::ColorImage> {
+        None
+    }
+    pub fn waiting(&self) -> bool {
+        false
+    }
+    pub fn length(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+    pub fn position(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+    pub fn seek(&mut self, _: std::time::Duration) {}
+    pub fn playing(&self) -> bool {
+        false
+    }
+    pub fn play(&mut self) {}
+    pub fn pause(&mut self) {}
+    pub fn volume(&mut self, _: f32) {}
+}
+pub fn cut_video(_: &std::path::Path, _: std::time::Duration, _: std::time::Duration, _: &std::path::Path, _: Option<&crate::share::Shape>, _: bool) -> Result<(), String> {
     Err("not supported on this system yet".into())
 }
 pub fn remove_tray() {}

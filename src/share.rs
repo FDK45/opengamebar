@@ -19,9 +19,14 @@ pub struct Shape {
     pub audio: u32,
 }
 
+/// H.265 needs about this much of what H.264 does for the same picture.
+fn need(hevc: bool) -> f32 {
+    if hevc { 0.65 } else { 1.0 }
+}
+
 /// The rate at which more would not be visible
-pub fn enough(look: Look) -> u32 {
-    let rate = look.width as f32 * look.height as f32 * look.fps.clamp(30.0, 120.0) * 0.16;
+pub fn enough(look: Look, hevc: bool) -> u32 {
+    let rate = look.width as f32 * look.height as f32 * look.fps.clamp(30.0, 120.0) * 0.16 * need(hevc);
     (rate as u32).clamp(1_000_000, 60_000_000)
 }
 
@@ -31,7 +36,7 @@ pub fn bytes(megabytes: u32) -> u64 {
 }
 
 /// The best picture that fits: fewer pixels look better than many blurred ones.
-pub fn shape(from: Look, length: Duration, megabytes: u32) -> Result<Shape, String> {
+pub fn shape(from: Look, length: Duration, megabytes: u32, hevc: bool) -> Result<Shape, String> {
     const BLURRED: f32 = 0.055; // bits per pixel
     // the container needs a little, and encoders do not hit the rate exactly
     let all = (bytes(megabytes) as f64 * 8.0 * 0.94 / length.as_secs_f64().max(0.5)) as u64;
@@ -52,9 +57,9 @@ pub fn shape(from: Look, length: Duration, megabytes: u32) -> Result<Shape, Stri
             steps.push(at(side.min(short), fps));
         }
     }
-    let fits = |look: &Look| video as f32 >= look.width as f32 * look.height as f32 * look.fps * BLURRED;
+    let fits = |look: &Look| video as f32 >= look.width as f32 * look.height as f32 * look.fps * BLURRED * need(hevc);
     let look = steps.iter().copied().find(fits).unwrap_or(*steps.last().unwrap());
-    Ok(Shape { look, video: video.min(enough(look)), audio })
+    Ok(Shape { look, video: video.min(enough(look, hevc)), audio })
 }
 
 /// Where a clip can go: key, name, and the page where the user uploads it with their own account.
@@ -101,7 +106,8 @@ mod tests {
     #[test]
     fn a_clip_gets_the_best_picture_that_fits() {
         let game = Look { width: 2560, height: 1440, fps: 144.0 };
-        let of = |seconds, mb| shape(game, Duration::from_secs(seconds), mb).unwrap();
+        let of = |seconds, mb| shape(game, Duration::from_secs(seconds), mb, false).unwrap();
+        assert!(shape(game, Duration::from_secs(120), 20, true).unwrap().look.height > of(120, 20).look.height, "H.265 has room for more");
         assert_eq!((of(5, 20).look.height, of(5, 20).look.fps), (1440, 60.0));
         let half_a_minute = of(30, 20).look;
         assert_eq!((half_a_minute.width, half_a_minute.height, half_a_minute.fps), (1600, 900, 60.0));
@@ -111,15 +117,15 @@ mod tests {
             assert!(u64::from(s.video + s.audio) * seconds / 8 <= bytes(mb), "{seconds} s in {mb} MB");
             assert!(s.look.width % 2 == 0 && s.look.height % 2 == 0);
         }
-        assert!(shape(game, Duration::from_secs(3600), 20).is_err());
+        assert!(shape(game, Duration::from_secs(3600), 20, false).is_err());
     }
 
     #[test]
     fn a_small_video_is_never_blown_up() {
         let small = Look { width: 640, height: 360, fps: 30.0 };
-        let s = shape(small, Duration::from_secs(4), 500).unwrap();
-        assert_eq!((s.look, s.video), (small, enough(small)));
-        let tall = shape(Look { width: 1080, height: 1920, fps: 60.0 }, Duration::from_secs(60), 20).unwrap().look;
+        let s = shape(small, Duration::from_secs(4), 500, false).unwrap();
+        assert_eq!((s.look, s.video), (small, enough(small, false)));
+        let tall = shape(Look { width: 1080, height: 1920, fps: 60.0 }, Duration::from_secs(60), 20, false).unwrap().look;
         assert!(tall.height > tall.width);
     }
 

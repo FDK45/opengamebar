@@ -610,6 +610,8 @@ pub struct Config {
     pub gallery_folders: Vec<String>,
     /// Largest size of a new clip in MB, 0 = best quality
     pub clip_size: u32,
+    /// Write new clips as H.265 if this computer can
+    pub clip_hevc: bool,
     /// The user's own voice in recordings too
     pub record_voice: bool,
     /// Keep the last seconds of the game in memory, so that they can be saved afterwards
@@ -743,6 +745,7 @@ impl Default for Config {
             dictation_apps: Vec::new(),
             gallery_folders: Vec::new(),
             clip_size: 0,
+            clip_hevc: false,
             share_with: "youtube".into(),
             record_voice: false,
             replay: false,

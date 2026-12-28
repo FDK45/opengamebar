@@ -245,7 +245,12 @@ fn without_markup(text: &str) -> String {
 }
 
 pub fn open_notification_settings() {}
-pub fn open_sound_settings() {}
+pub fn open_sound_settings() {
+    let all: [&[&str]; 4] = [&["pavucontrol", "--tab=3"], &["pavucontrol-qt", "--tab=3"], &["gnome-control-center", "sound"], &["systemsettings", "kcm_pulseaudio"]];
+    if let Some(mut child) = all.iter().find_map(|c| Command::new(c[0]).args(&c[1..]).stdin(Stdio::null()).spawn().ok()) {
+        std::thread::spawn(move || child.wait());
+    }
+}
 
 // ---------------------------------------------------------------- Audio
 
@@ -754,20 +759,42 @@ pub fn video_length(path: &std::path::Path) -> Result<Duration, String> {
     seconds.and_then(|s| Duration::try_from_secs_f64(s).ok()).ok_or_else(|| tr("This video cannot be read", "Dieses Video lässt sich nicht lesen").into())
 }
 
+pub fn video_look(path: &std::path::Path) -> Result<crate::share::Look, String> {
+    let ask = ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate", "-of", "csv=p=0"];
+    let text = run(Command::new("ffprobe").args(ask).arg(path))?;
+    let text = String::from_utf8_lossy(&text);
+    let mut parts = text.trim().split([',', '/']).filter_map(|n| n.parse::<f32>().ok());
+    let mut next = || parts.next().ok_or_else(|| tr("This video cannot be read", "Dieses Video lässt sich nicht lesen").to_string());
+    let (width, height, frames, seconds) = (next()? as u32, next()? as u32, next()?, next()?);
+    let fps = if seconds > 0.0 && frames > 0.0 { frames / seconds } else { 30.0 };
+    Ok(crate::share::Look { width, height, fps })
+}
+
 /// The picture shown at this moment, as a compressed image file
 pub fn video_frame(path: &std::path::Path, at: Duration, width: u32) -> Result<Vec<u8>, String> {
     let (at, scale) = (format!("{:.3}", at.as_secs_f64()), format!("scale='min({width},iw)':-2"));
-    let data = run(Command::new("ffmpeg").args(["-loglevel", "error", "-ss", &at, "-i"]).arg(path).args(["-frames:v", "1", "-vf", &scale, "-f", "image2pipe", "-c:v", "png", "-"]))?;
+    let data =
+        run(Command::new("ffmpeg").args(["-loglevel", "error", "-ss", &at, "-i"]).arg(path).args(["-frames:v", "1", "-vf", &scale, "-f", "image2pipe", "-c:v", "png", "-"]))?;
     if data.is_empty() { Err(tr("There is no picture at this moment", "An dieser Stelle gibt es kein Bild").into()) } else { Ok(data) }
 }
 
 /// Writes the part between `start` and `end` as a new file.
-pub fn cut_video(path: &std::path::Path, start: Duration, end: Duration, target: &std::path::Path) -> Result<(), String> {
+pub fn cut_video(path: &std::path::Path, start: Duration, end: Duration, target: &std::path::Path, shape: Option<&crate::share::Shape>) -> Result<(), String> {
     let time = |t: Duration| format!("{:.3}", t.as_secs_f64());
     let (start, length) = (time(start), time(end.saturating_sub(start)));
     let mut command = Command::new("ffmpeg");
     command.args(["-loglevel", "error", "-y", "-ss", &start, "-i"]).arg(path).args(["-t", &length]);
-    command.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]);
+    command.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"]);
+    match shape {
+        None => {
+            command.args(["-preset", "veryfast", "-crf", "18", "-b:a", "192k"]);
+        }
+        Some(s) => {
+            let picture = format!("fps={},scale={}:{}", s.look.fps, s.look.width, s.look.height);
+            let (video, buffer, audio) = (s.video.to_string(), (u64::from(s.video) * 2).to_string(), s.audio.to_string());
+            command.args(["-preset", "medium", "-vf", &picture, "-b:v", &video, "-maxrate", &video, "-bufsize", &buffer, "-b:a", &audio]);
+        }
+    }
     run(command.arg(target)).map(|_| ())
 }
 

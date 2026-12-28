@@ -29,7 +29,8 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   dictation list|add <app>|remove <app>  programs the user dictates to; voice chats are muted meanwhile
   gallery                           games with screenshots, recordings and clips, also those of Steam and other programs
   gallery list [--game <name>] [--kind <picture|video>] [--limit <n>]  the files, newest first
-  gallery clip <file> <from> <to>   cut a part out of a video from the list as a new file; seconds or mm:ss
+  gallery clip <file> <from> <to> [--size <MB>]  cut a part out of a video from the list as a new file; seconds or mm:ss
+  gallery link <file>               upload a video from the list to litterbox.catbox.moe for 3 days; anyone with the link can see it
   gallery folders list|add <path>|remove <path>  more folders to look in
   mute list                         voice chats muted while talking in game
   mute add|remove <app>             any program that uses the microphone
@@ -124,6 +125,10 @@ fn gallery(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}")
     };
     let picture = |i: &gallery::Item| i.kind == Kind::Picture;
+    let video = |config: &Config, file: &str| {
+        let mut all = gallery::all(&config.gallery_folders, None).into_iter();
+        all.find(|i| i.path == std::path::Path::new(file) && !picture(i)).ok_or("this is no video of the gallery; see `gallery list --kind video`")
+    };
     match arguments {
         [] => {
             let all = gallery::all(&config.gallery_folders, None);
@@ -153,11 +158,18 @@ fn gallery(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             });
             Ok(json!({ "total": all.len(), "files": files.collect::<Vec<_>>() }))
         }
-        ["clip", file, from, to] => {
+        ["clip", file, from, to, rest @ ..] => {
+            let size = match rest {
+                [] => config.clip_size,
+                ["--size", n] => n.parse().ok().filter(|n| *n == 0 || (2..=2000).contains(n)).ok_or("--size: use 2 to 2000 MB, or 0 for the best quality")?,
+                _ => return Err("use gallery clip <file> <from> <to> [--size <MB>]".into()),
+            };
             let (from, to) = (gallery::parse_time(from).ok_or("from: use seconds or mm:ss")?, gallery::parse_time(to).ok_or("to: use seconds or mm:ss")?);
-            let all = gallery::all(&config.gallery_folders, None);
-            let item = all.iter().find(|i| i.path == std::path::Path::new(file) && !picture(i)).ok_or("this is no video of the gallery; see `gallery list --kind video`")?;
-            gallery::cut(item, from, to).map(|new| json!({ "written": new }))
+            gallery::cut(&video(config, file)?, from, to, size).map(|new| json!({ "written": new }))
+        }
+        ["link", file] => {
+            let file = gallery::playable(&video(config, file)?)?;
+            crate::share::upload(&file).map(|link| json!({ "link": link, "days": crate::share::DAYS }))
         }
         ["folders", rest @ ..] => {
             match rest {
@@ -175,7 +187,7 @@ fn gallery(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             }
             Ok(json!({ "gallery_folders": config.gallery_folders }))
         }
-        _ => Err("use gallery, gallery list, gallery clip or gallery folders; see `help`".into()),
+        _ => Err("use gallery, gallery list, gallery clip, gallery link or gallery folders; see `help`".into()),
     }
 }
 
@@ -652,7 +664,7 @@ mod tests {
         go(&mut c, &["overlay", "place", "dota2", "general"]).unwrap();
         assert!(!c.overlay_games.contains_key("dota2"));
         go(&mut c, &["overlay", "detail", "Music", "short"]).unwrap();
-        assert!(c.overlay_items.iter().all(|i| (i.detail == Detail::Short) == (i.part == Part::Music)));
+        assert!(c.overlay_items.iter().all(|i| (i.detail == Detail::Short) == matches!(i.part, Part::Music | Part::Status)));
     }
 
     #[test]

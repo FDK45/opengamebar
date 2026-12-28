@@ -27,7 +27,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MAPVK_VK_TO_CHAR, MapVirtualKeyW};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
+use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, h, w};
 
 pub const SUPPORTED: bool = true;
 pub const TRAY: bool = true;
@@ -422,12 +422,31 @@ fn content(notification: &UserNotification, wanted: &dyn Fn(&str) -> bool) -> wi
     Ok(Some(Incoming { app, title, text: lines.collect::<Vec<_>>().join(" ") }))
 }
 
-pub fn open_notification_settings() {
-    unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-notifications"), None, None, SW_SHOWNORMAL) };
+/// Has Windows open something, on a thread of its own: it waits for answers to window messages, which
+/// the thread of our window cannot give in the middle of drawing. If that fails, `instead` is tried.
+fn open_with_shell(what: &HSTRING, arguments: &HSTRING, instead: Option<(PCWSTR, PCWSTR)>) {
+    let (what, arguments, instead) = (what.clone(), arguments.clone(), instead.map(|(p, a)| unsafe { (p.to_hstring(), a.to_hstring()) }));
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        // everything above 32 means it worked
+        let open = |what: &HSTRING, arguments: &HSTRING| ShellExecuteW(None, w!("open"), what, arguments, None, SW_SHOWNORMAL).0 as usize > 32;
+        if !open(&what, &arguments)
+            && let Some((program, arguments)) = instead
+        {
+            open(&program, &arguments);
+        }
+        CoUninitialize();
+    });
 }
 
+pub fn open_notification_settings() {
+    open_with_shell(h!("ms-settings:privacy-notifications"), h!(""), None);
+}
+
+/// The list of all output devices, where one can be made the default. The page of the Settings app
+/// only names the current one until it is unfolded.
 pub fn open_sound_settings() {
-    unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:sound"), None, None, SW_SHOWNORMAL) };
+    open_with_shell(h!("control.exe"), h!("mmsys.cpl,,0"), Some((w!("ms-settings:sound"), w!(""))));
 }
 
 // ---------------------------------------------------------------- Media
@@ -580,13 +599,13 @@ pub fn open_folder(video: bool) {
 
 /// Opens a file with the program the user chose for it
 pub fn open_file(path: &Path) {
-    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL) };
+    open_with_shell(&HSTRING::from(path), h!(""), None);
 }
 
 /// Shows a file selected in its folder
 pub fn show_in_folder(path: &Path) {
     let arguments = HSTRING::from(format!("/select,\"{}\"", path.display().to_string().replace('/', "\\")));
-    unsafe { ShellExecuteW(None, w!("open"), w!("explorer.exe"), &arguments, None, SW_SHOWNORMAL) };
+    open_with_shell(h!("explorer.exe"), &arguments, None);
 }
 
 /// Year, month, day, hour, minute, second where the user is
@@ -1089,6 +1108,20 @@ pub(super) fn capture_monitor() -> (HMONITOR, Option<RECT>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Opens a window, so only on the test machine: `cargo test --lib the_list_of_devices -- --ignored`
+    #[test]
+    #[ignore = "opens a window"]
+    fn the_list_of_devices_opens() {
+        let there = || unsafe { FindWindowW(w!("#32770"), w!("Sound")) }.is_ok();
+        assert!(!there());
+        open_sound_settings();
+        let opened = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            there()
+        });
+        assert!(opened, "no window called Sound");
+    }
 
     #[test]
     fn start_menu_entry_opens_the_program() {

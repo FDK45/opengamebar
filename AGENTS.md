@@ -34,6 +34,9 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
 | `ogb game list`, `ogb game add\|remove <process>` | Programs that count as a game |
 | `ogb connect-teamspeak` | Take over the ClientQuery key of TeamSpeak 3, to show who is talking. It is a secret: the command does not print it |
+| `ogb gallery`, `ogb gallery list [--game <name>] [--kind <picture\|video>] [--limit <n>]` | Screenshots, recordings and clips on this computer, also those of Steam and other programs |
+| `ogb gallery clip <file> <from> <to> [--size <MB>]` | Cut a part out of a video as a new file, small enough for a chat if wanted |
+| `ogb gallery link <file>` | Uploads a video to litterbox.catbox.moe for 3 days and prints the link. Anyone with it can watch, and it cannot be deleted earlier, so do this only when the user asks for this very video |
 | `ogb xbox-bar on\|off\|restore` | Windows: the Xbox Game Bar that comes with Windows. `off`: no recording, no controller button; Win+G still opens it. `restore` only acts if OpenGameBar has turned it off. Without a word it tells the state |
 | `ogb cable install\|remove` | Windows: set up or remove the virtual microphone for the noise filter. Windows asks the user for permission |
 | `ogb game report <process> <starting\|playing\|watching\|idle>` | Tell the running app what a game is doing; `starting` = alive, but the round has not begun; `watching` = out of the round, looking at the others |
@@ -77,6 +80,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
 | `dictation_apps` | `ogb dictation list`, `add`, `remove` | Programs the user dictates to. The chosen voice chats are muted while one of them listens, and it is never muted itself |
 | `gallery_folders` | `ogb gallery folders list`, `add <path>`, `remove <path>` | More folders with screenshots and videos for the gallery; one folder per game inside is recognised |
+| `clip_size` | 0 to 2000 | Largest size of a new clip in MB, 0 (default) = best quality. Picture size, frame rate and quality follow from it. Discord takes 20 MB per file without Nitro (December 2026) |
 | `game_voice` | `ogb game voice <process> <key\|general>` | Games in which the user holds another key to talk |
 | `music_player_auto` | `ogb set music_player auto` | Nobody chose the player, so it follows the one that runs |
 | `voice_gate` | on, off | Microphone in voice chats open only while the user talks |
@@ -111,7 +115,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 
 Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`.
 
-Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (small symbols while the rules turn the music down or Party Mode is on: what and why; in words with `detail short`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
+Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (one line while the rules turn the music down or Party Mode is on: what and why; only symbols with `detail icon`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
@@ -176,6 +180,7 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `src/options.rs`, `src/cli.rs` | Descriptions of all settings and the `ogb` commands |
 | `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
 | `src/gallery.rs`, `src/gallery_ui.rs` | Screenshots, recordings and clips per game: finding, cutting, the page. Files of other programs are only read |
+| `src/share.rs` | How small a clip has to be written to fit a size; uploading for a link |
 | `src/steam.rs`, `src/steam_clip.rs` | Libraries and game names of Steam; a clip of Steam as one MP4 |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
 | `src/xbox_bar.rs` | Turns the Xbox Game Bar off and on again |

@@ -1207,9 +1207,9 @@ mod tests {
         (live.music_held, live.music_reason) = (true, Some(When::Playing));
         assert_eq!(line(&live, false), "Music paused|You are playing", "some players then disappear from the mixer");
 
-        // symbols by default, and not twice while the volume is changing
+        // one line by default, and not twice while the volume is changing
         let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
-        assert!(matches!(rows(&live)[..], [Row::Icon(Icon::Pause, ..), Row::Icon(Icon::Round, ..)]));
+        assert!(matches!(&rows(&live)[..], [Row::Line(Icon::Pause, _, title, more)] if title == "Music paused" && more == "You are playing"));
         let volume = AppVolume { app: config.music_player.clone(), volume: 0.4, muted: false };
         live.music_held = false;
         (live.apps, live.music_heard) = (vec![volume.clone()], true);
@@ -1218,7 +1218,7 @@ mod tests {
         // only the game changes: that says nothing about the music
         let game = AppVolume { app: "cs2".into(), volume: 0.3, muted: false };
         live.mix_event = Some(((vec![game], "Someone is talking"), Instant::now()));
-        assert!(rows(&live).iter().any(|row| matches!(row, Row::Icon(Icon::Quieter, ..))));
+        assert!(rows(&live).iter().any(|row| matches!(row, Row::Line(Icon::Quieter, ..))));
     }
 
     #[test]

@@ -57,6 +57,8 @@ struct Track {
     scale: u64,
     /// time of the first sample in the recording
     base: Option<u64>,
+    /// the recording counts from here, because pictures are stored in another order than shown
+    zero: u64,
     samples: Vec<Sample>,
     /// where each piece lies in the new file, and how many samples it has
     chunks: Vec<(u64, u32)>,
@@ -71,7 +73,14 @@ impl Track {
         let trex = child(moov, &[b"mvex", b"trex"]).unwrap_or(&[]);
         let default = |at| number(trex, at, 4).unwrap_or(0) as u32;
         let defaults = [default(12), default(16), default(20)];
-        Some(Track { scale, defaults, init, ..Default::default() })
+        let zero = child(moov, &[b"trak", b"edts", b"elst"]).and_then(|elst| {
+            // the last entry that is no gap (-1)
+            let wide = if elst.first()? == &1 { 8 } else { 4 };
+            let gap = u64::MAX >> (64 - 8 * wide);
+            let mut times = (0..number(elst, 4, 4)?.min(16) as usize).filter_map(|i| number(elst, 8 + i * (2 * wide + 4) + wide, wide));
+            times.rfind(|t| *t != gap)
+        });
+        Some(Track { scale, defaults, zero: zero.unwrap_or(0), init, ..Default::default() })
     }
 
     /// Samples of one fragment
@@ -264,8 +273,7 @@ fn attribute<'a>(text: &'a str, element: &str, name: &str) -> Option<&'a str> {
 
 /// Folder with the pieces of a clip
 fn pieces(clip: &Path) -> Result<PathBuf, String> {
-    let mut all: Vec<PathBuf> =
-        std::fs::read_dir(clip.join("video")).map_err(|e| e.to_string())?.flatten().map(|f| f.path()).filter(|p| p.join("session.mpd").is_file()).collect();
+    let mut all: Vec<PathBuf> = std::fs::read_dir(clip.join("video")).map_err(|e| e.to_string())?.flatten().map(|f| f.path()).filter(|p| p.join("session.mpd").is_file()).collect();
     match (all.pop(), all.len()) {
         (Some(one), 0) => Ok(one),
         (None, _) => Err(crate::i18n::tr("The recording is missing", "Die Aufnahme fehlt").into()),
@@ -347,7 +355,7 @@ fn write(folder: &Path, target: &Path) -> std::io::Result<()> {
     // the last piece goes on after the clip
     let mut kept = data_at + 16;
     for track in &mut tracks {
-        let end = ((start + length - base(track)) * track.scale as f64).ceil() as u64;
+        let end = ((start + length - base(track)) * track.scale as f64).ceil() as u64 + track.zero;
         kept = kept.max(track.shorten(end));
     }
     out.seek(SeekFrom::Start(kept))?;
@@ -363,7 +371,7 @@ fn write(folder: &Path, target: &Path) -> std::io::Result<()> {
     head[next..].copy_from_slice(&(tracks.len() as u32 + 1).to_be_bytes());
     let mut moov = pack(b"mvhd", &head);
     for (i, track) in tracks.iter().enumerate() {
-        let hidden = ((start - base(track)) * track.scale as f64).round().max(0.0) as u64;
+        let hidden = ((start - base(track)) * track.scale as f64).round().max(0.0) as u64 + track.zero;
         moov.extend(track.describe(i as u32 + 1, hidden, movie).ok_or_else(broken)?);
     }
     out.write_all(&pack(b"moov", &moov))?;
@@ -394,14 +402,15 @@ mod tests {
     }
 
     /// A made-up stream with `size` bytes per sample
-    fn stream(folder: &Path, stream: u32, scale: u32, base: u64, size: u32) {
+    fn stream(folder: &Path, stream: u32, scale: u32, base: u64, size: u32, zero: u32) {
         let be = |n: u32| n.to_be_bytes();
         let stbl = pack(b"stbl", &full(b"stsd", 0, &[&be(0)]));
         let mdia = [full(b"mdhd", 0, &[&be(0), &be(0), &be(scale), &be(0), &be(0)]), pack(b"minf", &stbl)].concat();
         let tkhd = full(b"tkhd", 0, &[&be(0), &be(0), &be(1), &be(0), &be(0), &[0; 60]]);
         let mvhd = full(b"mvhd", 0, &[&be(0), &be(0), &be(1000), &be(0), &[0; 76], &be(2)]);
+        let elst = full(b"elst", 0, &[&be(2), &be(5), &be(u32::MAX), &be(0x1_0000), &be(0), &be(zero), &be(0x1_0000)]);
         let trex = full(b"trex", 0, &[&be(1), &be(1), &be(scale), &be(size), &be(0)]);
-        let moov = [mvhd, pack(b"trak", &[tkhd, pack(b"mdia", &mdia)].concat()), pack(b"mvex", &trex)].concat();
+        let moov = [mvhd, pack(b"trak", &[tkhd, pack(b"edts", &elst), pack(b"mdia", &mdia)].concat()), pack(b"mvex", &trex)].concat();
         std::fs::write(folder.join(format!("init-stream{stream}.m4s")), [pack(b"ftyp", b"iso5"), pack(b"moov", &moov)].concat()).unwrap();
         for chunk in 0..2u64 {
             let mut data = Vec::new();
@@ -422,8 +431,8 @@ mod tests {
         let folder = clip.join("video/bg_1");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("session.mpd"), r#"<MPD mediaPresentationDuration="PT2S"><Period start="PT102S"/></MPD>"#).unwrap();
-        stream(&folder, 0, 600, 100 * 600, 5);
-        stream(&folder, 1, 48000, 101 * 48000, 2);
+        stream(&folder, 0, 600, 100 * 600, 5, 40);
+        stream(&folder, 1, 48000, 101 * 48000, 2, 0);
         let target = clip.join("one.mp4");
         join(&clip, &target).unwrap();
 
@@ -432,10 +441,10 @@ mod tests {
         let moov = child(&file, &[b"moov"]).unwrap();
         assert_eq!(number(child(moov, &[b"mvhd"]).unwrap(), 16, 4), Some(2000));
         let traks: Vec<_> = boxes(moov).into_iter().filter(|(n, _)| n == b"trak").map(|(_, c)| c).collect();
-        for (i, (size, hidden, scale, count)) in [(5, 2, 600, 4), (2, 1, 48000, 3)].into_iter().enumerate() {
+        for (i, (size, hidden, _, count)) in [(5, 2 * 600 + 40, 600, 5), (2, 48000, 48000, 3)].into_iter().enumerate() {
             let part = |path: &[&[u8; 4]]| child(traks[i], path).unwrap();
             assert_eq!(number(part(&[b"tkhd"]), 12, 4), Some(i as u64 + 1));
-            assert_eq!(number(part(&[b"edts", b"elst"]), 16, 8), Some(hidden * scale), "what lies before the clip is not shown");
+            assert_eq!(number(part(&[b"edts", b"elst"]), 16, 8), Some(hidden), "what lies before the clip is not shown");
             let stbl = part(&[b"mdia", b"minf", b"stbl"]);
             assert_eq!(number(child(stbl, &[b"stsz"]).unwrap(), 8, 4), Some(count), "nothing after the end of the clip");
             assert_eq!(number(child(stbl, &[b"stss"]).unwrap(), 4, 4), Some(count.div_ceil(3)), "the first one of each piece");
@@ -449,7 +458,7 @@ mod tests {
 
         std::fs::remove_file(folder.join("chunk-stream0-00001.m4s")).unwrap();
         std::fs::rename(folder.join("chunk-stream0-00002.m4s"), folder.join("chunk-stream0-00004.m4s")).unwrap();
-        stream(&folder, 0, 600, 0, 5);
+        stream(&folder, 0, 600, 0, 5, 0);
         assert!(join(&clip, &target).is_err(), "a piece is missing in the middle");
         std::fs::write(folder.join("init-stream0.m4s"), [1; 40]).unwrap();
         assert!(join(&clip, &target).is_err());

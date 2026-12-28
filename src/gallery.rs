@@ -73,8 +73,7 @@ pub fn sources(places: &Places, own: &[String]) -> Vec<Source> {
         ("Ubisoft Connect", pictures, "Uplay", Folder),
         ("GOG Galaxy", documents, "GOG Galaxy/Screenshots", Folder),
     ];
-    let mut all: Vec<Source> =
-        known.iter().filter_map(|(name, base, below, naming)| Some(Source { name, folder: base.as_ref()?.join(below), naming: *naming })).collect();
+    let mut all: Vec<Source> = known.iter().filter_map(|(name, base, below, naming)| Some(Source { name, folder: base.as_ref()?.join(below), naming: *naming })).collect();
     if cfg!(windows) {
         all.push(Source { name: "Medal", folder: "C:/Medal".into(), naming: Folder });
     }
@@ -310,12 +309,35 @@ fn new_file(item: &Item) -> Result<PathBuf, String> {
     free.ok_or_else(|| "no name".into())
 }
 
-/// Writes a part as a new file into our folder. The original stays as it is.
-pub fn cut(item: &Item, start: Duration, end: Duration) -> Result<PathBuf, String> {
+/// Writes a part as a new file into our folder, with at most this many MB (0 = best quality).
+/// The original stays as it is.
+pub fn cut(item: &Item, start: Duration, end: Duration, megabytes: u32) -> Result<PathBuf, String> {
     let source = playable(item)?;
-    let (start, end) = part(start, end, crate::platform::video_length(&source)?)?;
+    let length = crate::platform::video_length(&source)?;
+    let (start, end) = part(start, end, length)?;
+    let most = if megabytes == 0 { u64::MAX } else { crate::share::bytes(megabytes) };
+    let size = |file: &Path| std::fs::metadata(file).map(|m| m.len()).map_err(|e| e.to_string());
+    let mp4 = source.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+    if mp4 && start.is_zero() && end == length && size(&source)? <= most {
+        return save_copy(item); // nothing to do, and copying loses nothing
+    }
+    let mut shape = match megabytes {
+        0 => None,
+        n => Some(crate::share::shape(crate::platform::video_look(&source)?, end - start, n)?),
+    };
     let target = new_file(item)?;
-    finish(&target, |half| crate::platform::cut_video(&source, start, end, half))?;
+    finish(&target, |half| {
+        for _ in 0..4 {
+            crate::platform::cut_video(&source, start, end, half, shape.as_ref())?;
+            let (Some(shape), size) = (&mut shape, size(half)?) else { return Ok(()) };
+            if size <= most {
+                return Ok(());
+            }
+            // the encoder took more than it was given
+            shape.video = (f64::from(shape.video) * (most as f64 / size as f64) * 0.93) as u32;
+        }
+        Err(crate::i18n::tr("Too long for this size. Choose a larger one or a shorter part", "Zu lang für diese Größe. Wähle eine größere oder einen kürzeren Teil").into())
+    })?;
     Ok(target)
 }
 

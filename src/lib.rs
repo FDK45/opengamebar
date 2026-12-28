@@ -22,6 +22,7 @@ pub mod overlay;
 pub mod platform;
 pub mod rules;
 pub mod scene;
+pub mod share;
 pub mod steam;
 pub mod steam_clip;
 pub mod teamspeak;

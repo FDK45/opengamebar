@@ -80,9 +80,7 @@ impl Names {
 /// `clip.pb` holds a title like "Name of the game - 2026-01-01 22:34:17".
 pub fn title_in_clip(data: &[u8]) -> Option<String> {
     let is_date = |at: usize| {
-        data.get(at..at + 22).is_some_and(|d| {
-            d.iter().zip(b" - 0000-00-00 00:00:00").all(|(c, pattern)| if *pattern == b'0' { c.is_ascii_digit() } else { c == pattern })
-        })
+        data.get(at..at + 22).is_some_and(|d| d.iter().zip(b" - 0000-00-00 00:00:00").all(|(c, pattern)| if *pattern == b'0' { c.is_ascii_digit() } else { c == pattern }))
     };
     let end = (0..data.len()).find(|&i| is_date(i))?;
     // in front of the text stands its length in one byte
@@ -110,7 +108,11 @@ mod tests {
             std::fs::create_dir_all(f.join("steamapps")).unwrap();
         }
         let path = |p: &Path| p.display().to_string().replace('\\', "\\\\");
-        std::fs::write(steam.join("steamapps/libraryfolders.vdf"), format!("\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}", path(&steam), path(&other))).unwrap();
+        std::fs::write(
+            steam.join("steamapps/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}", path(&steam), path(&other)),
+        )
+        .unwrap();
         let manifest = |id: u32, name: &str, folder: &str| {
             let text = format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{id}\"\n\t\"name\"\t\t\"{name}\"\n\t\"installdir\"\t\t\"{folder}\"\n}}");
             std::fs::write(other.join(format!("steamapps/appmanifest_{id}.acf")), text).unwrap();

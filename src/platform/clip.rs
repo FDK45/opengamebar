@@ -36,6 +36,17 @@ pub fn video_length(path: &Path) -> std::result::Result<Duration, String> {
     open(path).and_then(|(_, clip)| length(&clip)).map_err(plain)
 }
 
+fn look(video: &windows::Media::MediaProperties::VideoEncodingProperties) -> Result<crate::share::Look> {
+    let rate = video.FrameRate()?;
+    let fps = rate.Numerator()? as f32 / rate.Denominator()?.max(1) as f32;
+    let fps = if (5.0..=240.0).contains(&fps) { fps } else { 30.0 };
+    Ok(crate::share::Look { width: video.Width()? & !1, height: video.Height()? & !1, fps })
+}
+
+pub fn video_look(path: &Path) -> std::result::Result<crate::share::Look, String> {
+    open(path).and_then(|(_, clip)| look(&clip.GetVideoEncodingProperties()?)).map_err(plain)
+}
+
 /// The picture shown at this moment, as a compressed image file
 pub fn video_frame(path: &Path, at: Duration, width: u32) -> std::result::Result<Vec<u8>, String> {
     let frame = || {
@@ -56,7 +67,7 @@ pub fn video_frame(path: &Path, at: Duration, width: u32) -> std::result::Result
 }
 
 /// Writes the part between `start` and `end` as a new file.
-pub fn cut_video(path: &Path, start: Duration, end: Duration, target: &Path) -> std::result::Result<(), String> {
+pub fn cut_video(path: &Path, start: Duration, end: Duration, target: &Path, shape: Option<&crate::share::Shape>) -> std::result::Result<(), String> {
     let cut = || {
         let (file, clip) = open(path)?;
         let rest = length(&clip)?.saturating_sub(end);
@@ -68,17 +79,19 @@ pub fn cut_video(path: &Path, start: Duration, end: Duration, target: &Path) -> 
         let source = MediaEncodingProfile::CreateFromFileAsync(&file)?.join()?;
         let profile = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD1080p)?;
         if let (Ok(from), Ok(to)) = (source.Video(), profile.Video()) {
-            let (width, height) = (from.Width()? & !1, from.Height()? & !1);
-            to.SetWidth(width)?;
-            to.SetHeight(height)?;
-            let rate = (from.FrameRate()?.Numerator()?, from.FrameRate()?.Denominator()?);
-            let fps = if rate.1 > 0 { rate.0 as f32 / rate.1 as f32 } else { 0.0 };
-            if (5.0..=240.0).contains(&fps) {
+            let same = look(&from)?;
+            let new = shape.map_or(same, |s| s.look);
+            to.SetWidth(new.width)?;
+            to.SetHeight(new.height)?;
+            let rate = if new.fps == same.fps { (from.FrameRate()?.Numerator()?, from.FrameRate()?.Denominator()?) } else { ((new.fps * 1000.0) as u32, 1000) };
+            if rate.0 > 0 && rate.1 > 0 {
                 to.FrameRate()?.SetNumerator(rate.0)?;
                 to.FrameRate()?.SetDenominator(rate.1)?;
             }
-            let enough = (width as f32 * height as f32 * fps.clamp(30.0, 120.0) * 0.16) as u32;
-            to.SetBitrate(enough.clamp(4_000_000, 60_000_000))?;
+            to.SetBitrate(shape.map_or(crate::share::enough(same).max(4_000_000), |s| s.video))?;
+        }
+        if let (Some(shape), Ok(audio)) = (shape, profile.Audio()) {
+            audio.SetBitrate(shape.audio)?;
         }
         let folder = StorageFolder::GetFolderFromPathAsync(&windows_path(target.parent().unwrap_or(target)))?.join()?;
         let name = HSTRING::from(target.file_name().unwrap_or_default());

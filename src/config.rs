@@ -463,8 +463,8 @@ impl Part {
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
             Part::Messages => tr("From the messengers you choose below", "Von den Messengern, die du unten auswählst"),
             Part::Status => tr(
-                "Small symbols: whether the music is turned down right now, why, and whether Party Mode is on. Always: also when it is normal",
-                "Kleine Symbole: ob die Musik gerade leiser ist, warum, und ob der Party-Modus an ist. Immer: auch wenn sie normal läuft",
+                "Whether the music is turned down right now, why, and whether Party Mode is on. Always: also when it is normal",
+                "Ob die Musik gerade leiser ist, warum, und ob der Party-Modus an ist. Immer: auch wenn sie normal läuft",
             ),
         }
     }
@@ -599,6 +599,8 @@ pub struct Config {
     pub dictation_apps: Vec<String>,
     /// More folders with screenshots and videos for the gallery
     pub gallery_folders: Vec<String>,
+    /// Largest size of a new clip in MB, 0 = best quality
+    pub clip_size: u32,
     /// The microphone is only open in voice chat while you are talking
     pub voice_gate: bool,
     /// Noise filter for the microphone via a virtual microphone
@@ -659,7 +661,7 @@ impl Default for Config {
         // The volume wheel needs a keyboard hook. It should not run without being asked for.
         let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
-            version: 4,
+            version: 5,
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
@@ -703,6 +705,7 @@ impl Default for Config {
             mute_except: Vec::new(),
             dictation_apps: Vec::new(),
             gallery_folders: Vec::new(),
+            clip_size: 0,
             voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
@@ -722,8 +725,8 @@ impl Default for Config {
             overlay_items: Part::ALL
                 .map(|part| Item {
                     part,
-                    // it stays on screen for a whole round, so it is small
-                    detail: if part == Part::Status { Detail::Icon } else { Detail::Full },
+                    // it stays on screen for a whole round, so it is one line
+                    detail: if part == Part::Status { Detail::Short } else { Detail::Full },
                     show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events },
                 })
                 .into(),
@@ -814,7 +817,11 @@ impl Config {
             let before = Binding::new(ALT, 0x47, Action::Panel, "", 5, false);
             config.bindings.iter_mut().filter(|b| **b == before).for_each(|b| b.action = Action::Menu);
         }
-        config.version = 4;
+        if config.version < 5 {
+            // bare symbols turned out to be hard to read
+            config.overlay_items.iter_mut().filter(|i| i.part == Part::Status && i.detail == Detail::Icon).for_each(|i| i.detail = Detail::Short);
+        }
+        config.version = 5;
         Some(config)
     }
 
@@ -868,6 +875,7 @@ impl Config {
         // a whole drive would take forever
         self.gallery_folders.retain(|f| std::path::Path::new(f).is_absolute() && std::path::Path::new(f).parent().is_some());
         self.gallery_folders.sort();
+        self.clip_size = if self.clip_size == 0 { 0 } else { self.clip_size.clamp(2, 2000) };
         self.gallery_folders.dedup();
         self.dictation_apps.sort();
         self.dictation_apps.dedup();
@@ -1354,7 +1362,18 @@ mod tests {
         assert_eq!(config.clone().over(None), config);
         let cs2 = config.over(Some("cs2"));
         assert_eq!((cs2.overlay_anchor, cs2.overlay_margin, cs2.overlay_scale), (2, 10.0, 0.9));
-        assert!(cs2.overlay_items.iter().all(|i| i.detail == if i.part == Part::Status { Detail::Icon } else { Detail::Short }));
+        assert!(cs2.overlay_items.iter().all(|i| i.detail == Detail::Short));
+        // whoever wants only symbols keeps them over games too
+        let status = |c: &Config| c.overlay_items.iter().find(|i| i.part == Part::Status).unwrap().detail;
+        let mut symbols = Config::default();
+        symbols.overlay_items.iter_mut().filter(|i| i.part == Part::Status).for_each(|i| i.detail = Detail::Icon);
+        assert_eq!(status(&symbols.clone().over(Some("cs2"))), Detail::Icon);
+        let saved = |version: u32| {
+            let mut saved = serde_json::to_value(&symbols).unwrap();
+            saved["version"] = version.into();
+            status(&Config::from_json(&saved.to_string()).unwrap())
+        };
+        assert_eq!((saved(4), saved(5)), (Detail::Short, Detail::Icon), "until 0.10.0 they were the default");
         // a place chosen before games had their own stays, over CS2 too
         assert!(Config::from_json(r#"{"overlay_anchor": 3}"#).unwrap().overlay_games.is_empty());
         assert!(!Config::from_json("{}").unwrap().overlay_games.is_empty());

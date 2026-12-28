@@ -110,6 +110,19 @@ pub fn fetch(url: &str, file: &Path) -> Result<(), String> {
     output(tool("curl").args(["-fsSL", "--proto", "=https", "--max-time", "120", "-o"]).arg(file).arg(url)).map(|_| ()).ok_or(tr("download failed", "Laden fehlgeschlagen").into())
 }
 
+/// Sends a form, `@"name"` being a file in `folder`, and returns the answer.
+pub fn send(url: &str, form: &[String], folder: Option<&Path>) -> Option<String> {
+    let mut curl = tool("curl");
+    curl.args(["-fsS", "--connect-timeout", "20", "--max-time", "3600"]);
+    for field in form {
+        curl.arg("-F").arg(field);
+    }
+    if let Some(folder) = folder {
+        curl.current_dir(folder);
+    }
+    output(curl.arg(url))
+}
+
 pub fn unpack(file: &Path, folder: &Path) -> Result<(), String> {
     output(tool("tar").arg("-xf").arg(file).arg("-C").arg(folder)).map(|_| ()).ok_or(tr("could not unpack", "Entpacken fehlgeschlagen").into())
 }

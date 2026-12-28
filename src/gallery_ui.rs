@@ -4,6 +4,7 @@ use crate::engine::Shared;
 use crate::gallery::{self, Item, Kind, SHORTEST, show_time};
 use crate::i18n::tr;
 use crate::platform;
+use crate::share::{self, Look};
 use crate::widgets::*;
 use eframe::egui::{self, Align, Align2, Color32, ColorImage, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use std::collections::{HashMap, HashSet};
@@ -17,22 +18,35 @@ enum Job {
     Picture(PathBuf),
     Length(Item),
     Frame(Item, usize, Duration),
-    Cut(Item, Duration, Duration),
+    /// With at most this many MB, 0 = best quality
+    Cut(Item, [Duration; 2], u32, After),
+    CopyNew(PathBuf),
     Open(Item),
     SaveCopy(Item),
     CopyPicture(PathBuf),
     CopyFile(Item),
 }
 
+/// What happens with a new clip
+#[derive(Clone, Copy, PartialEq)]
+enum After {
+    Nothing,
+    Copy,
+    Link,
+}
+
 enum Done {
     Items(Vec<Item>),
     Thumb(PathBuf, Option<ColorImage>),
     Picture(PathBuf, Option<ColorImage>),
-    Length(PathBuf, Result<Duration, String>),
+    Length(PathBuf, Result<(Duration, Look), String>),
     Frame(PathBuf, usize, Duration, Option<ColorImage>),
     /// Something took a moment and is over
     Said(String),
     Written(String),
+    /// To be copied, a new file or a link
+    Copy(PathBuf),
+    Link(String),
 }
 
 /// Tiles that still need a picture, in the order they are shown
@@ -50,11 +64,19 @@ struct Cut {
     shown: [Option<(Duration, Option<TextureHandle>)>; 2],
     asked: [Option<Duration>; 2],
     text: [Option<String>; 2],
+    /// the user is told where the clip goes before it is sent
+    ask: bool,
+}
+
+impl Cut {
+    fn new() -> Cut {
+        Cut { range: [Duration::ZERO; 2], shown: [None, None], asked: [None; 2], text: [None, None], ask: false }
+    }
 }
 
 struct Viewer {
     item: Item,
-    length: Option<Result<Duration, String>>,
+    length: Option<Result<(Duration, Look), String>>,
     cut: Option<Cut>,
 }
 
@@ -138,14 +160,24 @@ fn work(job: Job, clipboard: &mut Option<arboard::Clipboard>) -> Done {
             Done::Picture(path, picture)
         }
         Job::Length(item) => {
-            let length = gallery::playable(&item).and_then(|p| platform::video_length(&p));
+            let length = gallery::playable(&item).and_then(|p| Ok((platform::video_length(&p)?, platform::video_look(&p)?)));
             Done::Length(item.path, length)
         }
         Job::Frame(item, side, at) => {
             let picture = frame(&item, at);
             Done::Frame(item.path, side, at, picture)
         }
-        Job::Cut(item, start, end) => written(gallery::cut(&item, start, end)),
+        Job::Cut(item, [start, end], size, after) => match (gallery::cut(&item, start, end, size), after) {
+            (Ok(new), After::Copy) => Done::Copy(new),
+            (Ok(new), After::Link) => match share::upload(&new) {
+                Ok(link) => Done::Link(link),
+                Err(e) => Done::Written(format!("{e}. {}: {}", tr("Clip saved", "Clip gespeichert"), new.display())),
+            },
+            (result, _) => written(result),
+        },
+        Job::CopyNew(path) => {
+            copy(&mut |c| c.set().file_list(&[&path]).map_err(|e| e.to_string()), tr("Clip saved and copied, ready to paste", "Clip gespeichert und kopiert, bereit zum Einfügen"))
+        }
         Job::SaveCopy(item) => written(gallery::save_copy(&item)),
         Job::Open(item) => match gallery::playable(&item) {
             Ok(path) => {
@@ -293,6 +325,16 @@ impl Gallery {
                         s.toast(text);
                     }
                 }
+                Done::Copy(path) => {
+                    self.send(Job::CopyNew(path)); // still busy until that is done
+                    again = true;
+                }
+                Done::Link(link) => {
+                    self.busy = self.busy.saturating_sub(1);
+                    s.toast(format!("{}: {link}", tr("Link copied, it works for 3 days", "Link kopiert, er gilt 3 Tage")));
+                    ctx.copy_text(link);
+                    again = true;
+                }
                 Done::Written(text) => {
                     self.busy = self.busy.saturating_sub(1);
                     s.toast(text);
@@ -355,7 +397,11 @@ impl Gallery {
         self.open = (viewer > 0).then(|| {
             let half = |i: usize| Some((Duration::from_secs(4 + 9 * i as u64), Some(ctx.load_texture("demo", paint(3 + i), TextureOptions::LINEAR))));
             let range = [Duration::from_secs(4), Duration::from_secs(13)];
-            Viewer { item: item(3), length: Some(Ok(Duration::from_secs(31))), cut: (viewer > 1).then(|| Cut { range, shown: [half(0), half(1)], asked: [None; 2], text: [None, None] }) }
+            Viewer {
+                item: item(3),
+                length: Some(Ok((Duration::from_secs(31), Look { width: 2560, height: 1440, fps: 60.0 }))),
+                cut: (viewer > 1).then(|| Cut { range, shown: [half(0), half(1)], ..Cut::new() }),
+            }
         });
     }
 
@@ -403,7 +449,13 @@ impl Gallery {
         });
         if shown.is_empty() {
             ui.add_space(18.0);
-            hint(ui, tr("Nothing here yet. Screenshots and recordings appear here, also those of Steam and other programs.", "Noch nichts da. Hier erscheinen Screenshots und Aufnahmen, auch die von Steam und anderen Programmen."));
+            hint(
+                ui,
+                tr(
+                    "Nothing here yet. Screenshots and recordings appear here, also those of Steam and other programs.",
+                    "Noch nichts da. Hier erscheinen Screenshots und Aufnahmen, auch die von Steam und anderen Programmen.",
+                ),
+            );
         }
         let clicked = self.grid(ui, &shown);
         if let Some((i, twice)) = clicked {
@@ -416,7 +468,7 @@ impl Gallery {
             }
         }
         self.places(ui, s, &items);
-        self.viewer(&ctx, &shown);
+        self.viewer(&ctx, &shown, &mut s.config.clip_size);
         drop(shown);
         self.items = Some(items);
     }
@@ -578,7 +630,13 @@ impl Gallery {
                     }
                 }
             });
-            hint(ui, tr("For other programs that save screenshots or videos. OpenGameBar only reads there.", "Für andere Programme, die Bilder oder Videos speichern. OpenGameBar liest dort nur."));
+            hint(
+                ui,
+                tr(
+                    "For other programs that save screenshots or videos. OpenGameBar only reads there.",
+                    "Für andere Programme, die Bilder oder Videos speichern. OpenGameBar liest dort nur.",
+                ),
+            );
             if changed {
                 self.scan(s);
             }
@@ -603,7 +661,7 @@ impl Gallery {
         }
     }
 
-    fn viewer(&mut self, ctx: &egui::Context, shown: &[&Item]) {
+    fn viewer(&mut self, ctx: &egui::Context, shown: &[&Item], size: &mut u32) {
         let Some(mut open) = self.open.take() else { return };
         let screen = ctx.content_rect();
         let width = (screen.width() - 90.0).clamp(420.0, 1000.0);
@@ -626,7 +684,7 @@ impl Gallery {
                 });
             });
             if open.cut.is_some() {
-                self.cutting(ui, &mut open, width);
+                self.cutting(ui, &mut open, width, size);
                 return;
             }
             let small = self.small.get(&open.item.path).and_then(|(t, _)| t.as_ref());
@@ -657,8 +715,8 @@ impl Gallery {
                 if primary(ui, if video { tr("Play", "Abspielen") } else { tr("Open", "Öffnen") }).clicked() {
                     self.act(Job::Open(open.item.clone()));
                 }
-                if video && ui.button(tr("Cut", "Zuschneiden")).clicked() {
-                    open.cut = Some(Cut { range: [Duration::ZERO; 2], shown: [None, None], asked: [None; 2], text: [None, None] });
+                if video && ui.button(tr("Cut and share", "Zuschneiden und teilen")).clicked() {
+                    open.cut = Some(Cut::new());
                     self.send(Job::Length(open.item.clone()));
                 }
                 if ui.button(tr("Copy", "Kopieren")).clicked() {
@@ -715,10 +773,10 @@ impl Gallery {
         }
     }
 
-    fn cutting(&mut self, ui: &mut Ui, open: &mut Viewer, width: f32) {
+    fn cutting(&mut self, ui: &mut Ui, open: &mut Viewer, width: f32, size: &mut u32) {
         let p = colors(ui);
         let back = |ui: &mut Ui| ui.button(tr("Back", "Zurück")).clicked();
-        let length = match &open.length {
+        let (length, look) = match &open.length {
             None => {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -741,7 +799,7 @@ impl Gallery {
                 });
                 return;
             }
-            Some(Ok(length)) => *length,
+            Some(Ok(found)) => *found,
         };
         let Some(cut) = &mut open.cut else { return };
         if cut.range[1].is_zero() {
@@ -789,15 +847,61 @@ impl Gallery {
             }
         }
         let [start, end] = cut.range;
-        let mut leave = false;
+        let shape = (*size > 0).then(|| share::shape(look, end - start, *size));
         ui.horizontal(|ui| {
-            if primary(ui, tr("Save clip", "Clip speichern")).clicked() {
-                self.act(Job::Cut(open.item.clone(), start, end));
-                leave = true;
+            ui.label(tr("Size", "Größe"));
+            choice(ui, size, &[(0, tr("Best quality", "Beste Qualität")), (10, "10 MB"), (20, "20 MB"), (50, "50 MB")]);
+            if *size > 0 {
+                let own = ui.add(egui::DragValue::new(size).range(2..=2000).suffix(" MB"));
+                own.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Size", "Größe")));
             }
-            leave |= back(ui);
-            hint(ui, &format!("{} {}. {}", tr("Length", "Länge"), show_time(end - start), tr("The original stays as it is", "Das Original bleibt, wie es ist")));
+            match &shape {
+                None => {}
+                Some(Ok(s)) => hint(ui, &format!("{} × {}, {:.0} fps", s.look.width, s.look.height, s.look.fps)),
+                Some(Err(e)) => drop(ui.label(RichText::new(e).small().color(p.warning))),
+            }
         });
+        let possible = !matches!(shape, Some(Err(_)));
+        let (mut leave, mut save) = (false, None);
+        if cut.ask {
+            hint(
+                ui,
+                tr(
+                    "The clip goes to litterbox.catbox.moe, a free service that is not part of OpenGameBar. Anyone with the link can watch it. It is deleted there after 3 days, and you cannot delete it earlier.",
+                    "Der Clip geht an litterbox.catbox.moe, einen kostenlosen Dienst, der nicht zu OpenGameBar gehört. Jeder mit dem Link kann ihn ansehen. Dort wird er nach 3 Tagen gelöscht, früher löschen kannst du ihn nicht.",
+                ),
+            );
+            ui.horizontal(|ui| {
+                if ui.add_enabled_ui(possible, |ui| primary(ui, tr("Upload and copy link", "Hochladen und Link kopieren"))).inner.clicked() {
+                    save = Some(After::Link);
+                }
+                if ui.button(tr("Cancel", "Abbrechen")).clicked() {
+                    cut.ask = false;
+                }
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(possible, |ui| {
+                    if primary(ui, tr("Save clip", "Clip speichern")).clicked() {
+                        save = Some(After::Nothing);
+                    }
+                    if ui
+                        .button(tr("Save and copy", "Speichern und kopieren"))
+                        .on_hover_text(tr("Then paste it into any chat", "Danach in einen beliebigen Chat einfügen"))
+                        .clicked()
+                    {
+                        save = Some(After::Copy);
+                    }
+                    cut.ask = ui.button(tr("Create a link", "Link erstellen")).clicked();
+                });
+                leave |= back(ui);
+                hint(ui, &format!("{} {}. {}", tr("Length", "Länge"), show_time(end - start), tr("The original stays as it is", "Das Original bleibt, wie es ist")));
+            });
+        }
+        if let Some(after) = save {
+            self.act(Job::Cut(open.item.clone(), [start, end], *size, after));
+            leave = true;
+        }
         if leave {
             open.cut = None;
         }
@@ -845,7 +949,7 @@ mod tests {
     #[test]
     fn the_ends_of_a_clip_never_cross() {
         let s = Duration::from_secs;
-        let mut cut = Cut { range: [s(2), s(8)], shown: [None, None], asked: [None; 2], text: [None, None] };
+        let mut cut = Cut { range: [s(2), s(8)], ..Cut::new() };
         set(&mut cut, 0, s(9), s(10));
         assert_eq!(cut.range, [s(8) - SHORTEST, s(8)]);
         set(&mut cut, 1, s(1), s(10));

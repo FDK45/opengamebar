@@ -182,10 +182,13 @@ pub fn thumbnail(_: &std::path::Path, _: u32, _: u32) -> Option<(usize, usize, V
 pub fn video_length(_: &std::path::Path) -> Result<std::time::Duration, String> {
     Err("not supported on this system yet".into())
 }
+pub fn video_look(_: &std::path::Path) -> Result<crate::share::Look, String> {
+    Err("not supported on this system yet".into())
+}
 pub fn video_frame(_: &std::path::Path, _: std::time::Duration, _: u32) -> Result<Vec<u8>, String> {
     Err("not supported on this system yet".into())
 }
-pub fn cut_video(_: &std::path::Path, _: std::time::Duration, _: std::time::Duration, _: &std::path::Path) -> Result<(), String> {
+pub fn cut_video(_: &std::path::Path, _: std::time::Duration, _: std::time::Duration, _: &std::path::Path, _: Option<&crate::share::Shape>) -> Result<(), String> {
     Err("not supported on this system yet".into())
 }
 pub fn remove_tray() {}

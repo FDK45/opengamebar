@@ -337,6 +337,20 @@ NEW=$(written "$CLIP" 0 0:03); check "a part of a Steam clip" 3.0 seconds "$NEW"
 ALL=$TMPDIR/opengamebar-clips/clip_44_20260101_200000.mp4; check "the whole clip is as long as Steam says" 5.0 seconds "$ALL"
 check "every picture and sound in it can be decoded" "" ffmpeg -v error -i "$ALL" -f null -
 check "it begins where Steam says" same sh -c "ffmpeg -v error -i '$ALL' -frames:v 1 '$T/a.png'; ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -ss 1.5 -frames:v 1 '$T/b.png'; ffmpeg -i '$T/a.png' -i '$T/b.png' -lavfi ssim -f null - 2>&1 | grep -oE 'All:[0-9.]+' | awk -F: '{print (\$2 > 0.95) ? \"same\" : \"other \" \$2}'"
+SMALL=$(ogb gallery clip "$HOME/Videos/OpenGameBar/Some Game/a.mp4" 0 5 --size 2 | python3 -c "import json,sys; print(json.load(sys.stdin)['written'])")
+check "a clip for a chat is small enough" ok sh -c "[ \$(stat -c %s '$SMALL') -le 2000000 ] && echo ok"; check "and as long as wanted" 5.0 seconds "$SMALL"
+# never the real service: a server on this computer that keeps what it gets
+python3 -c "
+import http.server
+class Service(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        open('$T/sent','wb').write(self.rfile.read(int(self.headers['Content-Length'])))
+        self.send_response(200); self.end_headers(); self.wfile.write(b'https://litter.catbox.moe/abc123.mp4')
+    def log_message(self, *a): pass
+http.server.HTTPServer(('127.0.0.1', $((3840 + NUMBER))), Service).handle_request()" & sleep 0.5
+LINK=$(OPENGAMEBAR_UPLOAD=http://127.0.0.1:$((3840 + NUMBER))/ ogb gallery link "$SMALL" | python3 -c "import json,sys; print(json.load(sys.stdin)['link'])")
+check "a link for friends" https://litter.catbox.moe/abc123.mp4 echo "$LINK"
+check "the whole clip was sent, without its name" "True False" python3 -c "d=open('$T/sent','rb').read(); print(open('$SMALL','rb').read() in d, b' clip.mp4' in d)"
 check "a file outside is refused" 1 sh -c "'$BIN/ogb' gallery clip /etc/passwd 0 1 2>/dev/null; echo \$?"
 check "nothing half done is left" 0 sh -c "find '$T' -name '*.part.*' | wc -l"; check "Steam's files are untouched" "$BEFORE" state
 xdotool search --name '^OpenGameBar$' >/dev/null 2>&1; sleep 0.2

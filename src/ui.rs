@@ -1009,11 +1009,19 @@ impl App {
             if s.live.output.as_deref().is_some_and(crate::filter::swallows_sound) {
                 line(ui);
                 let text = tr("Your sound goes into the virtual device, so you hear nothing", "Dein Ton läuft ins virtuelle Gerät, darum hörst du nichts");
-                row(ui, text, tr("Choose your headset or speakers in Windows", "Wähle in Windows dein Headset oder deine Lautsprecher"), |ui| {
-                    if ui.button(tr("Sound settings", "Sound-Einstellungen")).clicked() {
-                        platform::open_sound_settings();
-                    }
-                });
+                row(
+                    ui,
+                    text,
+                    tr(
+                        "Pick your headset or speakers in the list and click “Set Default”",
+                        "Wähle in der Liste dein Headset oder deine Lautsprecher und klicke auf „Als Standard“",
+                    ),
+                    |ui| {
+                        if ui.button(tr("Show devices", "Geräte zeigen")).clicked() {
+                            platform::open_sound_settings();
+                        }
+                    },
+                );
             }
             if s.config.cable_by_us && !matches!(s.live.cable, Cable::Working | Cable::Restart) && s.live.filter != Status::NeedsCable {
                 line(ui);

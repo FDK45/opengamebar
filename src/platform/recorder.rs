@@ -364,20 +364,29 @@ mod tests {
     #[test]
     #[ignore = "records the screen"]
     fn a_recording_has_picture_sound_and_voice() {
-        let device = cpal::default_host().default_output_device().unwrap();
-        let config = device.default_output_config().unwrap().config();
-        let (channels, rate, mut at) = (config.channels as usize, config.sample_rate as f32, 0.0_f32);
-        let tone = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-            for frame in data.chunks_mut(channels) {
-                at = (at + 440.0 / rate).fract();
-                frame.fill(0.2 * (at * std::f32::consts::TAU).sin());
-            }
-        };
-        let stream = device.build_output_stream(config, tone, |_| {}, None).unwrap();
-        stream.play().unwrap();
-        let recorder = Recorder::start(Some("Test"), Some(Voice { microphone: String::new(), cleaned: true })).unwrap();
+        // one tone for what everyone hears, one for the virtual cable, which returns it as the microphone
+        let host = cpal::default_host();
+        let cable = host.output_devices().unwrap().find(|d| crate::filter::is_cable(d.description().unwrap().name())).expect("no virtual cable");
+        let tones = [host.default_output_device().unwrap(), cable].map(|device| {
+            let config = device.default_output_config().unwrap().config();
+            println!("a tone for {} at {} Hz", device.description().unwrap(), config.sample_rate);
+            let (channels, rate, mut at) = (config.channels as usize, config.sample_rate as f32, 0.0_f32);
+            let tone = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                for frame in data.chunks_mut(channels) {
+                    at = (at + 440.0 / rate).fract();
+                    frame.fill(0.2 * (at * std::f32::consts::TAU).sin());
+                }
+            };
+            let stream = device.build_output_stream(config, tone, |e| println!("{e}"), None).unwrap();
+            stream.play().unwrap();
+            stream
+        });
+        let voice = Voice { microphone: String::new(), cleaned: true };
+        drop(listen_to_voice(&voice, 48_000, Arc::default()).expect("the microphone opens"));
+        let recorder = Recorder::start(Some("Test"), Some(voice)).unwrap();
         std::thread::sleep(Duration::from_secs(4));
         assert_eq!(recorder.heard(), (true, true));
+        drop(tones);
         let path = recorder.stop().unwrap();
         let look = crate::platform::video_look(&path).unwrap();
         assert!(look.width > 0 && look.fps > 1.0, "{look:?}");

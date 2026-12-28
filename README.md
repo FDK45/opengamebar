@@ -36,13 +36,15 @@ The mixer shows how loud each program is and which rule is changing it. If you m
 
 ### Quick menu
 
-<kbd>Alt</kbd>+<kbd>G</kbd> opens it over the game: skip or pause the song, change volumes, switch features on and off, take a screenshot or start a recording. You can put it on another key.
+<kbd>Alt</kbd>+<kbd>G</kbd> opens it over the game: skip or pause the song, change volumes, switch features on and off, take a screenshot, start a recording or save the last seconds. You can put it on another key.
 
 ![The quick menu over a game](docs/menu.png)
 
 ### Screenshots, recordings and clips
 
 Recordings contain everything you hear, and your own microphone if you want it there. On Windows OpenGameBar tells you early if a recording is silent. Before the disk is full, it ends the recording properly.
+
+Did something great happen while nothing was recording? Switch on *Last seconds*, and <kbd>Ctrl</kbd>+<kbd>F8</kbd> saves it afterwards: the last 15 seconds to 5 minutes of the game, 30 seconds unless you choose otherwise. Until you press the key, they are only in memory, and on the desktop nothing is kept. This is off by default, because it records all the time while you play.
 
 One page shows them all, sorted by game: those of OpenGameBar and those that Steam, the Xbox Game Bar and other programs saved on the same computer. You can look at pictures, play videos, copy both for a chat, and cut a part out of a video as a new clip. Clips from Steam's own recorder work too and can be saved as an ordinary MP4. The original files are never changed.
 

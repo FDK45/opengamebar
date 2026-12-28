@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages gallery)
+PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages gallery replay)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -123,14 +123,14 @@ echo Paused >"$T/status"; check "no music: the game does not step back" 50 volum
 echo Playing >"$T/status"; ogb game report dota2 playing >/dev/null; check "music on again" "52 65" both
 "$T/window/dota2" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null
 ogb game report dota2 watching >/dev/null; check "out of the round: music at full" 100 volume spotify
-ogb bind add Ctrl+F8 VolumeDown --app music --step 30 >/dev/null; sleep 1; press_until ctrl+F8 100 volume spotify
+ogb bind add Ctrl+F6 VolumeDown --app music --step 30 >/dev/null; sleep 1; press_until ctrl+F6 100 volume spotify
 check "turned down while watching" 70 volume spotify; sleep 2.5; check "and it stays that way" 70 volume spotify
 ogb game report dota2 playing >/dev/null; check "next round: as before" "52 65" both
 ogb game report dota2 watching >/dev/null; check "out of the round again: as set there" 70 volume spotify
 ogb set music_watching off >/dev/null; check "switched off: normal volume" 80 volume spotify
 ogb set party off >/dev/null; ogb game report dota2 idle >/dev/null; check "everything as before again" "80 100" both; sleep 1
 pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 100%; ogb set music_watching on music_watching_volume 1 >/dev/null; sleep 1
-ogb game report dota2 watching >/dev/null; sleep 2; press_until ctrl+F8 100 volume spotify
+ogb game report dota2 watching >/dev/null; sleep 2; press_until ctrl+F6 100 volume spotify
 check "turned down even with full normal volume" 70 volume spotify; sleep 2.5; check "and that stays too" 70 volume spotify
 ogb game report dota2 idle >/dev/null; check "the normal volume is unchanged" 100 volume spotify
 # one slider for the game against the voice chat
@@ -162,12 +162,12 @@ ogb set party on >/dev/null; echo Playing >"$T/status"; sleep 1.5; ogb game repo
 kill $GAME
 ;;
 shortcuts)
-press ctrl+alt+F9; ogb bind add Ctrl+F8 VolumeDown --app spotify --step 10 >/dev/null; sleep 1
-press_until ctrl+F8 80 volume spotify; check "shortcut controls Spotify" 70 volume spotify
+press ctrl+alt+F9; ogb bind add Ctrl+F6 VolumeDown --app spotify --step 10 >/dev/null; sleep 1
+press_until ctrl+F6 80 volume spotify; check "shortcut controls Spotify" 70 volume spotify
 press F8; sleep 0.3; check "without Ctrl nothing happens" 70 volume spotify
 ogb bind add Ctrl+F7 VolumeUp --app spotify --step 10 >/dev/null; sleep 1; press_until ctrl+F7 70 volume spotify; check "and back" 80 volume spotify
 sed -i 's/"loud_limit": [0-9.]*/"loud_limit": "broken"/' "$OPENGAMEBAR_DIR/config.json"
-check "a broken field only costs itself" '"Ctrl+F8"' sh -c "'$BIN/ogb' bind list | grep -o '\"Ctrl+F8\"'"
+check "a broken field only costs itself" '"Ctrl+F6"' sh -c "'$BIN/ogb' bind list | grep -o '\"Ctrl+F6\"'"
 ;;
 talking)
 xdotool keydown v; sleep 0.5; check "without a game in front Discord stays open" False muted discord; xdotool keyup v
@@ -308,7 +308,7 @@ xdotool windowactivate "$(xdotool search --pid $GAME | tail -1)"; check "going t
 kill $GAME
 ;;
 menu) # quick menu over the game
-ogb bind add Ctrl+F7 Menu >/dev/null; sleep 1
+ogb bind add Ctrl+F7 Menu >/dev/null; ogb set replay on >/dev/null; sleep 1
 "$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
 open() { for i in 1 2 3 4; do press ctrl+F7; sleep 1; [ "$(windows 'quick menu')" = 1 ] && break; done; windows 'quick menu'; }
 check "the shortcut opens it" 1 open; sleep 1.5
@@ -394,6 +394,24 @@ check "the whole clip was sent, without its name" "True False" python3 -c "d=ope
 check "a file outside is refused" 1 sh -c "'$BIN/ogb' gallery clip /etc/passwd 0 1 2>/dev/null; echo \$?"
 check "nothing half done is left" 0 sh -c "find '$T' -name '*.part.*' | wc -l"; check "Steam's files are untouched" "$BEFORE" state
 xdotool search --name '^OpenGameBar$' >/dev/null 2>&1; sleep 0.2
+;;
+replay) # the last seconds of the game, saved after they happened
+buffering() { pgrep -c -P $APP ffmpeg; }; clips() { find "$HOME/Videos" -name '*.mp4' 2>/dev/null; }
+color() { ffmpeg -v error -ss "$1" -i "$(clips | tail -1)" -frames:v 1 -vf crop=20:20:1880:1040,scale=1:1 -f rawvideo -pix_fmt rgb24 - | od -An -tu1 | awk '{print ($1 > 150) ? "red" : ($3 > 150) ? "blue" : "other"}'; }
+"$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; xsetroot -solid '#0000ff'
+sleep 1.5; check "nothing is kept unless the user wants it" 0 buffering
+ogb set replay on replay_seconds 10 >/dev/null; check "with the game in front it begins" 1 buffering
+sleep 11; check "nothing is written yet" "" clips
+xsetroot -solid '#ff0000'; sleep 4; press ctrl+F8; check "the key saves a video" 1 sh -c "find '$HOME/Videos' -name '*.mp4' | wc -l"
+check "it has a readable end" ok sh -c "ffprobe -v error '$(sleep 2; clips)' && echo ok"
+check "as long as chosen" 10.0 sh -c "ffprobe -v error -show_entries format=duration -of csv=p=0 '$(clips)' | cut -c1-4"
+check "picture and sound can be decoded" "" ffmpeg -v error -i "$(clips)" -f null -; check "with sound" aac ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 "$(clips)"
+check "it begins before the moment" blue color 1; check "and ends after it" red color 9
+ogb bind add Ctrl+F7 Menu >/dev/null; kill $GAME; check "on the desktop nothing is recorded" 0 buffering; sleep 1
+for i in 1 2 3 4; do press ctrl+F7; sleep 1.5; [ "$(windows 'quick menu')" = 1 ] && break; done
+# the button lies across the whole menu, above the switches; the others do nothing to the files
+eval "$(xdotool search --name 'quick menu' getwindowgeometry --shell | grep -E '^(X|Y|WIDTH)=')"; xdotool mousemove $((X + WIDTH / 2)) $((Y + 300)) click 1
+check "its last seconds can still be saved from the quick menu" 2 sh -c "find '$HOME/Videos' -name '*.mp4' | wc -l"
 ;;
 esac
 check "output device unchanged" "$OUTPUT" output

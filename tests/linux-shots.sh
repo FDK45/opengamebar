@@ -9,7 +9,7 @@ pages() { # language, display
   local d=$T/pages-$1; mkdir -p "$d/run" "$d/home" "$d/ogb"; chmod 700 "$d/run"
   export HOME=$d/home XDG_RUNTIME_DIR=$d/run OPENGAMEBAR_DIR=$d/ogb DISPLAY=:$2
   Xvfb :$2 -screen 0 1400x1700x24 >/dev/null 2>&1 & local x=$!
-  sleep 1; "$OGB" set language "$1" >/dev/null; "$OGB" game add cs2 >/dev/null
+  sleep 1; "$OGB" set language "$1" >/dev/null; "$OGB" game add cs2 >/dev/null; "$OGB" set replay on >/dev/null
   timeout 80 "$SHOTS" 2>"$OUT/pages-$1.log"
   for f in "$d"/ogb/shot-*.ppm; do convert "$f" "$OUT/$1-$(basename "${f%.ppm}").png"; done
   kill $x

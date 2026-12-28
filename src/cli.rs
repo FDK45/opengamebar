@@ -606,14 +606,14 @@ mod tests {
     fn add_replace_remove_shortcuts() {
         let mut c = Config::default();
         assert!(go(&mut c, &["bind", "add", "F8", "VolumeUp"]).unwrap_err().contains("--app"));
-        go(&mut c, &["bind", "add", "Ctrl+F8", "volume-up", "--app", "Discord.exe", "--step", "3"]).unwrap();
+        go(&mut c, &["bind", "add", "Ctrl+F6", "volume-up", "--app", "Discord.exe", "--step", "3"]).unwrap();
         let b = c.bindings.last().unwrap().clone();
         assert_eq!((b.app.as_str(), b.step, b.action), ("discord", 3, Action::VolumeUp));
-        assert!(go(&mut c, &["bind", "add", "Ctrl+F8", "Mute", "--app", ""]).unwrap_err().contains("--replace"));
-        go(&mut c, &["bind", "add", "Ctrl+F8", "PlayPause", "--replace"]).unwrap();
-        go(&mut c, &["bind", "disable", "Ctrl+F8"]).unwrap();
+        assert!(go(&mut c, &["bind", "add", "Ctrl+F6", "Mute", "--app", ""]).unwrap_err().contains("--replace"));
+        go(&mut c, &["bind", "add", "Ctrl+F6", "PlayPause", "--replace"]).unwrap();
+        go(&mut c, &["bind", "disable", "Ctrl+F6"]).unwrap();
         assert!(!c.bindings.last().unwrap().enabled);
-        go(&mut c, &["bind", "remove", "ctrl+f8"]).unwrap();
+        go(&mut c, &["bind", "remove", "ctrl+f6"]).unwrap();
         assert_eq!(c, Config::default());
     }
 

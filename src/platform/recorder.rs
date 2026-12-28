@@ -1,7 +1,9 @@
 //! Screen recording as MP4 with sound, via the Windows capture interface.
 //! The graphics card's encoder is used if there is one.
+use super::encoder::{Encoder, Shape};
 use super::windows::{capture_monitor, file_name, init_thread, target_folder};
 use crate::filter::Voice;
+use crate::replay::Buffer;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -13,6 +15,7 @@ use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::{IDirect3DDevice, IDirect3DSurface};
 use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Graphics::SizeInt32;
 use windows::Media::Core::*;
 use windows::Media::MediaProperties::*;
 use windows::Media::Transcoding::MediaTranscoder;
@@ -22,6 +25,7 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
+use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::WinRT::Direct3D11::*;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::core::{HSTRING, Interface, Result};
@@ -186,6 +190,10 @@ unsafe impl Send for Picture {}
 unsafe impl Sync for Picture {}
 
 impl Picture {
+    fn latest(&self) -> Option<ID3D11Texture2D> {
+        self.latest.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     fn copy(&self, source: &ID3D11Texture2D) -> Result<ID3D11Texture2D> {
         unsafe {
             let mut description = D3D11_TEXTURE2D_DESC::default();
@@ -203,8 +211,7 @@ impl Picture {
     }
 
     fn sample(&self, time: TimeSpan) -> Result<Option<MediaStreamSample>> {
-        let latest = self.latest.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let Some(texture) = latest else { return Ok(None) };
+        let Some(texture) = self.latest() else { return Ok(None) };
         let surface: IDXGISurface = self.copy(&texture)?.cast()?;
         let surface: IDirect3DSurface = unsafe { CreateDirect3D11SurfaceFromDXGISurface(&surface)? }.cast()?;
         MediaStreamSample::CreateFromDirect3D11Surface(&surface, time).map(Some)
@@ -222,36 +229,187 @@ fn wait_until(start: Instant, micros: u64) {
     }
 }
 
-fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Option<Voice>, heard: &Heard, ready: impl FnOnce(PathBuf)) -> Result<PathBuf> {
-    let (monitor, _) = capture_monitor();
-    let (device, context) = unsafe {
-        let (mut device, mut context) = (None, None);
-        let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
-        D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
-        (device.ok_or_else(windows::core::Error::empty)?, context.ok_or_else(windows::core::Error::empty)?)
-    };
-    unsafe {
-        let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
-    }
-    let winrt: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)? }.cast()?;
-    let item: GraphicsCaptureItem = unsafe { windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)? };
-    let size = item.Size()?;
-    let picture = Arc::new(Picture { device, context, latest: Mutex::new(None) });
+/// Pictures of the screen with the game, until it is dropped
+struct Capture {
+    monitor: HMONITOR,
+    picture: Arc<Picture>,
+    size: SizeInt32,
+    /// Another resolution since then, as when a game switches to its own
+    resized: Arc<AtomicBool>,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+}
 
-    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
-    let session = pool.CreateCaptureSession(&item)?;
-    let _ = session.SetIsBorderRequired(false);
-    let target = picture.clone();
-    pool.FrameArrived(&TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
-        if let Some(pool) = pool.as_ref() {
-            let frame = pool.TryGetNextFrame()?;
-            let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
-            let texture = target.copy(&unsafe { access.GetInterface::<ID3D11Texture2D>()? })?;
-            *target.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(texture);
-            frame.Close()?;
+impl Capture {
+    fn new() -> Result<Capture> {
+        let (monitor, _) = capture_monitor();
+        let (device, context) = unsafe {
+            let (mut device, mut context) = (None, None);
+            let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
+            (device.ok_or_else(windows::core::Error::empty)?, context.ok_or_else(windows::core::Error::empty)?)
+        };
+        unsafe {
+            let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+        }
+        let winrt: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)? }.cast()?;
+        let item: GraphicsCaptureItem = unsafe { windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)? };
+        let size = item.Size()?;
+        let picture = Arc::new(Picture { device, context, latest: Mutex::new(None) });
+
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
+        let session = pool.CreateCaptureSession(&item)?;
+        let _ = session.SetIsBorderRequired(false);
+        let resized = Arc::new(AtomicBool::new(false));
+        let (target, changed) = (picture.clone(), resized.clone());
+        pool.FrameArrived(&TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
+            if let Some(pool) = pool.as_ref() {
+                let frame = pool.TryGetNextFrame()?;
+                if frame.ContentSize()? != size {
+                    changed.store(true, Ordering::Relaxed);
+                }
+                let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+                let texture = target.copy(&unsafe { access.GetInterface::<ID3D11Texture2D>()? })?;
+                *target.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(texture);
+                frame.Close()?;
+            }
+            Ok(())
+        }))?;
+        Ok(Capture { monitor, picture, size, resized, pool, session })
+    }
+
+    /// Returns with the first picture. Without it the video would start black.
+    fn start(&self) -> Result<()> {
+        self.session.StartCapture()?;
+        let begin = Instant::now();
+        while self.picture.latest().is_none() {
+            if begin.elapsed() > Duration::from_secs(3) {
+                return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "no picture"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
         Ok(())
-    }))?;
+    }
+
+    /// Bits per second that this picture needs
+    fn rate(&self) -> u32 {
+        (self.size.Width as u64 * self.size.Height as u64 * 6).clamp(8_000_000, 50_000_000) as u32
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
+}
+
+/// Sound of all programs and, if wanted, the voice
+struct Ears {
+    rate: u32,
+    game: Queue,
+    mine: Queue,
+    silent: bool,
+    _streams: (Option<Sound>, Option<cpal::Stream>),
+}
+
+impl Ears {
+    fn open(voice: Option<&Voice>, heard: &Heard) -> Ears {
+        let sound = listen(heard.game.clone());
+        let rate = sound.as_ref().map_or(48_000, |s| s.rate);
+        // without the microphone the recording is still worth having; the user is told that it is silent
+        let voice = voice.and_then(|v| listen_to_voice(v, rate, heard.voice.clone()).ok());
+        heard.open.store(voice.is_some(), Ordering::Relaxed);
+        let game = sound.as_ref().map(|s| s.samples.clone()).unwrap_or_default();
+        let (mine, stream) = voice.map_or((Queue::default(), None), |(samples, stream)| (samples, Some(stream)));
+        Ears { rate, game, mine, silent: sound.is_none() && stream.is_none(), _streams: (sound, stream) }
+    }
+
+    /// Forgets what was heard before the first picture
+    fn clear(&self) {
+        for queue in [&self.game, &self.mine] {
+            queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+
+    fn chunk(&self) -> Vec<u8> {
+        let mut game = self.game.lock().unwrap_or_else(|e| e.into_inner());
+        let mut mine = self.mine.lock().unwrap_or_else(|e| e.into_inner());
+        blend(&mut game, &mut mine, (u64::from(self.rate) * AUDIO_CHUNK_MS / 1000) as usize)
+    }
+}
+
+/// The last seconds of the screen, in memory only
+pub struct Replay {
+    buffer: Buffer,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<std::result::Result<(), String>>>,
+}
+
+impl Replay {
+    pub fn start(seconds: u32, voice: Option<Voice>) -> std::result::Result<Self, String> {
+        let (buffer, stop) = (Buffer::new(seconds), Arc::new(AtomicBool::new(false)));
+        let (target, flag) = (buffer.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            init_thread();
+            let result = keep(&target, voice.as_ref(), &flag).map_err(|e| e.to_string());
+            target.close();
+            result
+        });
+        Ok(Replay { buffer, stop, thread: Some(thread) })
+    }
+
+    pub fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
+    /// Some = it has ended by itself: with an error, or because the screen has changed
+    pub fn ended(&mut self) -> Option<std::result::Result<(), String>> {
+        let thread = self.thread.take_if(|t| t.is_finished())?;
+        Some(thread.join().unwrap_or_else(|_| Err("recorder".into())))
+    }
+}
+
+impl Drop for Replay {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Fills the buffer until `stop` or until the screen changes
+fn keep(buffer: &Buffer, voice: Option<&Voice>, stop: &AtomicBool) -> Result<()> {
+    let capture = Capture::new()?;
+    let ears = Ears::open(voice, &Heard::default());
+    let shape = Shape { width: capture.size.Width as u32, height: capture.size.Height as u32, fps: FPS as u32, rate: capture.rate(), sound: (!ears.silent).then_some(ears.rate) };
+    let device = &capture.picture.device;
+    let encoder = Encoder::new(device, shape, true, buffer.clone()).or_else(|_| Encoder::new(device, shape, false, buffer.clone()))?;
+    capture.start()?;
+    ears.clear();
+    let start = Instant::now();
+    let (mut frame, mut chunk) = (0, 0);
+    while !stop.load(Ordering::Relaxed) {
+        // the game may have switched to another resolution or moved to another screen
+        if capture.resized.load(Ordering::Relaxed) || frame % FPS == 0 && capture_monitor().0 != capture.monitor {
+            return Ok(());
+        }
+        // if the encoder falls behind, frames are left out instead of piling up
+        frame = frame.max((start.elapsed().as_micros() as u64 * FPS / 1_000_000).saturating_sub(4));
+        wait_until(start, frame * 1_000_000 / FPS);
+        if let Some(texture) = capture.picture.latest() {
+            encoder.picture(&capture.picture.copy(&texture)?, frame)?;
+        }
+        frame += 1;
+        while start.elapsed().as_millis() as u64 >= (chunk + 1) * AUDIO_CHUNK_MS + AUDIO_DELAY_MS {
+            encoder.sound(&ears.chunk(), chunk * AUDIO_CHUNK_MS * u64::from(ears.rate) / 1000)?;
+            chunk += 1;
+        }
+    }
+    Ok(())
+}
+
+fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Option<Voice>, heard: &Heard, ready: impl FnOnce(PathBuf)) -> Result<PathBuf> {
+    let capture = Capture::new()?;
+    let (size, picture) = (capture.size, capture.picture.clone());
 
     // H.264 needs even side lengths
     let (width, height) = (size.Width as u32 & !1, size.Height as u32 & !1);
@@ -263,18 +421,15 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Op
     let output = profile.Video()?;
     output.SetWidth(width)?;
     output.SetHeight(height)?;
-    output.SetBitrate((width as u64 * height as u64 * 6).clamp(8_000_000, 50_000_000) as u32)?;
+    output.SetBitrate(capture.rate())?;
     output.FrameRate()?.SetNumerator(FPS as u32)?;
     output.FrameRate()?.SetDenominator(1)?;
 
-    let sound = listen(heard.game.clone());
-    let rate = sound.as_ref().map_or(48_000, |s| s.rate);
-    // without the microphone the recording is still worth having; the user is told that it is silent
-    let voice = voice.and_then(|v| listen_to_voice(&v, rate, heard.voice.clone()).ok());
-    heard.open.store(voice.is_some(), Ordering::Relaxed);
-    let source = match sound.is_some() || voice.is_some() {
-        true => MediaStreamSource::CreateFromDescriptors(&video, &AudioStreamDescriptor::Create(&AudioEncodingProperties::CreatePcm(rate, 2, 16)?)?)?,
-        false => {
+    let ears = Ears::open(voice.as_ref(), heard);
+    let rate = ears.rate;
+    let source = match ears.silent {
+        false => MediaStreamSource::CreateFromDescriptors(&video, &AudioStreamDescriptor::Create(&AudioEncodingProperties::CreatePcm(rate, 2, 16)?)?)?,
+        true => {
             profile.SetAudio(None)?;
             MediaStreamSource::CreateFromDescriptor(&video)?
         }
@@ -282,21 +437,8 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Op
     source.SetBufferTime(span(0))?;
     source.SetIsLive(true)?;
 
-    session.StartCapture()?;
-    // without a first frame the video would start black
-    let begin = Instant::now();
-    while picture.latest.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-        if begin.elapsed() > Duration::from_secs(3) {
-            return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "no picture"));
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let game = sound.as_ref().map(|s| s.samples.clone()).unwrap_or_default();
-    let mine = voice.as_ref().map(|(samples, _)| samples.clone()).unwrap_or_default();
-    for queue in [&game, &mine] {
-        queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    }
-
+    capture.start()?;
+    ears.clear();
     let start = Instant::now();
     let (frames, chunks) = (AtomicU64::new(0), AtomicU64::new(0));
     let ending = stop.clone();
@@ -321,13 +463,8 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Op
             let number = chunks.fetch_add(1, Ordering::Relaxed);
             let time = number * AUDIO_CHUNK_MS * 1000;
             wait_until(start, time + (AUDIO_CHUNK_MS + AUDIO_DELAY_MS) * 1000);
-            let bytes = {
-                let mut game = game.lock().unwrap_or_else(|e| e.into_inner());
-                let mut mine = mine.lock().unwrap_or_else(|e| e.into_inner());
-                blend(&mut game, &mut mine, (u64::from(rate) * AUDIO_CHUNK_MS / 1000) as usize)
-            };
             let writer = DataWriter::new()?;
-            writer.WriteBytes(&bytes)?;
+            writer.WriteBytes(&ears.chunk())?;
             let sample = MediaStreamSample::CreateFromBuffer(&writer.DetachBuffer()?, span(time))?;
             sample.SetDuration(span(AUDIO_CHUNK_MS * 1000))?;
             request.SetSample(&sample)?;
@@ -348,8 +485,7 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Op
     let path = PathBuf::from(file.Path()?.to_os_string());
     ready(path.clone());
     let result = job.TranscodeAsync()?.join();
-    session.Close()?;
-    pool.Close()?;
+    drop(capture);
     stream.Close()?;
     result.map(|_| path)
 }
@@ -393,8 +529,18 @@ mod tests {
         let recorder = Recorder::start(Some("Test"), Some(voice)).unwrap();
         std::thread::sleep(Duration::from_secs(4));
         assert_eq!(recorder.heard(), (true, true));
-        drop(tones);
         let path = recorder.stop().unwrap();
+
+        // the same for the last seconds
+        let mut replay = Replay::start(3, Some(Voice { microphone: String::new(), cleaned: true })).unwrap();
+        std::thread::sleep(Duration::from_secs(7));
+        assert!(replay.ended().is_none(), "it goes on");
+        let last = path.with_file_name("last.mp4");
+        let length = replay.buffer().save(&last, Instant::now()).unwrap();
+        let look = crate::platform::video_look(&last).unwrap();
+        println!("the last {length:.2} s: {look:?}, {} bytes, now {} in memory", std::fs::metadata(&last).unwrap().len(), replay.buffer().size());
+        assert!((length - 3.0).abs() < 0.1 && look.fps > 1.0);
+        drop(tones);
         let look = crate::platform::video_look(&path).unwrap();
         assert!(look.width > 0 && look.fps > 1.0, "{look:?}");
         println!("{look:?}, {} bytes", std::fs::metadata(&path).unwrap().len());

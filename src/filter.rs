@@ -280,7 +280,7 @@ pub fn microphone(wanted: &str) -> Result<cpal::Device, String> {
 }
 
 /// The user's own voice for a recording: this microphone, or what the running filter makes of it
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Voice {
     pub microphone: String,
     pub cleaned: bool,

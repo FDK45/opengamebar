@@ -280,6 +280,7 @@ begin
     if MsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DeleteFile(ExpandConstant('{app}\config.json'));
+      DeleteFile(ExpandConstant('{app}\discord.json'));
       DeleteFile(ExpandConstant('{app}\config.broken.json'));
       { otherwise kept: volumes of closed programs that a new installation can still put back }
       DeleteFile(ExpandConstant('{app}\undo.json'));

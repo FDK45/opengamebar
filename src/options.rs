@@ -213,6 +213,11 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Secret,
         "API key for TeamSpeak 3, found in TeamSpeak under Tools > Options > Addons > ClientQuery > Settings. Lets the overlay show mute state and who is talking.",
     ),
+    opt(
+        "discord",
+        Kind::Switch,
+        "Show who is talking in Discord. Discord then asks the user for permission, so tell them first. Until Discord approves OpenGameBar it refuses everyone who is not an invited tester. Off gives the permission back.",
+    ),
     opt("language", Kind::Choice(&["auto", "en", "de", "es", "pt", "fr", "ru", "pl", "tr", "zh"]), "Language of the app; auto follows the system."),
     opt("theme", Kind::Choice(&["auto", "light", "dark"]), "Appearance; auto follows the system."),
     opt("menu_entry", Kind::Switch, "Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts."),

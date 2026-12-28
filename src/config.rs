@@ -670,6 +670,8 @@ pub struct Config {
     pub battery_warning: u8,
     /// API key for TeamSpeak 3 (ClientQuery)
     pub teamspeak_key: String,
+    /// Ask Discord who is talking. The permission itself is kept in `discord.json`
+    pub discord: bool,
     /// Program name of the player that `MUSIC` refers to
     pub music_player: String,
     /// Nobody chose the player: take the one that is running
@@ -785,6 +787,7 @@ impl Default for Config {
             break_after: 0,
             battery_warning: 15,
             teamspeak_key: String::new(),
+            discord: false,
             language: "auto".into(),
             theme: "auto".into(),
             close_to_tray: true,

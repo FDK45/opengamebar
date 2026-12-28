@@ -3,13 +3,14 @@ use crate::config::{self, Action, Binding, Config, MUSIC, VOLUME_DOWN, VOLUME_UP
 use crate::filter::{self, Filter};
 use crate::i18n::{self, tr};
 use crate::keys::key_label;
+use crate::links::{Link, Links};
 use crate::platform::{self, Native};
 use crate::reminders;
 use crate::rules::{self, Alarm, Ducked, Hold, Linger, Loudness, MicSession, Music, MusicRule, Situation, balance, mix, mute_changes};
 use crate::scene::{Scene, Seen};
-use crate::teamspeak::{self, Link};
 use crate::voice::{self, Detector, Gate, Grade, Learned, Lesson, Message};
 use crate::{cs2_music, games, gsi, hearing};
+use crate::{discord, teamspeak};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +66,8 @@ pub struct Live {
     /// strength of the warning and when it started
     pub alarm: f32,
     pub alarm_since: Option<Instant>,
-    pub teamspeak: Link,
+    /// Voice chats that tell who is talking
+    pub links: Links,
     /// Voice chats that use the microphone right now, and whether they are muted while doing so
     pub chats: BTreeMap<String, bool>,
     /// Voice chats from which someone can be heard right now
@@ -900,15 +902,16 @@ impl Engine {
                 })
                 .collect();
         }
-        let link = lock(&self.state).live.teamspeak.clone();
+        let links = lock(&self.state).live.links.clone();
         // whoever has voice chat muted hears nobody; then the music need not get quieter either
         let audible = |s: &&platform::Session| {
             let app = config::voice_app(&s.app);
             // turned down by a rule is not muted
-            hearing::audible(&app, if self.undo.volumes.contains_key(&app) { 1.0 } else { s.volume }, s.muted, &link)
+            hearing::audible(&app, if self.undo.volumes.contains_key(&app) { 1.0 } else { s.volume }, s.muted, &links)
         };
-        let speaks = matches!(&link, Link::Online(s) if !s.talking.is_empty());
-        let teamspeak = speaks && self.voices.iter().filter(|s| config::voice_app(&s.app) == "teamspeak").all(|s| audible(&s)) && hearing::audible("teamspeak", 1.0, false, &link);
+        let told = links
+            .online()
+            .any(|(chat, status)| !status.talking.is_empty() && !status.sound_muted && self.voices.iter().filter(|s| config::voice_app(&s.app) == chat).all(|s| audible(&s)));
         // there is no peak level on Linux, so it stays at someone being there
         if cfg!(windows) {
             for s in &self.voices {
@@ -921,7 +924,7 @@ impl Engine {
             live.heard_from = self.heard_from.update(now, &live.chats, &sounding);
         }
         let peak = self.voices.iter().filter(audible).map(|s| s.peak()).fold(0.0, f32::max);
-        let talking = self.someone.update(now, teamspeak || peak > 0.01, config.pause());
+        let talking = self.someone.update(now, told || peak > 0.01, config.pause());
         if talking {
             self.voice_level.update(peak, 0.03);
         }
@@ -1348,7 +1351,7 @@ fn watch_teamspeak(state: State) {
             client = None;
         }
         let link = if key.is_empty() {
-            Link::NoKey
+            Link::Off
         } else {
             let connected = match client.take() {
                 Some((_, c)) => Ok(c),
@@ -1366,8 +1369,54 @@ fn watch_teamspeak(state: State) {
             }
         };
         let pause = if matches!(link, Link::Online(_)) { 300 } else { 3000 };
-        lock(&state).live.teamspeak = link;
+        lock(&state).live.links.teamspeak = link;
         std::thread::sleep(Duration::from_millis(pause));
+    }
+}
+
+/// Follows Discord while the user wants it. A refusal turns the switch off, so nobody is asked twice.
+fn watch_discord(state: State) {
+    let mut client: Option<discord::Client> = None;
+    let mut wanted_before = true;
+    loop {
+        let wanted = lock(&state).config.discord;
+        if !wanted {
+            client = None;
+            if std::mem::take(&mut wanted_before) {
+                discord::forget();
+            }
+            let link = &mut lock(&state).live.links.discord;
+            if *link != Link::Refused {
+                *link = Link::Off;
+            }
+        } else {
+            if !wanted_before {
+                lock(&state).live.links.discord = Link::Off;
+            }
+            wanted_before = true;
+            let connected = match client.take() {
+                Some(c) => Ok(c),
+                None => discord::connect(&mut || lock(&state).config.discord),
+            };
+            let link = match connected {
+                Ok(mut c) => c.read().map_or(Link::NotRunning, |link| {
+                    client = Some(c);
+                    link
+                }),
+                Err(discord::Trouble::Refused) => Link::Refused,
+                Err(_) => Link::NotRunning,
+            };
+            let mut s = lock(&state);
+            if link == Link::Refused {
+                s.config.discord = false;
+            }
+            s.live.links.discord = link;
+        }
+        std::thread::sleep(Duration::from_millis(match client {
+            Some(_) => 100,
+            None if wanted => 3000,
+            None => 500,
+        }));
     }
 }
 
@@ -1395,6 +1444,8 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
     });
     let query = state.clone();
     std::thread::spawn(move || watch_teamspeak(query));
+    let query = state.clone();
+    std::thread::spawn(move || watch_discord(query));
     let messages = state.clone();
     std::thread::spawn(move || crate::messages::watch(messages));
     let update = state.clone();
@@ -1618,11 +1669,11 @@ impl Engine {
                 (s.live.voice_keys, s.live.voice_game) = (keys, only_in);
             }
             let voice_keys = lock(&state).live.voice_keys.clone();
-            let in_teamspeak = matches!(&lock(&state).live.teamspeak, Link::Online(s) if s.i_talk && !s.alone);
+            let in_chat = lock(&state).live.links.online().any(|(_, s)| s.i_talk && !s.alone);
             let seen_now = Seen {
                 front: in_game.then_some(front.as_str()),
                 key: voice_keys.iter().any(|k| platform::key_down(*k)),
-                my_voice: in_teamspeak || self.detector.speaking() && lock(&state).live.heard,
+                my_voice: in_chat || self.detector.speaking() && lock(&state).live.heard,
                 others: self.someone_talks(&config),
                 pause: config.pause(),
                 connected: lock(&state).live.cs2_ready,
@@ -1721,17 +1772,19 @@ impl Engine {
                 let (heard, chat_hears, gated, alone) = {
                     // what the app mutes itself opens again when talking; only the user's own mutes count
                     let own: Vec<(String, bool, bool)> = open.iter().map(|s| (config::voice_app(&s.app), s.active, s.muted && !self.undo.muted.contains(&s.id))).collect();
-                    let link = lock(&state).live.teamspeak.clone();
+                    let links = lock(&state).live.links.clone();
                     let calls = own.iter().filter(|(app, active, _)| *active && config.may_chat(app)).map(|m| m.0.clone()).collect();
                     let quiet = self.company.alone(Instant::now(), &calls);
-                    let hears = |link, alone| hearing::heard(&own, link, &config, !voice_keys.is_empty(), alone);
+                    let hears = |links, alone| hearing::heard(&own, links, &config, !voice_keys.is_empty(), alone);
                     // the microphone opens and closes the same way whether or not someone is there
-                    let mut anyone = link.clone();
-                    if let Link::Online(s) = &mut anyone {
-                        s.alone = false;
+                    let mut anyone = links.clone();
+                    for link in [&mut anyone.teamspeak, &mut anyone.discord] {
+                        if let Link::Online(s) = link {
+                            s.alone = false;
+                        }
                     }
                     let nobody = BTreeSet::new();
-                    let heard = hears(&link, &quiet);
+                    let heard = hears(&links, &quiet);
                     // only what really gets closed may be shown as closed
                     let closes = closes(&config);
                     let mine: Vec<_> = own.iter().filter(|(app, ..)| closes.mutes(app)).cloned().collect();

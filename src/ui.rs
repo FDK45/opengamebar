@@ -6,9 +6,9 @@ use crate::controls::{Controls, percent};
 use crate::engine::{self, Cable, Capture, Event, Live, Shared, State, lock};
 use crate::i18n::{self, tr};
 use crate::keys::{chord_parts, key_label};
+use crate::links::Link;
 use crate::overlay::{self, Content};
 use crate::platform;
-use crate::teamspeak::Link;
 use crate::update::{self, Status};
 use crate::widgets::*;
 use crate::{menu, messages};
@@ -453,9 +453,9 @@ impl App {
             self.microphones = None;
         }
         ui.add_space(6.0);
-        if let Link::Online(teamspeak) = &s.live.teamspeak {
+        if s.live.links.online().next().is_some() {
             group(ui, tr("Who is talking", "Wer spricht"), |ui| {
-                let names = teamspeak.talking.join(", ");
+                let names = s.live.links.talking().join(", ");
                 lamp(ui, !names.is_empty(), if names.is_empty() { tr("Nobody", "Niemand") } else { &names });
             });
         }
@@ -703,11 +703,55 @@ impl App {
         });
         self.voice_chats(ui, s);
         self.loudness(ui, s);
-        let runs = chats(&s.config, &s.live).iter().any(|a| a == "teamspeak") || s.live.teamspeak != Link::NoKey;
-        if runs || !s.config.teamspeak_key.is_empty() || *self.has_teamspeak.get_or_insert_with(|| crate::teamspeak::find_key().is_some()) {
-            self.has_teamspeak = Some(true); // stays, also while the key is being replaced
-            self.teamspeak(ui, &mut s.config, &s.live.teamspeak);
+        self.names(ui, s);
+    }
+
+    /// Voice chats that tell who is talking. Only those the user has
+    fn names(&mut self, ui: &mut Ui, s: &mut Shared) {
+        let uses = |app: &str| chats(&s.config, &s.live).iter().any(|a| a == app);
+        let teamspeak = uses("teamspeak") || s.live.links.teamspeak != Link::Off || !s.config.teamspeak_key.is_empty();
+        let teamspeak = teamspeak || *self.has_teamspeak.get_or_insert_with(|| crate::teamspeak::find_key().is_some());
+        let discord = uses("discord") || s.live.links.discord != Link::Off || s.config.discord;
+        if !teamspeak && !discord {
+            return;
         }
+        group(ui, tr("Names of who is talking", "Namen der Sprechenden"), |ui| {
+            hint(ui, tr("Without a connection the overlay only shows that someone is talking.", "Ohne Verbindung zeigt das Overlay nur, dass jemand spricht."));
+            if discord {
+                // the voice chats above have a row with the same name
+                ui.push_id("names", |ui| self.discord(ui, &mut s.config, &s.live.links.discord));
+            }
+            if discord && teamspeak {
+                line(ui);
+            }
+            if teamspeak {
+                self.has_teamspeak = Some(true); // stays, also while the key is being replaced
+                self.teamspeak(ui, &mut s.config, &s.live.links.teamspeak);
+            }
+        });
+    }
+
+    fn discord(&mut self, ui: &mut Ui, c: &mut Config, link: &Link) {
+        let status = match link {
+            Link::Off if c.discord => tr("Confirm the question in Discord", "Bestätige die Frage in Discord"),
+            Link::Off => tr(
+                "For invited testers until Discord approves OpenGameBar. Discord asks for permission once",
+                "Nur für eingeladene Tester, bis Discord OpenGameBar freigibt. Discord fragt einmal um Erlaubnis",
+            ),
+            Link::NotRunning => tr("Discord cannot be reached. Is it running?", "Discord ist nicht erreichbar. Läuft es?"),
+            Link::Refused => tr("Access was declined, or this account is not an invited tester", "Der Zugriff wurde abgelehnt, oder dieses Konto ist kein eingeladener Tester"),
+            Link::NoChannel => tr("Connected, but you are in no voice channel", "Verbunden, aber du bist in keinem Sprachkanal"),
+            Link::Online(_) => tr("Connected", "Verbunden"),
+        };
+        row(ui, "Discord", status, |ui| {
+            if c.discord {
+                if ui.button(tr("Disconnect", "Trennen")).clicked() {
+                    c.discord = false;
+                }
+            } else if primary(ui, tr("Connect", "Verbinden")).clicked() {
+                c.discord = true;
+            }
+        });
     }
 
     /// Which voice chats do not hear what is said to the team
@@ -1613,44 +1657,35 @@ impl App {
 
     /// Names of who is talking, from the one voice chat that tells
     fn teamspeak(&mut self, ui: &mut Ui, c: &mut Config, link: &Link) {
-        group(ui, tr("Connect TeamSpeak", "TeamSpeak verbinden"), |ui| {
-            hint(
-                ui,
-                tr(
-                    "Shows the names of who is talking. Other voice chats do not tell them; there the overlay only shows that someone is talking.",
-                    "Zeigt die Namen derer, die gerade sprechen. Andere Voice-Chats verraten sie nicht; dort zeigt das Overlay nur, dass jemand spricht.",
-                ),
-            );
-            let status = match link {
-                Link::NoKey if c.teamspeak_key.is_empty() => tr("Reads only whether you are muted and who is talking", "Liest nur, ob du stumm bist und wer spricht"),
-                Link::NoKey => tr("Connecting …", "Verbindet …"),
-                Link::NotRunning => tr("TeamSpeak 3 is not running", "TeamSpeak 3 läuft nicht"),
-                Link::WrongKey => tr("TeamSpeak rejects the access. Connect again", "TeamSpeak lehnt den Zugriff ab. Verbinde es neu"),
-                Link::NoServer => tr("Connected, but you are on no server", "Verbunden, aber du bist auf keinem Server"),
-                Link::Online(_) => tr("Connected", "Verbunden"),
-            };
-            row(ui, "TeamSpeak 3", status, |ui| {
-                if !c.teamspeak_key.is_empty() {
-                    if ui.button(tr("Disconnect", "Trennen")).clicked() {
-                        c.teamspeak_key.clear();
-                    }
-                } else if primary(ui, tr("Connect", "Verbinden")).clicked() {
-                    match crate::teamspeak::find_key() {
-                        Some(key) => c.teamspeak_key = key,
-                        None => self.no_teamspeak_key = true,
-                    }
+        let status = match link {
+            Link::Off if c.teamspeak_key.is_empty() => tr("Reads only whether you are muted and who is talking", "Liest nur, ob du stumm bist und wer spricht"),
+            Link::Off => tr("Connecting …", "Verbindet …"),
+            Link::NotRunning => tr("TeamSpeak 3 is not running", "TeamSpeak 3 läuft nicht"),
+            Link::Refused => tr("TeamSpeak rejects the access. Connect again", "TeamSpeak lehnt den Zugriff ab. Verbinde es neu"),
+            Link::NoChannel => tr("Connected, but you are on no server", "Verbunden, aber du bist auf keinem Server"),
+            Link::Online(_) => tr("Connected", "Verbunden"),
+        };
+        row(ui, "TeamSpeak 3", status, |ui| {
+            if !c.teamspeak_key.is_empty() {
+                if ui.button(tr("Disconnect", "Trennen")).clicked() {
+                    c.teamspeak_key.clear();
                 }
-            });
-            if self.no_teamspeak_key || *link == Link::WrongKey {
-                let detail = tr(
-                    "No access found. Start TeamSpeak 3 once with the ClientQuery addon, or enter its key yourself: Tools > Options > Addons > ClientQuery > Settings",
-                    "Kein Zugang gefunden. Starte TeamSpeak 3 einmal mit dem Addon ClientQuery, oder trag seinen Schlüssel selbst ein: Extras > Optionen > Addons > ClientQuery > Einstellungen",
-                );
-                row(ui, tr("API key", "API-Schlüssel"), detail, |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(220.0));
-                });
+            } else if primary(ui, tr("Connect", "Verbinden")).clicked() {
+                match crate::teamspeak::find_key() {
+                    Some(key) => c.teamspeak_key = key,
+                    None => self.no_teamspeak_key = true,
+                }
             }
         });
+        if self.no_teamspeak_key || *link == Link::Refused {
+            let detail = tr(
+                "No access found. Start TeamSpeak 3 once with the ClientQuery addon, or enter its key yourself: Tools > Options > Addons > ClientQuery > Settings",
+                "Kein Zugang gefunden. Starte TeamSpeak 3 einmal mit dem Addon ClientQuery, oder trag seinen Schlüssel selbst ein: Extras > Optionen > Addons > ClientQuery > Einstellungen",
+            );
+            row(ui, tr("API key", "API-Schlüssel"), detail, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(220.0));
+            });
+        }
     }
 
     fn capture(&mut self, ui: &mut Ui, s: &mut Shared) {
@@ -2355,7 +2390,8 @@ impl App {
         s.live.levels = [("spotify", 0.03), ("cs2", 0.35), ("discord", 0.12), ("firefox", 0.0)].map(|(app, level)| (app.to_string(), level)).into();
         s.live.mixed = [("spotify".to_string(), 0.8)].into();
         s.config.own_presets.insert(tr("Late evening", "Später Abend").into(), Preset::Friends.rules());
-        s.live.teamspeak = Link::Online(crate::teamspeak::Status { talking: vec!["Alex".into(), "Kim".into()], ..Default::default() });
+        s.config.discord = true;
+        s.live.links.discord = Link::Online(crate::links::Status { talking: vec!["Alex".into(), "Kim".into()], ..Default::default() });
         s.live.situation = crate::rules::Situation { game: Some("cs2".into()), in_game: true, playing: true, ..Default::default() };
         for (i, h) in self.history.iter_mut().enumerate() {
             h.clear();

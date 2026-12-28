@@ -1,8 +1,8 @@
 //! Who hears whom? Whoever is muted disturbs nobody: music and overlay act on that.
 use crate::config::{Config, app_label};
 use crate::engine::Live;
+use crate::links::Links;
 use crate::rules::Hold;
-use crate::teamspeak::Link;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,7 @@ impl Voices {
     }
 }
 
-/// Is anyone still in the conversation at all? Only TeamSpeak tells. With the others you count as
+/// Is anyone still in the conversation at all? A connected chat tells. With the others you count as
 /// alone if nothing at all was heard from there for five minutes.
 #[derive(Default)]
 pub struct Company(BTreeMap<String, Instant>);
@@ -44,11 +44,8 @@ impl Company {
 }
 
 /// Does anyone hear me right now when I talk? `mics`: program, listening, muted. `alone`: nobody else is there.
-pub fn heard(mics: &[(String, bool, bool)], teamspeak: &Link, config: &Config, voice_key: bool, alone: &BTreeSet<String>) -> bool {
-    let nobody = |app: &str| match teamspeak {
-        Link::Online(s) if app == "teamspeak" => s.mic_muted || s.alone,
-        _ => alone.contains(app),
-    };
+pub fn heard(mics: &[(String, bool, bool)], links: &Links, config: &Config, voice_key: bool, alone: &BTreeSet<String>) -> bool {
+    let nobody = |app: &str| links.of(app).map_or_else(|| alone.contains(app), |s| s.mic_muted || s.alone);
     mics.iter().any(|(app, active, muted)| {
         // in games with push-to-talk the key counts, not the open microphone
         let listens = config.may_chat(app) || !voice_key && config.games.contains(app);
@@ -57,8 +54,8 @@ pub fn heard(mics: &[(String, bool, bool)], teamspeak: &Link, config: &Config, v
 }
 
 /// Am I hearing this program right now?
-pub fn audible(app: &str, volume: f32, muted: bool, teamspeak: &Link) -> bool {
-    !muted && volume > 0.01 && !(app == "teamspeak" && matches!(teamspeak, Link::Online(s) if s.sound_muted))
+pub fn audible(app: &str, volume: f32, muted: bool, links: &Links) -> bool {
+    !muted && volume > 0.01 && !links.of(app).is_some_and(|s| s.sound_muted)
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Debug)]
@@ -86,12 +83,12 @@ pub struct Watch {
 impl Watch {
     pub fn update(&mut self, live: &Live) -> Option<Change> {
         let mut now = BTreeMap::new();
-        if let Link::Online(s) = &live.teamspeak {
-            now.insert((app_label("teamspeak"), What::Mic), s.mic_muted);
-            now.insert((app_label("teamspeak"), What::Sound), s.sound_muted);
+        for (app, s) in live.links.online() {
+            now.insert((app_label(app), What::Mic), s.mic_muted);
+            now.insert((app_label(app), What::Sound), s.sound_muted);
         }
-        // what TeamSpeak says about itself is more exact
-        now.extend(live.chats.iter().filter(|(app, _)| *app != "teamspeak").map(|(app, muted)| ((app_label(app), What::Mic), *muted)));
+        // what a program says about itself is more exact
+        now.extend(live.chats.iter().filter(|(app, _)| *app != "teamspeak" && !live.links.connected(app)).map(|(app, muted)| ((app_label(app), What::Mic), *muted)));
         // other programs are only known as long as we mute them ourselves
         for app in &self.ours {
             now.entry((app.clone(), What::Mic)).or_insert(false);
@@ -113,7 +110,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::teamspeak::Status;
+    use crate::links::{Link, Status};
 
     #[test]
     fn a_ping_is_not_someone_talking() {
@@ -132,8 +129,8 @@ mod tests {
         assert!(voices.update(at(4200), &call, &silence).is_empty());
     }
 
-    fn teamspeak(mic_muted: bool, sound_muted: bool) -> Link {
-        Link::Online(Status { mic_muted, sound_muted, ..Status::default() })
+    fn teamspeak(mic_muted: bool, sound_muted: bool) -> Links {
+        Links { teamspeak: Link::Online(Status { mic_muted, sound_muted, ..Status::default() }), ..Links::default() }
     }
 
     #[test]
@@ -141,17 +138,18 @@ mod tests {
         let config = Config { games: vec!["cs2".into()], ..Config::default() };
         let mic = |app: &str, active, muted| (app.to_string(), active, muted);
         let open = teamspeak(false, false);
-        assert!(heard(&[mic("discord", true, false)], &Link::NoKey, &config, true, &BTreeSet::new()));
-        assert!(!heard(&[mic("discord", true, true)], &Link::NoKey, &config, true, &BTreeSet::new()), "muted");
-        assert!(!heard(&[mic("discord", false, false)], &Link::NoKey, &config, true, &BTreeSet::new()), "not in a call");
+        assert!(heard(&[mic("discord", true, false)], &Links::default(), &config, true, &BTreeSet::new()));
+        assert!(!heard(&[mic("discord", true, true)], &Links::default(), &config, true, &BTreeSet::new()), "muted");
+        assert!(!heard(&[mic("discord", false, false)], &Links::default(), &config, true, &BTreeSet::new()), "not in a call");
         assert!(heard(&[mic("teamspeak", true, false)], &open, &config, true, &BTreeSet::new()));
         assert!(!heard(&[mic("teamspeak", true, false)], &teamspeak(true, false), &config, true, &BTreeSet::new()), "muted inside TeamSpeak");
         assert!(heard(&[mic("discord", true, true), mic("teamspeak", true, false)], &open, &config, true, &BTreeSet::new()), "one of them still hears me");
         // a game without push-to-talk always listens, one with a key only while it is down
         assert!(
-            heard(&[mic("cs2", true, false)], &Link::NoKey, &config, false, &BTreeSet::new()) && !heard(&[mic("cs2", true, false)], &Link::NoKey, &config, true, &BTreeSet::new())
+            heard(&[mic("cs2", true, false)], &Links::default(), &config, false, &BTreeSet::new())
+                && !heard(&[mic("cs2", true, false)], &Links::default(), &config, true, &BTreeSet::new())
         );
-        assert!(!heard(&[mic("obs64", true, true), mic("claude", true, false)], &Link::NoKey, &config, true, &BTreeSet::new()));
+        assert!(!heard(&[mic("obs64", true, true), mic("claude", true, false)], &Links::default(), &config, true, &BTreeSet::new()));
 
         assert!(audible("teamspeak", 0.8, false, &open));
         assert!(!audible("teamspeak", 0.8, false, &teamspeak(false, true)), "sound off inside TeamSpeak");
@@ -164,11 +162,13 @@ mod tests {
         let config = Config::default();
         let mics = |app: &str| [(app.to_string(), true, false)];
         let nobody = |app: &str| BTreeSet::from([app.to_string()]);
-        let room = |alone| Link::Online(Status { alone, ..Status::default() });
+        let room = |alone| Links { teamspeak: Link::Online(Status { alone, ..Status::default() }), ..Links::default() };
         assert!(!heard(&mics("teamspeak"), &room(true), &config, true, &BTreeSet::new()), "alone in the channel");
         assert!(heard(&mics("teamspeak"), &room(false), &config, true, &nobody("teamspeak")), "TeamSpeak knows better than the silence");
         assert!(!heard(&mics("discord"), &room(false), &config, true, &nobody("discord")));
-        assert!(heard(&mics("discord"), &Link::NoKey, &config, true, &BTreeSet::new()));
+        assert!(heard(&mics("discord"), &Links::default(), &config, true, &BTreeSet::new()));
+        let discord = |alone| Links { discord: room(alone).teamspeak, ..Links::default() };
+        assert!(!heard(&mics("discord"), &discord(true), &config, true, &BTreeSet::new()) && heard(&mics("discord"), &discord(false), &config, true, &nobody("discord")));
     }
 
     #[test]
@@ -192,15 +192,15 @@ mod tests {
     #[test]
     fn every_change_is_told_once() {
         let mut watch = Watch::default();
-        let mut live = Live { teamspeak: teamspeak(true, false), ..Live::default() };
+        let mut live = Live { links: teamspeak(true, false), ..Live::default() };
         let change = |apps: &[&str], what, muted| Some(Change { apps: apps.iter().map(|a| a.to_string()).collect(), what, muted });
         assert_eq!(watch.update(&live), None, "already muted when we start");
-        live.teamspeak = teamspeak(false, false);
+        live.links = teamspeak(false, false);
         assert_eq!(watch.update(&live), change(&["TeamSpeak"], What::Mic, false));
         assert_eq!(watch.update(&live), None);
-        live.teamspeak = teamspeak(false, true);
+        live.links = teamspeak(false, true);
         assert_eq!(watch.update(&live), change(&["TeamSpeak"], What::Sound, true));
-        live.teamspeak = teamspeak(false, false);
+        live.links = teamspeak(false, false);
         assert_eq!(watch.update(&live), change(&["TeamSpeak"], What::Sound, false));
         // the push-to-talk key in the game: both together, also a program otherwise unknown
         live.muted_apps = vec!["Mumble".into(), "TeamSpeak".into()];
@@ -220,7 +220,15 @@ mod tests {
         live.chats.insert("discord".into(), true);
         assert_eq!(watch.update(&live), None);
         live.chats.clear();
-        live.teamspeak = Link::NoServer;
+        live.links.teamspeak = Link::NoChannel;
+        assert_eq!(watch.update(&live), None);
+        // a connected Discord knows its own switches, and hanging up changes neither
+        live.chats.insert("discord".into(), false);
+        live.links.discord = teamspeak(false, false).teamspeak;
+        watch.update(&live);
+        live.links.discord = teamspeak(true, false).teamspeak;
+        assert_eq!(watch.update(&live), change(&["Discord"], What::Mic, true));
+        live.links.discord = Link::NoChannel;
         assert_eq!(watch.update(&live), None);
     }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/FDK45/opengamebar/compare/v0.11.0...v0.12.0) (2026-12-28)
+
+
+### Features
+
+* own microphone in recordings, game and chat slider, clock and notices, calmer window ([#46](https://github.com/FDK45/opengamebar/issues/46)) ([627e0ce](https://github.com/FDK45/opengamebar/commit/627e0ce456bc42ace96c0b0e3d23f066ac9d712e))
+
 ## [0.11.0](https://github.com/FDK45/opengamebar/compare/v0.10.0...v0.11.0) (2026-12-28)
 
 

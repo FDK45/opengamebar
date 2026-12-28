@@ -110,6 +110,17 @@ pub fn fetch(url: &str, file: &Path) -> Result<(), String> {
     output(tool("curl").args(["-fsSL", "--proto", "=https", "--max-time", "120", "-o"]).arg(file).arg(url)).map(|_| ()).ok_or(tr("download failed", "Laden fehlgeschlagen").into())
 }
 
+/// Sends a form that is already encoded. The content stays off the command line, where other programs could read it.
+pub fn post(url: &str, form: &str) -> Option<String> {
+    use std::io::Write;
+    let mut curl = tool("curl");
+    curl.args(["-sS", "--proto", "=https", "--max-time", "20", "-A", "OpenGameBar", "--data-binary", "@-", url]).stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = curl.spawn().ok()?;
+    let sent = child.stdin.take()?.write_all(form.as_bytes());
+    let answer = child.wait_with_output().ok()?;
+    (sent.is_ok() && answer.status.success()).then(|| String::from_utf8_lossy(&answer.stdout).into_owned())
+}
+
 /// Sends a form, `@"name"` being a file in `folder`, and returns the answer.
 pub fn send(url: &str, form: &[String], folder: Option<&Path>) -> Option<String> {
     let mut curl = tool("curl");

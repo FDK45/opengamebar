@@ -116,6 +116,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `message_apps` | `ogb messages` | Programs whose notifications the overlay shows over a game; empty (default) = none are read |
 | `message_text` | on, off | Show the text too, or only who writes |
 | `teamspeak_key` | text | TeamSpeak 3 ClientQuery API key |
+| `discord` | on, off | Show who is talking in Discord. On makes Discord ask the user for permission, so tell them first; off gives the permission back. Until Discord approves OpenGameBar it only works for invited testers |
 | `language` | auto, en, de, es, pt, fr, ru, pl, tr, zh | `zh` needs a Chinese font on the system, otherwise the app stays English |
 | `theme` | auto, light, dark | |
 | `menu_entry` | on, off | Keep an entry in the start menu, or the application menu on Linux, that points to this folder. Applied when the app starts. |
@@ -126,7 +127,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 
 Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `MoreGame`, `MoreChat` (move `chat_mix` by the step), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`, `SaveReplay` (the last seconds of the game, with `replay` on).
 
-Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (one line while the rules turn the music down or Party Mode is on: what and why; only symbols with `detail icon`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Clock` (time and how long the user has been playing), `Performance`, `Notices`, `Messages`. `Clock` and `Performance` know only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
+Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (one line while the rules turn the music down or Party Mode is on: what and why; only symbols with `detail icon`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from a connected TeamSpeak 3 or Discord), `Recording`, `Clock` (time and how long the user has been playing), `Performance`, `Notices`, `Messages`. `Clock` and `Performance` know only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
@@ -147,7 +148,7 @@ Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume up key` (als
 3. Say what you are about to change, then change it. Ask before `connect-cs2` (it writes a file into the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
 4. Run `ogb check` again and give the user the steps marked `user`.
 
-Only the user can: calibrate their voice (app > Voice, a few seconds of talking), restart CS2, and turn on autostart (app > Settings). For TeamSpeak names, ask first and run `ogb connect-teamspeak`, or let them click "Find it for me" under Voice. Never ask for the key in the chat.
+Only the user can: calibrate their voice (app > Voice, a few seconds of talking), restart CS2, and turn on autostart (app > Settings). For TeamSpeak names, ask first and run `ogb connect-teamspeak`, or let them click "Connect" under Voice. Never ask for the key in the chat.
 
 Example: "Quieter music while I play, and Discord should not hear my callouts":
 

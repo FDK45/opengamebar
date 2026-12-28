@@ -3,17 +3,14 @@ use crate::config::When;
 use crate::config::{Action, Binding, app_label};
 use crate::engine::{AppVolume, Event, Live};
 use crate::i18n::tr;
-use crate::teamspeak::Link;
 use crate::widgets::{Icon, VALUE, bold, colors, icon_button, lamp};
 use eframe::egui::{self, Align, Layout, Rect, RichText, Sense, Ui, vec2};
 use std::sync::mpsc::Sender;
 
 /// Why the music is quieter right now
 pub fn music_status(live: &Live, player: &str) -> Option<String> {
-    let talking = match &live.teamspeak {
-        Link::Online(t) if !t.talking.is_empty() => format!("{} {}", t.talking.join(", "), tr("talking", "am Reden")),
-        _ => tr("someone talks in voice chat", "jemand spricht im Voice-Chat").into(),
-    };
+    let names = live.links.talking().join(", ");
+    let talking = if names.is_empty() { tr("someone talks in voice chat", "jemand spricht im Voice-Chat").into() } else { format!("{names} {}", tr("talking", "am Reden")) };
     let why = match live.music_reason? {
         When::ITalk => tr("you are talking", "du sprichst").into(),
         When::Playing => tr("you are playing", "du spielst").into(),

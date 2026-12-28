@@ -89,7 +89,7 @@ Any game, from any launcher. Most are recognised automatically, and you can add 
 
 It follows the music player that is running, such as Spotify, Apple Music, Tidal or foobar2000, or the one you pick under Mix rules. A browser works too, but then everything in that browser gets quieter.
 
-On Windows, it notices friends by the sound of the voice chat, so Discord, TeamSpeak, Mumble, Teams and others need no setup. Discord in a browser tab does not work. The overlay then says that someone is talking there. It can also show the name in TeamSpeak 3 after one click under Voice > Connect TeamSpeak. Other voice chats do not tell who is talking. On Linux, only TeamSpeak 3 can report that others are talking.
+On Windows, it notices friends by the sound of the voice chat, so Discord, TeamSpeak, Mumble, Teams and others need no setup. Discord in a browser tab does not work. The overlay then says that someone is talking there. With TeamSpeak 3 it can also show the names after one click on *Connect* under Voice. The same works with Discord, but for now only for invited testers, because Discord has not approved OpenGameBar yet. Other voice chats do not tell who is talking. On Linux, others are only noticed through one of these two connections.
 
 ## Install
 
@@ -97,7 +97,7 @@ This is an early version. Get it from [Releases](https://github.com/FDK45/openga
 
 **Windows:** run `…-windows-x64-setup.exe`. It needs no administrator rights. The files are not signed yet, so Windows will probably warn you. The `.zip` runs from any folder without installing.
 
-**Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through TeamSpeak with its ClientQuery key. You also need `pactl`, `libxkbcommon-x11`, `ffmpeg` for recording and `dbus-monitor` for messages over the game.
+**Linux:** unpack `…-linux-x64.tar.gz` and run `./install.sh`. `./install.sh --remove` takes it off again. Global shortcuts need X11, and who is talking is only detected through a connected TeamSpeak 3 or Discord. You also need `pactl`, `libxkbcommon-x11`, `ffmpeg` for recording and `dbus-monitor` for messages over the game.
 
 **Noise filter on Windows:** it needs a virtual microphone, and Windows only allows that through a signed driver. OpenGameBar comes with [VB-CABLE](https://www.vb-cable.com) by VB-Audio and sets it up when you turn the filter on and click *Set up*. Windows asks for permission once. VB-CABLE is donationware, so please support them if you find it useful.
 

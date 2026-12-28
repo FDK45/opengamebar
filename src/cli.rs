@@ -408,7 +408,7 @@ fn check(config: &Config, has_teamspeak: bool) -> Value {
     if config.overlay && teamspeak && config.teamspeak_key.is_empty() && has_teamspeak {
         need(
             "user",
-            "optional: to see in the overlay who is talking in TeamSpeak, click \"Find it for me\" in OpenGameBar > Voice > Connect TeamSpeak, or run `connect-teamspeak`".into(),
+            "optional: to see in the overlay who is talking in TeamSpeak, click \"Connect\" under OpenGameBar > Voice > Names of who is talking, or run `connect-teamspeak`".into(),
         );
     }
     let hook = config.bindings.iter().any(|b| b.enabled && matches!(b.key, crate::config::VOLUME_DOWN | crate::config::VOLUME_UP));

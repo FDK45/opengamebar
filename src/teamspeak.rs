@@ -1,31 +1,8 @@
 //! Status from TeamSpeak 3 via the bundled ClientQuery interface (read only).
+use crate::links::{Link, Status};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
-
-#[derive(Default, Clone, Debug, PartialEq)]
-pub struct Status {
-    pub mic_muted: bool,
-    pub sound_muted: bool,
-    /// you are currently being transmitted
-    pub i_talk: bool,
-    /// names of the others who are talking right now
-    pub talking: Vec<String>,
-    /// nobody else is in the channel
-    pub alone: bool,
-}
-
-#[derive(Default, Clone, Debug, PartialEq)]
-pub enum Link {
-    /// no key stored
-    #[default]
-    NoKey,
-    NotRunning,
-    WrongKey,
-    /// TeamSpeak is running but not connected to any server
-    NoServer,
-    Online(Status),
-}
 
 fn unescape(text: &str) -> String {
     let mut result = String::new();
@@ -76,7 +53,7 @@ impl Client {
         let key: String = key.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
         match client.command(&format!("auth apikey={key}")) {
             Ok(Ok(_)) => Ok(client),
-            Ok(Err(_)) => Err(Link::WrongKey),
+            Ok(Err(_)) => Err(Link::Refused),
             Err(_) => Err(Link::NotRunning),
         }
     }
@@ -109,9 +86,9 @@ impl Client {
         {
             let _ = self.command(&format!("use {id}"))?;
         }
-        let Ok(me) = self.command("whoami")? else { return Ok(Link::NoServer) };
-        let Ok(clients) = self.command("clientlist -voice")? else { return Ok(Link::NoServer) };
-        let Some((mut status, ids)) = status(&me, &clients) else { return Ok(Link::NoServer) };
+        let Ok(me) = self.command("whoami")? else { return Ok(Link::NoChannel) };
+        let Ok(clients) = self.command("clientlist -voice")? else { return Ok(Link::NoChannel) };
+        let Some((mut status, ids)) = status(&me, &clients) else { return Ok(Link::NoChannel) };
         // whoever you muted yourself, you do not hear
         for (i, id) in ids.iter().enumerate().rev() {
             let answer = self.command(&format!("clientvariable clid={id} client_is_muted"))?;
@@ -194,8 +171,8 @@ mod tests {
         assert!(matches!(Client::connect(fake("AB-1", true, false), "AB-1\n").unwrap().read().unwrap(), Link::Online(s) if s.mic_muted && s.talking.len() == 1));
         // muted by me: then nobody is talking as far as I am concerned
         assert!(matches!(Client::connect(fake("AB-1", true, true), "AB-1").unwrap().read().unwrap(), Link::Online(s) if s.talking.is_empty()));
-        assert_eq!(Client::connect(fake("AB-1", false, false), "AB-1").unwrap().read().unwrap(), Link::NoServer);
-        assert!(matches!(Client::connect(fake("AB-1", true, false), "wrong"), Err(Link::WrongKey)));
+        assert_eq!(Client::connect(fake("AB-1", false, false), "AB-1").unwrap().read().unwrap(), Link::NoChannel);
+        assert!(matches!(Client::connect(fake("AB-1", true, false), "wrong"), Err(Link::Refused)));
         assert!(matches!(Client::connect(([127, 0, 0, 1], 1).into(), "x"), Err(Link::NotRunning)));
     }
 }

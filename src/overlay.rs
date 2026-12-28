@@ -3,11 +3,11 @@ use crate::config::{Config, Detail, Part, Show, When, app_label};
 use crate::engine::{AppVolume, Live, State, Track, lock};
 use crate::hearing::{Change, What};
 use crate::i18n::tr;
+use crate::links::{Link, Links, Status};
 use crate::messages::{self, Message};
 use crate::platform::{self, Usage};
 use crate::reminders;
 use crate::rules::Alarm;
-use crate::teamspeak::{Link, Status};
 use crate::voice::Grade;
 use crate::widgets::{DARK, Icon, bold};
 use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, Margin, Mesh, Rect, RichText, Stroke, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
@@ -62,11 +62,8 @@ fn recent<T: Clone>(event: &Option<(T, Instant)>, millis: u64) -> Option<(T, f32
 }
 
 /// Whoever is talking comes first; the program's name only when it is about its state.
-fn teamspeak(link: &Link, always: bool) -> Option<Row> {
-    let Link::Online(s) = link else {
-        return (always && *link == Link::NoServer)
-            .then(|| Row::Text(Icon::Voice, DARK.weak, "TeamSpeak".into(), tr("Not connected to a server", "Mit keinem Server verbunden").into()));
-    };
+fn told(app: &str, s: &Status, always: bool) -> Option<Row> {
+    let name = app_label(app);
     let talking = s.talking.join(", ");
     let row = |icon, color, title: &str, detail: String| Some(Row::Text(icon, color, title.into(), detail));
     if !always {
@@ -74,10 +71,10 @@ fn teamspeak(link: &Link, always: bool) -> Option<Row> {
         return if talking.is_empty() || s.sound_muted { None } else { row(Icon::Voice, DARK.accent, &talking, String::new()) };
     }
     match (s.sound_muted, s.mic_muted) {
-        (true, _) => row(Icon::Silent, DARK.warning, tr("TeamSpeak: sound off", "TeamSpeak: Ton aus"), talking),
-        (_, true) => row(Icon::Muted, DARK.warning, tr("TeamSpeak: mic off", "TeamSpeak: Mikro aus"), talking),
+        (true, _) => row(Icon::Silent, DARK.warning, &format!("{name}: {}", tr("sound off", "Ton aus")), talking),
+        (_, true) => row(Icon::Muted, DARK.warning, &format!("{name}: {}", tr("mic off", "Mikro aus")), talking),
         _ if !talking.is_empty() => row(Icon::Voice, DARK.accent, &talking, String::new()),
-        _ => row(Icon::Voice, DARK.weak, "TeamSpeak", String::new()),
+        _ => row(Icon::Voice, DARK.weak, &name, String::new()),
     }
 }
 
@@ -135,22 +132,22 @@ fn status(config: &Config, live: &Live, always: bool, detail: Detail) -> Vec<Row
 }
 
 /// The voice chat that is about right now: where someone talks, else where you are with others.
-/// Names are only known from TeamSpeak; no other program tells.
+/// Names are only known from the chats that are connected.
 fn voice_chat(live: &Live, always: bool) -> Option<Row> {
-    let named = matches!(&live.teamspeak, Link::Online(s) if !s.talking.is_empty() && !s.sound_muted);
-    if named {
-        return teamspeak(&live.teamspeak, always);
+    if let Some((app, status)) = live.links.online().find(|(_, s)| !s.talking.is_empty() && !s.sound_muted) {
+        return told(app, status, always);
     }
-    let exact = matches!(live.teamspeak, Link::Online(_));
-    if let Some(app) = live.heard_from.iter().find(|app| *app != "teamspeak" || !exact) {
+    if let Some(app) = live.heard_from.iter().find(|app| live.links.of(app).is_none()) {
         return Some(Row::Text(Icon::Voice, DARK.accent, app_label(app), tr("Someone is talking", "Jemand spricht").into()));
     }
     if !always {
         return None;
     }
-    let Some(app) = current_chat(live) else { return teamspeak(&live.teamspeak, always) };
+    let app = current_chat(live)?;
+    if let Some(status) = live.links.of(&app) {
+        return told(&app, status, always);
+    }
     match live.chats.get(&app) {
-        _ if app == "teamspeak" && exact => teamspeak(&live.teamspeak, always),
         _ if live.gate.is_some() => None, // the part for the microphone shows it
         Some(true) => Some(Row::Text(Icon::Muted, DARK.warning, app_label(&app), tr("Mic off", "Mikro aus").into())),
         _ => Some(Row::Text(Icon::Voice, DARK.weak, app_label(&app), String::new())),
@@ -158,12 +155,12 @@ fn voice_chat(live: &Live, always: bool) -> Option<Row> {
 }
 
 fn current_chat(live: &Live) -> Option<String> {
-    if matches!(&live.teamspeak, Link::Online(s) if !s.alone) {
-        return Some("teamspeak".into());
+    if let Some((app, _)) = live.links.online().find(|(_, s)| !s.alone) {
+        return Some(app.into());
     }
-    // alone in TeamSpeak and in a call elsewhere: then that one counts
-    let other = live.chats.keys().find(|app| *app != "teamspeak").or(live.chats.keys().next());
-    other.cloned().or(matches!(live.teamspeak, Link::Online(_)).then(|| "teamspeak".into()))
+    // alone there and in a call elsewhere: then that one counts
+    let other = live.chats.keys().find(|app| live.links.of(app).is_none()).or(live.chats.keys().next());
+    other.cloned().or(live.links.online().next().map(|(app, _)| app.into()))
 }
 
 /// Is the new state shown in a row of its own anyway?
@@ -289,7 +286,7 @@ impl Content {
             chosen.push(tr("Voice chat", "Voice-Chat").into());
         }
         let first = chosen[0].clone();
-        let named = !config.teamspeak_key.is_empty();
+        let named = config.discord || !config.teamspeak_key.is_empty();
         let key = if config.voice == 0 { String::new() } else { format!(" ({})", crate::keys::key_label(config.voice)) };
         let live = Live {
             alarm: 0.5,
@@ -303,7 +300,7 @@ impl Content {
             track_event: Some((track.clone(), now)),
             track: Some(track),
             situation: crate::rules::Situation { in_game: true, ..Default::default() },
-            teamspeak: if named { Link::Online(Status { talking: vec!["Anna".into()], ..Status::default() }) } else { Link::NoKey },
+            links: if named { Links { discord: Link::Online(Status { talking: vec!["Anna".into()], ..Status::default() }), ..Links::default() } } else { Links::default() },
             heard_from: if named { Vec::new() } else { vec![config.mute_apps.first().cloned().unwrap_or_else(|| tr("Voice chat", "Voice-Chat").into())] },
             mute_event: Some((Change { apps: vec![first], what: What::Mic, muted: true }, now)),
             recording: Some(now),
@@ -1072,8 +1069,8 @@ mod tests {
 
     #[test]
     fn the_overlay_says_who_is_talking() {
-        let link = Link::Online(Status { talking: vec!["Anna".into(), "Ben".into()], ..Status::default() });
-        assert!(matches!(teamspeak(&link, false), Some(Row::Text(Icon::Voice, _, title, _)) if title == "Anna, Ben"));
+        let status = Status { talking: vec!["Anna".into(), "Ben".into()], ..Status::default() };
+        assert!(matches!(told("discord", &status, false), Some(Row::Text(Icon::Voice, _, title, _)) if title == "Anna, Ben"));
     }
 
     #[test]
@@ -1170,7 +1167,7 @@ mod tests {
         live.gate = None;
         // in TeamSpeak too it shows briefly and then goes away, the state is no event
         live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
-        live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
+        live.links.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
         assert!(matches!(&rows(&live)[..], [Row::Text(Icon::Muted, _, app, _)] if app == "TeamSpeak"));
         live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(2_600)));
         live.chats.insert("teamspeak".into(), true);
@@ -1180,7 +1177,7 @@ mod tests {
         config.overlay_items.iter_mut().filter(|i| i.part == Part::VoiceChat).for_each(|i| i.show = Show::Always);
         let rows = |live: &Live| Content::new(&config, live).0.into_iter().map(|(row, _)| row).collect::<Vec<_>>();
         live.mute_event = Some((Change { apps: vec!["TeamSpeak".into()], what: What::Mic, muted: true }, long_ago(400)));
-        live.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
+        live.links.teamspeak = Link::Online(Status { mic_muted: true, ..Status::default() });
         assert_eq!(rows(&live).len(), 1);
         // it is missing on the desktop, so the short notice appears
         live.situation.in_game = false;
@@ -1259,30 +1256,33 @@ mod tests {
         // without a key TeamSpeak is known by its sound like the others
         live.heard_from = vec!["teamspeak".into()];
         assert_eq!(title(&live, false), "TeamSpeak|Someone is talking");
-        live.teamspeak = teamspeak(&["Anna"], false);
+        live.links.teamspeak = teamspeak(&["Anna"], false);
         assert_eq!(title(&live, false), "Anna|");
         // with a key it knows better: that was only a sound of the program
-        live.teamspeak = teamspeak(&[], false);
+        live.links.teamspeak = teamspeak(&[], false);
         assert_eq!(title(&live, false), "");
         assert_eq!(title(&live, true), "TeamSpeak|", "with others there");
         live.heard_from.clear();
-        live.teamspeak = teamspeak(&[], true);
+        live.links.teamspeak = teamspeak(&[], true);
         assert_eq!(title(&live, true), "Discord|", "alone in TeamSpeak, so the call counts");
         live.chats.insert("discord".into(), true);
         assert_eq!(title(&live, true), "Discord|Mic off");
+        // connected, Discord tells names as well
+        live.links.discord = teamspeak(&["Ben"], false);
+        assert_eq!(title(&live, false), "Ben|");
+        live.links.discord = teamspeak(&[], false);
+        live.heard_from = vec!["discord".into()];
+        assert_eq!((title(&live, false).as_str(), title(&live, true).as_str()), ("", "Discord|"), "only a sound of the program");
     }
 
     #[test]
-    fn teamspeak_only_when_there_is_something() {
-        let online = |mic_muted, talking: &[&str]| {
-            Link::Online(Status { mic_muted, sound_muted: false, i_talk: false, alone: false, talking: talking.iter().map(|s| s.to_string()).collect() })
-        };
-        assert!(teamspeak(&online(false, &[]), false).is_none());
-        assert!(teamspeak(&online(false, &[]), true).is_some());
-        assert!(teamspeak(&online(true, &[]), false).is_none(), "being muted is a state, not an event");
-        assert!(teamspeak(&online(true, &[]), true).is_some());
-        assert!(matches!(teamspeak(&online(true, &["Anna"]), false), Some(Row::Text(Icon::Voice, _, name, _)) if name == "Anna"));
-        assert!(teamspeak(&online(false, &["Anna"]), false).is_some());
-        assert!(teamspeak(&Link::NotRunning, true).is_none());
+    fn a_chat_only_when_there_is_something() {
+        let online = |mic_muted, talking: &[&str]| Status { mic_muted, sound_muted: false, i_talk: false, alone: false, talking: talking.iter().map(|s| s.to_string()).collect() };
+        assert!(told("teamspeak", &online(false, &[]), false).is_none());
+        assert!(told("teamspeak", &online(false, &[]), true).is_some());
+        assert!(told("teamspeak", &online(true, &[]), false).is_none(), "being muted is a state, not an event");
+        assert!(told("teamspeak", &online(true, &[]), true).is_some());
+        assert!(matches!(told("teamspeak", &online(true, &["Anna"]), false), Some(Row::Text(Icon::Voice, _, name, _)) if name == "Anna"));
+        assert!(told("teamspeak", &online(false, &["Anna"]), false).is_some());
     }
 }

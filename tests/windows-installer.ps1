@@ -95,6 +95,15 @@ Test-That 'the filter finds it' { ((& "$app\ogb.exe" check) -join '') -match 'ch
 $switch = cargo test --locked --lib windows_takes_the_default_device -- --ignored 2>&1 | Out-String
 Test-That 'Windows lets the app hide its spare device and put back the default' { $switch -match '1 passed' }
 if ($switch -notmatch '1 passed') { $switch }
+# this machine does not let programs listen to the microphone
+foreach ($root in 'HKLM:', 'HKCU:') {
+  foreach ($key in 'microphone', 'microphone\NonPackaged') {
+    $consent = "$root\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+    "        $consent before: $((Get-ItemProperty $consent -ErrorAction SilentlyContinue).Value)"
+    if (-not (Test-Path $consent)) { New-Item $consent -Force | Out-Null }
+    Set-ItemProperty $consent Value Allow
+  }
+}
 $recording = cargo test --locked --lib a_recording_has -- --ignored --nocapture 2>&1 | Out-String
 Test-That 'a recording has picture, sound and the voice' { $recording -match '1 passed' }
 if ($recording -notmatch '1 passed') { $recording } else { "        $(($recording -split "`n") -match 'bytes')" }

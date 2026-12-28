@@ -905,6 +905,10 @@ impl Recorder {
         self.heard
     }
 
+    pub fn has_voice(&self) -> bool {
+        self.heard.1
+    }
+
     pub fn start(game: Option<&str>, voice: Option<crate::filter::Voice>) -> Result<Self, String> {
         let path = target_folder(true, game)?.join(file_name("mp4"));
         let mut error = String::new();

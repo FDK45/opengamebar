@@ -295,10 +295,13 @@ pub fn ends(error: &cpal::Error) -> bool {
 
 /// What the user can do something about, in their language
 fn plain(error: cpal::Error) -> String {
+    let text = error.to_string();
+    // Windows reports its privacy switch as E_ACCESSDENIED, which arrives without a kind of its own
+    let denied = error.kind() == cpal::ErrorKind::PermissionDenied || text.contains("-2147024891");
     match error.kind() {
+        _ if denied => crate::i18n::tr("The system does not allow access to the microphone", "Das System erlaubt den Zugriff auf das Mikrofon nicht").into(),
         cpal::ErrorKind::DeviceNotAvailable => crate::i18n::tr("Microphone not connected", "Mikrofon nicht angeschlossen").into(),
-        cpal::ErrorKind::PermissionDenied => crate::i18n::tr("The system does not allow access to the microphone", "Das System erlaubt den Zugriff auf das Mikrofon nicht").into(),
-        _ => error.to_string(),
+        _ => text,
     }
 }
 

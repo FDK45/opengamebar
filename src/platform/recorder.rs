@@ -36,6 +36,8 @@ const AUDIO_DELAY_MS: u64 = 120;
 struct Heard {
     game: Arc<AtomicBool>,
     voice: Arc<AtomicBool>,
+    /// The microphone could be opened
+    open: Arc<AtomicBool>,
 }
 
 fn notice(flag: &AtomicBool, samples: &[f32], quiet: f32) {
@@ -84,6 +86,10 @@ impl Recorder {
     /// Neither sound of the programs nor the voice has been silent all the time: (sound, voice)
     pub fn heard(&self) -> (bool, bool) {
         (self.heard.game.load(Ordering::Relaxed), self.heard.voice.load(Ordering::Relaxed))
+    }
+
+    pub fn has_voice(&self) -> bool {
+        self.heard.open.load(Ordering::Relaxed)
     }
 
     pub fn stop(self) -> std::result::Result<PathBuf, String> {
@@ -265,6 +271,7 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Op
     let rate = sound.as_ref().map_or(48_000, |s| s.rate);
     // without the microphone the recording is still worth having; the user is told that it is silent
     let voice = voice.and_then(|v| listen_to_voice(&v, rate, heard.voice.clone()).ok());
+    heard.open.store(voice.is_some(), Ordering::Relaxed);
     let source = match sound.is_some() || voice.is_some() {
         true => MediaStreamSource::CreateFromDescriptors(&video, &AudioStreamDescriptor::Create(&AudioEncodingProperties::CreatePcm(rate, 2, 16)?)?)?,
         false => {

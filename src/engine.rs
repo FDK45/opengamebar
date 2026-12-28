@@ -560,6 +560,7 @@ impl Engine {
                 s.config.record_voice.then(|| filter::Voice { microphone: s.config.microphone.clone(), cleaned })
             };
             let space = platform::target_folder(true, title.as_deref()).map(|folder| platform::free_space(&folder));
+            let wanted = voice.is_some();
             let started = match space {
                 Ok(Some(free)) if free < START_WITH => Err(tr("less than 2 GB free on the disk", "weniger als 2 GB frei auf der Festplatte").into()),
                 Ok(_) => platform::Recorder::start(title.as_deref(), voice),
@@ -569,8 +570,13 @@ impl Engine {
                 Ok(recorder) => {
                     (self.recorder_at, self.told_silent) = (Instant::now(), false);
                     lock(&self.state).live.recording_file = Some(recorder.path().to_path_buf());
+                    let text = if wanted && !recorder.has_voice() {
+                        tr("Recording without your microphone, it cannot be opened", "Aufnahme ohne dein Mikrofon, es lässt sich nicht öffnen")
+                    } else {
+                        tr("Recording started", "Aufnahme läuft")
+                    };
                     self.recorder = Some(recorder);
-                    (Some(Instant::now()), tr("Recording started", "Aufnahme läuft").into())
+                    (Some(Instant::now()), text.into())
                 }
                 Err(e) => (None, format!("{}: {e}", tr("Recording failed", "Aufnahme fehlgeschlagen"))),
             }
@@ -597,7 +603,7 @@ impl Engine {
         let mut s = lock(&self.state);
         if !self.told_silent
             && let Some(since) = s.live.recording
-            && let Some(text) = silent_recording(recorder.heard(), s.config.record_voice, since.elapsed())
+            && let Some(text) = silent_recording(recorder.heard(), s.config.record_voice && recorder.has_voice(), since.elapsed())
         {
             self.told_silent = true;
             s.toast(text);

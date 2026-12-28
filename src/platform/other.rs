@@ -77,6 +77,9 @@ impl Recorder {
     pub fn heard(&self) -> (bool, bool) {
         (true, true)
     }
+    pub fn has_voice(&self) -> bool {
+        true
+    }
     pub fn stop(self) -> Result<PathBuf, String> {
         Err("not supported".into())
     }

@@ -1,10 +1,12 @@
 //! Everything OS-specific behind a common interface.
 #[cfg(windows)]
+mod clip;
+#[cfg(windows)]
 mod recorder;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use self::{recorder::Recorder, windows::*};
+pub use self::{clip::*, recorder::Recorder, windows::*};
 
 #[cfg(target_os = "linux")]
 mod linux;

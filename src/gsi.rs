@@ -122,14 +122,7 @@ pub fn send(token: &str, game: &str, state: &str) -> std::io::Result<()> {
 }
 
 pub fn folder() -> Option<PathBuf> {
-    let steam = PathBuf::from(crate::platform::steam_path()?);
-    let libraries = std::fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
-    let mut roots = vec![steam];
-    roots.extend(libraries.lines().filter_map(|l| {
-        let mut parts = l.trim().split('"').filter(|p| !p.trim().is_empty());
-        (parts.next() == Some("path")).then(|| parts.next().map(|p| PathBuf::from(p.replace("\\\\", "\\"))))?
-    }));
-    roots.into_iter().map(|r| r.join("steamapps/common/Counter-Strike Global Offensive/game/csgo/cfg")).find(|p| p.is_dir())
+    crate::steam::libraries().into_iter().map(|r| r.join("steamapps/common/Counter-Strike Global Offensive/game/csgo/cfg")).find(|p| p.is_dir())
 }
 
 pub fn installed(token: &str) -> bool {

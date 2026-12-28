@@ -121,6 +121,17 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Special("Use `dictation list`, `dictation add <app>` and `dictation remove <app>`."),
         "Programs the user dictates to. The same voice chats are muted while one of them uses the microphone.",
     ),
+    opt(
+        "gallery_folders",
+        Kind::Special("Use `gallery folders add <path>` and `gallery folders remove <path>`."),
+        "More folders with screenshots and videos for the gallery. One folder per game inside is recognised.",
+    ),
+    opt("clip_size", Kind::Whole(0, 2000), "Largest size of a new clip in MB, so that it fits into a chat; picture size and quality follow from it. 0 = best quality."),
+    opt(
+        "share_with",
+        Kind::Choice(&["youtube", "streamable", "litterbox"]),
+        "Service offered first when the user shares a clip. YouTube and Streamable: their upload page opens in the browser. Litterbox: the app uploads the clip and copies the link.",
+    ),
     opt("game_voice", Kind::Special("Use `game voice <process> <key|general>`."), "Games in which the user holds another key to talk."),
     opt("warn_loud", Kind::Switch, "Warn when the player talks too loudly for the room. Only possible after the user calibrated their voice in the app."),
     opt("loud_limit", Kind::Number(0.1, 1.8), "When to warn: 0 = normal voice, 1 = loud, 2 = very loud. Lower warns earlier."),

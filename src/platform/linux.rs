@@ -245,7 +245,12 @@ fn without_markup(text: &str) -> String {
 }
 
 pub fn open_notification_settings() {}
-pub fn open_sound_settings() {}
+pub fn open_sound_settings() {
+    let all: [&[&str]; 4] = [&["pavucontrol", "--tab=3"], &["pavucontrol-qt", "--tab=3"], &["gnome-control-center", "sound"], &["systemsettings", "kcm_pulseaudio"]];
+    if let Some(mut child) = all.iter().find_map(|c| Command::new(c[0]).args(&c[1..]).stdin(Stdio::null()).spawn().ok()) {
+        std::thread::spawn(move || child.wait());
+    }
+}
 
 // ---------------------------------------------------------------- Audio
 
@@ -654,18 +659,143 @@ pub fn start_native(callback: impl Fn(Native) + Send + Sync + 'static) {
 
 // ---------------------------------------------------------------- Recording
 
-fn target_folder(video: bool) -> Result<PathBuf, String> {
-    let (kind, fallback) = if video { ("VIDEOS", "Videos") } else { ("PICTURES", "Pictures") };
-    let base = output("xdg-user-dir", &[kind]).map(|t| PathBuf::from(t.trim())).filter(|p| p.is_absolute() && *p != home()).unwrap_or_else(|| home().join(fallback));
-    let folder = base.join("OpenGameBar");
+fn known_folder(kind: &str, fallback: &str) -> PathBuf {
+    output("xdg-user-dir", &[kind]).map(|t| PathBuf::from(t.trim())).filter(|p| p.is_absolute() && *p != home()).unwrap_or_else(|| home().join(fallback))
+}
+
+pub fn places() -> crate::gallery::Places {
+    crate::gallery::Places {
+        videos: Some(known_folder("VIDEOS", "Videos")),
+        pictures: Some(known_folder("PICTURES", "Pictures")),
+        documents: Some(known_folder("DOCUMENTS", "Documents")),
+        captures: None,
+    }
+}
+
+/// Our folder, with one of its own for each game
+pub fn target_folder(video: bool, game: Option<&str>) -> Result<PathBuf, String> {
+    let base = if video { known_folder("VIDEOS", "Videos") } else { known_folder("PICTURES", "Pictures") };
+    let folder = base.join("OpenGameBar").join(crate::gallery::folder_name(game.unwrap_or("")));
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     Ok(folder)
 }
 
 pub fn open_folder(video: bool) {
-    if let Ok(path) = target_folder(video) {
-        let _ = Command::new("xdg-open").arg(path).stdin(Stdio::null()).spawn();
+    if let Ok(path) = target_folder(video, None) {
+        open_file(&path);
     }
+}
+
+/// Opens a file with the program the user chose for it
+pub fn open_file(path: &std::path::Path) {
+    if let Ok(mut child) = Command::new("xdg-open").arg(path).stdin(Stdio::null()).spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+/// Shows a file selected in its folder, or at least the folder
+pub fn show_in_folder(path: &std::path::Path) {
+    let mut uri = String::from("file://");
+    for b in path.as_os_str().as_encoded_bytes() {
+        let plain = b.is_ascii_alphanumeric() || b"/-_.~".contains(b);
+        uri.push_str(&if plain { char::from(*b).to_string() } else { format!("%{b:02X}") });
+    }
+    let list = format!("array:string:{uri}");
+    let to = ["--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", &list, "string:"];
+    if output("dbus-send", &to).is_none() {
+        open_file(path.parent().unwrap_or(path));
+    }
+}
+
+/// `struct tm` of the C library
+#[repr(C)]
+#[derive(Default)]
+struct Calendar {
+    second: i32,
+    minute: i32,
+    hour: i32,
+    day: i32,
+    month: i32,
+    year: i32,
+    rest: [i32; 3],
+    offset: i64,
+    zone: usize,
+}
+
+/// Year, month, day, hour, minute, second where the user is
+pub fn local_time(time: std::time::SystemTime) -> [u16; 6] {
+    unsafe extern "C" {
+        fn localtime_r(time: *const i64, result: *mut Calendar) -> *mut Calendar;
+    }
+    let seconds = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let mut t = Calendar::default();
+    unsafe { localtime_r(&seconds, &mut t) };
+    [t.year + 1900, t.month + 1, t.day, t.hour, t.minute, t.second].map(|v| v as u16)
+}
+
+pub fn only_online(_: &std::path::Path) -> bool {
+    false
+}
+
+/// Small picture of a video: width, height, RGBA. Pictures are read directly.
+pub fn thumbnail(path: &std::path::Path, width: u32, _height: u32) -> Option<(usize, usize, Vec<u8>)> {
+    if !matches!(path.extension()?.to_str()?.to_lowercase().as_str(), "mp4" | "mkv" | "mov" | "webm") {
+        return None;
+    }
+    // very short videos have nothing after one second
+    let data = [1, 0].into_iter().find_map(|s| video_frame(path, Duration::from_secs(s), width).ok())?;
+    let picture = image::load_from_memory(&data).ok()?.into_rgba8();
+    Some((picture.width() as usize, picture.height() as usize, picture.into_raw()))
+}
+
+fn run(command: &mut Command) -> Result<Vec<u8>, String> {
+    let out = command.stdin(Stdio::null()).output().map_err(|_| tr("ffmpeg is not installed", "ffmpeg ist nicht installiert").to_string())?;
+    if out.status.success() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("ffmpeg").to_string()) }
+}
+
+pub fn video_length(path: &std::path::Path) -> Result<Duration, String> {
+    let text = run(Command::new("ffprobe").args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(path))?;
+    let seconds = String::from_utf8_lossy(&text).trim().parse::<f64>().ok();
+    seconds.and_then(|s| Duration::try_from_secs_f64(s).ok()).ok_or_else(|| tr("This video cannot be read", "Dieses Video lässt sich nicht lesen").into())
+}
+
+pub fn video_look(path: &std::path::Path) -> Result<crate::share::Look, String> {
+    let ask = ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate", "-of", "csv=p=0"];
+    let text = run(Command::new("ffprobe").args(ask).arg(path))?;
+    let text = String::from_utf8_lossy(&text);
+    let mut parts = text.trim().split([',', '/']).filter_map(|n| n.parse::<f32>().ok());
+    let mut next = || parts.next().ok_or_else(|| tr("This video cannot be read", "Dieses Video lässt sich nicht lesen").to_string());
+    let (width, height, frames, seconds) = (next()? as u32, next()? as u32, next()?, next()?);
+    let fps = if seconds > 0.0 && frames > 0.0 { frames / seconds } else { 30.0 };
+    Ok(crate::share::Look { width, height, fps })
+}
+
+/// The picture shown at this moment, as a compressed image file
+pub fn video_frame(path: &std::path::Path, at: Duration, width: u32) -> Result<Vec<u8>, String> {
+    let (at, scale) = (format!("{:.3}", at.as_secs_f64()), format!("scale='min({width},iw)':-2"));
+    let data =
+        run(Command::new("ffmpeg").args(["-loglevel", "error", "-ss", &at, "-i"]).arg(path).args(["-frames:v", "1", "-vf", &scale, "-f", "image2pipe", "-c:v", "png", "-"]))?;
+    if data.is_empty() { Err(tr("There is no picture at this moment", "An dieser Stelle gibt es kein Bild").into()) } else { Ok(data) }
+}
+
+/// Writes the part between `start` and `end` as a new file.
+pub fn cut_video(path: &std::path::Path, start: Duration, end: Duration, target: &std::path::Path, shape: Option<&crate::share::Shape>) -> Result<(), String> {
+    let time = |t: Duration| format!("{:.3}", t.as_secs_f64());
+    let (start, length) = (time(start), time(end.saturating_sub(start)));
+    let mut command = Command::new("ffmpeg");
+    command.args(["-loglevel", "error", "-y", "-ss", &start, "-i"]).arg(path).args(["-t", &length]);
+    command.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart"]);
+    match shape {
+        None => {
+            command.args(["-preset", "veryfast", "-crf", "18", "-b:a", "192k"]);
+        }
+        Some(s) => {
+            let picture = format!("fps={},scale={}:{}", s.look.fps, s.look.width, s.look.height);
+            let (video, buffer, audio) = (s.video.to_string(), (u64::from(s.video) * 2).to_string(), s.audio.to_string());
+            command.args(["-preset", "medium", "-vf", &picture, "-b:v", &video, "-maxrate", &video, "-bufsize", &buffer, "-b:a", &audio]);
+        }
+    }
+    run(command.arg(target)).map(|_| ())
 }
 
 fn file_name(extension: &str) -> String {
@@ -696,8 +826,8 @@ fn complaint(child: &mut Child) -> String {
     text.lines().last().unwrap_or("ffmpeg").to_string()
 }
 
-pub fn screenshot() -> Result<PathBuf, String> {
-    let path = target_folder(false)?.join(file_name("png"));
+pub fn screenshot(game: Option<&str>) -> Result<PathBuf, String> {
+    let path = target_folder(false, game)?.join(file_name("png"));
     let mut child = start(ffmpeg("30")?.args(["-frames:v", "1"]).arg(&path).stdin(Stdio::null()))?;
     match child.wait() {
         Ok(status) if status.success() => Ok(path),
@@ -711,8 +841,13 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn start() -> Result<Self, String> {
-        let path = target_folder(true)?.join(file_name("mp4"));
+    /// The file that is being written
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub fn start(game: Option<&str>) -> Result<Self, String> {
+        let path = target_folder(true, game)?.join(file_name("mp4"));
         let mut error = String::new();
         // without a reachable sound server, record at least the picture
         for sound in [true, false] {

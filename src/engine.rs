@@ -148,6 +148,10 @@ pub struct Live {
     pub capture: Capture,
     pub perf: platform::Usage,
     pub recording: Option<Instant>,
+    /// the file it goes to
+    pub recording_file: Option<std::path::PathBuf>,
+    /// Counts screenshots and recordings, so that the gallery looks again
+    pub captures: u32,
     pub toggle_panel: bool,
     /// The overlay is being arranged with the mouse: over this game, or everywhere (None)
     pub arranging: Option<Option<String>>,
@@ -330,6 +334,8 @@ struct Engine {
     last_block: Instant,
     lesson: Lesson,
     recorder: Option<platform::Recorder>,
+    /// Program and name of the last game in front, for the folder of its screenshots
+    title: Option<(String, String)>,
     saving: Option<std::thread::JoinHandle<()>>,
     /// running filter with the microphone it was started for
     filter: Option<(Filter, String)>,
@@ -457,14 +463,24 @@ impl Engine {
             }
             Action::Panel => lock(&self.state).live.toggle_panel = true,
             Action::Screenshot => {
-                let text = match platform::screenshot() {
-                    Ok(path) => format!("{}: {}", tr("Screenshot saved", "Screenshot gespeichert"), path.display()),
+                let text = match platform::screenshot(self.game_title().as_deref()) {
+                    Ok(path) => {
+                        lock(&self.state).live.captures += 1;
+                        format!("{}: {}", tr("Screenshot saved", "Screenshot gespeichert"), path.display())
+                    }
                     Err(e) => format!("Screenshot: {e}"),
                 };
                 lock(&self.state).toast(text);
             }
             Action::Record => self.record(),
         }
+    }
+
+    /// The game that is being played, as its folder is called
+    fn game_title(&self) -> Option<String> {
+        let now = &lock(&self.state).live.situation;
+        let (app, title) = self.title.as_ref()?;
+        (now.in_game && now.game.as_ref() == Some(app)).then(|| title.clone())
     }
 
     fn record(&mut self) {
@@ -476,12 +492,15 @@ impl Engine {
                     Ok(path) => format!("{}: {}", tr("Recording saved", "Aufnahme gespeichert"), path.display()),
                     Err(e) => format!("{}: {e}", tr("Recording failed", "Aufnahme fehlgeschlagen")),
                 };
-                lock(&state).toast(text);
+                let mut s = lock(&state);
+                s.live.captures += 1;
+                s.toast(text);
             }));
             (None, tr("Saving recording …", "Aufnahme wird gespeichert …").to_string())
         } else {
-            match platform::Recorder::start() {
+            match platform::Recorder::start(self.game_title().as_deref()) {
                 Ok(recorder) => {
+                    lock(&self.state).live.recording_file = Some(recorder.path().to_path_buf());
                     self.recorder = Some(recorder);
                     (Some(Instant::now()), tr("Recording started", "Aufnahme läuft").into())
                 }
@@ -1117,6 +1136,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         last_block: now,
         lesson: Lesson::default(),
         recorder: None,
+        title: None,
         saving: None,
         filter: None,
         filter_at: None,
@@ -1257,6 +1277,13 @@ impl Engine {
                 }
             }
             let in_game = config.games.contains(&front);
+            if in_game && self.title.as_ref().is_none_or(|(app, _)| *app != front) {
+                let now = platform::front();
+                if config::voice_app(&now.app) == front {
+                    let names = crate::steam::Names::read(&crate::steam::libraries());
+                    self.title = Some((front.clone(), crate::gallery::title(&front, &now.path, &names)));
+                }
+            }
             let keys_for = (in_game.then_some(front.as_str()).or(scene.game()).map(String::from), config.voice, config.voice_from_game, config.game_voice.clone());
             if keys_at.as_ref().is_none_or(|(t, before)| t.elapsed() > Duration::from_secs(5) || *before != keys_for) {
                 let (keys, only_in) = games::voice_keys(&config, keys_for.0.as_deref());

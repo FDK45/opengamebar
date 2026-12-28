@@ -39,9 +39,15 @@ The mixer shows how loud each program is and which rule is changing it. If you m
 
 ![The quick menu over a game](docs/menu.png)
 
+### Screenshots, recordings and clips
+
+One page shows them all, sorted by game: those of OpenGameBar and those that Steam, the Xbox Game Bar and other programs saved on the same computer. You can look at pictures, play videos, copy both for a chat, and cut a part out of a video as a new clip. Clips from Steam's own recorder work too and can be saved as an ordinary MP4. The original files are never changed.
+
+To send a clip to friends, choose how large it may be, for example 20 MB for Discord. OpenGameBar picks the resolution and quality that fit, and copies the file so that you can paste it into the chat. For a link there are three ways: OpenGameBar opens the upload page of YouTube or Streamable, where you use your own account, and shows you the file to drag in. Or it uploads the clip to [Litterbox](https://litterbox.catbox.moe), a free service without an account that deletes it after three days. It says so before it does that; nothing is uploaded otherwise.
+
 ### Overlay
 
-A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. While the music is turned down, small symbols stay in the corner: quieter or paused, the reason, and Party Mode if it is on. They can be words instead, or off. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
+A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. While the music is turned down, one line stays in the corner: quieter or paused, the reason, and Party Mode if it is on. It can be symbols without words instead, or off. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
 
 You choose the entries, how detailed they are, and the corner and size for each game. With a key for "Arrange the overlay" you can drag it into place while the game is running.
 

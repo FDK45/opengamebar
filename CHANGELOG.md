@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/FDK45/opengamebar/compare/v0.12.0...v0.12.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* short dropouts no longer let a steady hiss through the noise filter ([#48](https://github.com/FDK45/opengamebar/issues/48)) ([50ca9ea](https://github.com/FDK45/opengamebar/commit/50ca9ea930610bd8f9dcb96e17e0eedfa2e7bbcc))
+
 ## [0.12.0](https://github.com/FDK45/opengamebar/compare/v0.11.0...v0.12.0) (2026-12-28)
 
 

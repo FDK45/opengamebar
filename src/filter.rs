@@ -28,6 +28,8 @@ const HISS_BLOCKS: usize = 25;
 const HISS_AGAIN: usize = 8;
 /// A single block with a voice in it, even over the hiss
 const NOT_HISS: f32 = 0.2;
+/// So much complete silence within a block, 1 ms, is a dropout: a real microphone always has some noise
+const DROPOUT: usize = 48;
 
 /// Takes audio at any sample rate and returns cleaned audio at 48 kHz.
 pub struct Cleaner {
@@ -46,6 +48,8 @@ pub struct Cleaner {
     flat: VecDeque<f32>,
     hiss: bool,
     since_hiss: usize,
+    /// Blocks for which the last dropout still disturbs the spectrum
+    dropout: usize,
     fft: Arc<dyn realfft::RealToComplex<f32>>,
     gain: f32,
 }
@@ -64,6 +68,7 @@ impl Cleaner {
             flat: VecDeque::new(),
             hiss: false,
             since_hiss: HISS_BLOCKS,
+            dropout: 0,
             fft: realfft::RealFftPlanner::new().plan_fft_forward(3 * FRAME),
             gain: 0.0,
         }
@@ -77,7 +82,8 @@ impl Cleaner {
             self.flat.pop_front();
         }
         if self.hiss {
-            self.hiss = flat > NOT_HISS;
+            // a dropout is no sign of a voice
+            self.hiss = flat > NOT_HISS || self.dropout > 0;
             self.since_hiss = 0;
         } else {
             self.since_hiss += 1;
@@ -111,6 +117,8 @@ impl Cleaner {
             while self.recent.len() > 5 * FRAME {
                 self.recent.pop_front();
             }
+            let silent = raw.chunk_by(|a, b| *a == 0.0 && *b == 0.0).map(<[f32]>::len).max().unwrap_or(0);
+            self.dropout = if silent > DROPOUT { 2 * DELAY } else { self.dropout.saturating_sub(1) };
             // the model expects values like 16-bit audio
             let scaled: Vec<f32> = raw.iter().map(|s| s.clamp(-1.0, 1.0) * 32767.0).collect();
             let mut clean = [0.0; FRAME];
@@ -536,9 +544,14 @@ mod tests {
                 0.03 * (a + b + c + w * 0.1848)
             };
             let sound: Vec<f32> = (0..4 * RATE).map(|_| pink()).collect();
+            // on a busy computer 10 ms are missing now and then
+            let mut torn = sound.clone();
+            torn.chunks_mut(RATE as usize / 3).for_each(|part| part[5000..5480].fill(0.0));
             let start = 2 * RATE as usize;
-            let gain = db(&clean(&sound, RATE)[start..]) - db(&sound[start..]);
-            assert!(gain < -15.0, "seed {seed}: {gain:.1} dB");
+            for (name, sound) in [("whole", sound), ("torn", torn)] {
+                let gain = db(&clean(&sound, RATE)[start..]) - db(&sound[start..]);
+                assert!(gain < -15.0, "{name}, seed {seed}: {gain:.1} dB");
+            }
         }
     }
 

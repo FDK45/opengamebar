@@ -227,14 +227,20 @@ print(int(10*math.log10(sum(x*x for x in a)/max(len(a),1)+1e-10)))"
 source_there() { pactl list short sources | grep -c opengamebar_mic; }
 ogb set noise_filter on >/dev/null; check "virtual microphone appears" 1 source_there
 measure() { # description, required attenuation in dB (min max), ffmpeg source
-  play "${@:4}" & sleep 1.8; # the filter needs a moment to learn the noise, on a busy computer longer
-   level headset >"$T/a" & level opengamebar_mic >"$T/b"; wait $!; local drop=$(($(cat "$T/a") - $(cat "$T/b")))
-  if [ $drop -ge "$2" ] && [ $drop -le "$3" ]; then echo "ok    $1: $drop dB quieter"; else echo "FAILED $1: $drop dB quieter, expected $2 to $3"; FAILED=1; fi
+  # up to three times: the sound of a virtual machine that is busy with something else stutters
+  local try drop
+  for try in 1 2 3; do
+    play "${@:4}" & local p=$!; sleep 1.8; # the filter needs a moment to learn the noise
+    level headset >"$T/a" & level opengamebar_mic >"$T/b"; wait $!; drop=$(($(cat "$T/a") - $(cat "$T/b"))); wait $p
+    if [ $drop -ge "$2" ] && [ $drop -le "$3" ]; then echo "ok    $1: $drop dB quieter"; return; fi
+    echo "again $1: $drop dB quieter, expected $2 to $3"; sleep 0.5
+  done
+  echo "FAILED $1: $drop dB quieter, expected $2 to $3"; FAILED=1
 }
 measure "whistling" 30 200 -f lavfi -i "sine=1500:duration=4.5"
 # what the filter achieves is measured in filter.rs; here it only has to work on the way through the system
-sleep 0.5; measure "fan" 5 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=4.5:seed=1"
-sleep 0.5; measure "deeper fan" 10 200 -f lavfi -i "anoisesrc=color=pink:amplitude=0.2:duration=4.5:seed=1"
+sleep 0.5; measure "fan" 15 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=4.5:seed=1"
+sleep 0.5; measure "deeper fan" 15 200 -f lavfi -i "anoisesrc=color=pink:amplitude=0.2:duration=4.5:seed=1"
 [ -f "${SPEECH:-}" ] && sleep 0.5 && measure "voice stays" -3 3 -i "$SPEECH" -t 4.5
 # the microphone in voice chat only opens when talking
 ogb mute remove discord >/dev/null; ogb set voice_gate on >/dev/null; check "silent: microphone closed, even with nothing selected" True muted discord

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.0](https://github.com/FDK45/opengamebar/compare/v0.16.0...v0.17.0) (2026-12-28)
+
+
+### Features
+
+* watch and cut videos in a window of their own ([#61](https://github.com/FDK45/opengamebar/issues/61)) ([0f240f0](https://github.com/FDK45/opengamebar/commit/0f240f0ece603631b749583290c2c20cc604e846))
+
+
+### Bug Fixes
+
+* keep the Discord access only in memory, and add a privacy policy ([#60](https://github.com/FDK45/opengamebar/issues/60)) ([6393591](https://github.com/FDK45/opengamebar/commit/639359112cb9942bc1b4a18fe40c5311231f4132))
+
 ## [0.16.0](https://github.com/FDK45/opengamebar/compare/v0.15.1...v0.16.0) (2026-12-28)
 
 

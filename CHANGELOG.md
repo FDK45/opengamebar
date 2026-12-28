@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/FDK45/opengamebar/compare/v0.12.1...v0.13.0) (2026-12-28)
+
+
+### Features
+
+* save the last seconds of a game after something happened ([#50](https://github.com/FDK45/opengamebar/issues/50)) ([250cea9](https://github.com/FDK45/opengamebar/commit/250cea95fb8c3697a81cec97fbf38e1eca95d1d8))
+
 ## [0.12.1](https://github.com/FDK45/opengamebar/compare/v0.12.0...v0.12.1) (2026-12-28)
 
 

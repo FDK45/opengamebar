@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/FDK45/opengamebar/compare/v0.15.1...v0.16.0) (2026-12-28)
+
+
+### Features
+
+* show who is talking in Discord ([#58](https://github.com/FDK45/opengamebar/issues/58)) ([15cd160](https://github.com/FDK45/opengamebar/commit/15cd1600c10d2cf81cd6d8998db4925266cfb105))
+
 ## [0.15.1](https://github.com/FDK45/opengamebar/compare/v0.15.0...v0.15.1) (2026-12-28)
 
 

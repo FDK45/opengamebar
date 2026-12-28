@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/FDK45/opengamebar/compare/v0.17.0...v0.17.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* the mouse wheel moves the clip timeline, Ctrl and the wheel zoom ([#63](https://github.com/FDK45/opengamebar/issues/63)) ([62aaef6](https://github.com/FDK45/opengamebar/commit/62aaef66d0294029543caf50db80295f901ab5cb))
+
 ## [0.17.0](https://github.com/FDK45/opengamebar/compare/v0.16.0...v0.17.0) (2026-12-28)
 
 

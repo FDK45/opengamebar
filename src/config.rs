@@ -4,7 +4,7 @@ use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const CTRL: u8 = 1;
 pub const ALT: u8 = 2;
@@ -1216,12 +1216,61 @@ impl Config {
 
     /// Write completely first, then replace.
     pub fn save(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(folder())?;
-        // one temporary file per process, so that the app and ogb do not get in each other's way
-        let temporary = file(&format!("config.{}.tmp", std::process::id()));
-        std::fs::write(&temporary, serde_json::to_string_pretty(&self.for_file()?)?)?;
-        std::fs::rename(temporary, file("config.json"))
+        self.write(&folder())
     }
+
+    fn write(&self, folder: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(folder)?;
+        // one temporary file per process, so that the app and ogb do not get in each other's way
+        let temporary = folder.join(format!("config.{}.tmp", std::process::id()));
+        std::fs::write(&temporary, serde_json::to_string_pretty(&self.for_file()?)?)?;
+        std::fs::rename(temporary, folder.join("config.json"))
+    }
+
+    /// For the app: saves unless someone else has written the file since `seen`.
+    /// Returns the new time of the file, or None if it has to be read first.
+    pub fn save_unless_changed(&self, folder: &Path, seen: Stamp) -> std::io::Result<Option<Stamp>> {
+        let _one_at_a_time = lock_file(folder);
+        if stamp(folder) != seen {
+            return Ok(None);
+        }
+        self.write(folder)?;
+        Ok(Some(stamp(folder)))
+    }
+
+    /// For ogb: saves what was changed since `base` and keeps what the app has saved in the meantime.
+    pub fn save_changes(&self, folder: &Path, base: &Config) -> std::io::Result<()> {
+        let _one_at_a_time = lock_file(folder);
+        let now = std::fs::read_to_string(folder.join("config.json")).ok().and_then(|t| Config::from_json(&t));
+        let merged = merge(base, now.as_ref().unwrap_or(base), self);
+        let before = stamp(folder);
+        merged.write(folder)?;
+        // the app notices the change by the time of the file, and that only moves on every few milliseconds
+        for _ in 0..100 {
+            if stamp(folder) != before {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            merged.write(folder)?;
+        }
+        Ok(())
+    }
+}
+
+/// When the settings file was last written
+pub type Stamp = Option<std::time::SystemTime>;
+
+pub fn stamp(folder: &Path) -> Stamp {
+    std::fs::metadata(folder.join("config.json")).and_then(|m| m.modified()).ok()
+}
+
+/// Lets the app and ogb read and replace the settings one after the other, until it is dropped.
+/// Where the file system knows no locks, it goes on without.
+fn lock_file(folder: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir_all(folder).ok()?;
+    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(folder.join("config.lock")).ok()?;
+    file.lock().ok()?;
+    Some(file)
 }
 
 pub fn random_token() -> String {
@@ -1612,6 +1661,53 @@ mod tests {
         theirs.mute_apps = vec!["steam".into()];
         let merged = merge(&base, &ours, &theirs);
         assert_eq!((merged.voice, merged.overlay_anchor, merged.mute_apps.len()), (66, 2, 1));
+    }
+
+    /// ogb changes something again and again while the app keeps saving: nothing may get lost on either side
+    #[test]
+    fn no_change_is_lost_while_the_app_is_saving() {
+        let folder = std::env::temp_dir().join(format!("ogb-saving-{}", std::process::id()));
+        let start = Config { gsi_token: "t".into(), ..Config::default() };
+        start.write(&folder).unwrap();
+        let read = |folder: &Path| Config::from_json(&std::fs::read_to_string(folder.join("config.json")).unwrap()).unwrap();
+        let ogb = {
+            let folder = folder.clone();
+            std::thread::spawn(move || {
+                for round in 0..150 {
+                    let base = read(&folder);
+                    let party = round % 2 == 0;
+                    Config { party, ..base.clone() }.save_changes(&folder, &base).unwrap();
+                    std::thread::sleep(std::time::Duration::from_micros(300 * (round % 7)));
+                }
+            })
+        };
+        // the same steps as in the engine
+        let (mut ours, mut on_disk, mut seen) = (start.clone(), start, stamp(&folder));
+        let mut own = 0;
+        let mut follow = |ours: &mut Config| {
+            if stamp(&folder) != seen {
+                seen = stamp(&folder);
+                let theirs = read(&folder);
+                *ours = merge(&on_disk, ours, &theirs);
+                on_disk = theirs;
+            }
+            own = (own + 1) % 100;
+            ours.clip_size = own;
+            if let Some(new) = ours.save_unless_changed(&folder, seen).unwrap() {
+                (seen, on_disk) = (new, ours.clone());
+            }
+            own
+        };
+        while !ogb.is_finished() {
+            follow(&mut ours);
+        }
+        ogb.join().unwrap();
+        follow(&mut ours);
+        let last = follow(&mut ours);
+        assert!(!ours.party, "the last change of ogb has arrived in the app");
+        let file = read(&folder);
+        assert_eq!((file.party, file.clip_size), (false, last));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

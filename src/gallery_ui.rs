@@ -1,25 +1,29 @@
 //! The page with screenshots, recordings and clips. Every access to a file happens on threads of
 //! its own, because a slow disk must not hold up volume and muting.
 use crate::engine::Shared;
-use crate::gallery::{self, Item, Kind, SHORTEST, show_time};
+use crate::gallery::{self, Item, Kind};
 use crate::i18n::tr;
 use crate::platform;
 use crate::share::{self, Look};
+use crate::viewer::{self, Show, Viewer};
 use crate::widgets::*;
-use eframe::egui::{self, Align, Align2, Color32, ColorImage, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, ColorImage, FontId, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-enum Job {
+pub(crate) enum Job {
     Scan(Vec<String>, Option<PathBuf>),
     Picture(PathBuf),
     Length(Item),
-    Frame(Item, usize, Duration),
-    /// With at most this many MB, 0 = best quality
-    Cut(Item, [Duration; 2], u32, After),
+    Play(Item),
+    /// Small pictures of these moments, with a number: an older one is no longer wanted
+    Strip(Item, Vec<Duration>, u32),
+    /// With at most this many MB, 0 = best quality; and whether as H.265
+    Cut(Item, [Duration; 2], u32, bool, After),
     CopyNew(PathBuf),
     Open(Item),
     SaveCopy(Item),
@@ -29,7 +33,7 @@ enum Job {
 
 /// What happens with a new clip
 #[derive(Clone, Copy, PartialEq)]
-enum After {
+pub(crate) enum After {
     Nothing,
     Copy,
     /// the user uploads it on this page
@@ -41,8 +45,9 @@ enum Done {
     Items(Vec<Item>),
     Thumb(PathBuf, Option<ColorImage>),
     Picture(PathBuf, Option<ColorImage>),
-    Length(PathBuf, Result<(Duration, Look), String>),
-    Frame(PathBuf, usize, Duration, Option<ColorImage>),
+    Length(PathBuf, Result<(Duration, Look, bool), String>),
+    Player(PathBuf, Result<platform::Player, String>),
+    Cell(PathBuf, u32, usize, ColorImage),
     /// Something took a moment and is over
     Said(String),
     Written(String),
@@ -61,29 +66,6 @@ struct Workers {
     wanted: Wanted,
 }
 
-struct Cut {
-    range: [Duration; 2],
-    /// the moments whose pictures are shown, and those being fetched
-    shown: [Option<(Duration, Option<TextureHandle>)>; 2],
-    asked: [Option<Duration>; 2],
-    text: [Option<String>; 2],
-    /// the user is told where the clip goes before it is sent
-    ask: bool,
-}
-
-impl Cut {
-    fn new() -> Cut {
-        Cut { range: [Duration::ZERO; 2], shown: [None, None], asked: [None; 2], text: [None, None], ask: false }
-    }
-}
-
-struct Viewer {
-    item: Item,
-    length: Option<Result<(Duration, Look), String>>,
-    cut: Option<Cut>,
-}
-
-#[derive(Default)]
 pub struct Gallery {
     workers: Option<Workers>,
     items: Option<Vec<Item>>,
@@ -91,13 +73,19 @@ pub struct Gallery {
     tab: Option<String>,
     kind: u8,
     /// Small pictures and when they were last on screen; None = there is none
-    small: HashMap<PathBuf, (Option<TextureHandle>, Instant)>,
+    pub(crate) small: HashMap<PathBuf, (Option<TextureHandle>, Instant)>,
     asked: HashSet<PathBuf>,
     /// Large pictures, the newest last
-    large: Vec<(PathBuf, Option<TextureHandle>)>,
-    open: Option<Viewer>,
+    pub(crate) large: Vec<(PathBuf, Option<TextureHandle>)>,
+    pub(crate) open: Option<Viewer>,
+    /// what the viewer can go through
+    pub(crate) list: Vec<Item>,
+    pub(crate) volume: f32,
+    /// number of the newest small pictures that are wanted
+    pub(crate) strip: u32,
+    strip_wanted: Arc<AtomicU32>,
     /// something is being written or prepared
-    busy: usize,
+    pub(crate) busy: usize,
     seen: Option<Instant>,
     captures: u32,
     focused: bool,
@@ -106,10 +94,36 @@ pub struct Gallery {
     chosen: bool,
 }
 
+impl Default for Gallery {
+    fn default() -> Self {
+        Gallery {
+            workers: None,
+            items: None,
+            tab: None,
+            kind: 0,
+            small: HashMap::new(),
+            asked: HashSet::new(),
+            large: Vec::new(),
+            open: None,
+            list: Vec::new(),
+            volume: 0.7,
+            strip: 0,
+            strip_wanted: Default::default(),
+            busy: 0,
+            seen: None,
+            captures: 0,
+            focused: false,
+            scanning: false,
+            folder: String::new(),
+            chosen: false,
+        }
+    }
+}
+
 const SMALL: (u32, u32) = (384, 216);
 /// About 40 MB
 const MOST: usize = 120;
-const LARGE: u32 = 1600;
+const LARGE: u32 = 2560;
 const GAP: f32 = 10.0;
 const CAPTION: f32 = 38.0;
 
@@ -136,11 +150,6 @@ fn small_picture(item: &Item) -> Option<ColorImage> {
     read_picture(&item.path).map(|p| shrink(p, SMALL.0, SMALL.1))
 }
 
-fn frame(item: &Item, at: Duration) -> Option<ColorImage> {
-    let data = gallery::playable(item).and_then(|p| platform::video_frame(&p, at, 640)).ok()?;
-    image::load_from_memory(&data).ok().map(|p| shrink(p, 640, 640))
-}
-
 fn written(result: Result<PathBuf, String>) -> Done {
     Done::Written(match result {
         Ok(path) => format!("{}: {}", tr("Clip saved", "Clip gespeichert"), path.display()),
@@ -148,7 +157,7 @@ fn written(result: Result<PathBuf, String>) -> Done {
     })
 }
 
-fn work(job: Job, clipboard: &mut Option<arboard::Clipboard>) -> Done {
+fn work(job: Job, clipboard: &mut Option<arboard::Clipboard>, ctx: &egui::Context) -> Done {
     let mut copy = |put: &mut dyn FnMut(&mut arboard::Clipboard) -> Result<(), String>, done: &str| {
         if clipboard.is_none() {
             *clipboard = arboard::Clipboard::new().ok();
@@ -163,14 +172,16 @@ fn work(job: Job, clipboard: &mut Option<arboard::Clipboard>) -> Done {
             Done::Picture(path, picture)
         }
         Job::Length(item) => {
-            let length = gallery::playable(&item).and_then(|p| Ok((platform::video_length(&p)?, platform::video_look(&p)?)));
+            let length = gallery::playable(&item).and_then(|p| Ok((platform::video_length(&p)?, platform::video_look(&p)?, platform::can_hevc())));
             Done::Length(item.path, length)
         }
-        Job::Frame(item, side, at) => {
-            let picture = frame(&item, at);
-            Done::Frame(item.path, side, at, picture)
+        Job::Play(item) => {
+            let ctx = ctx.clone();
+            let player = gallery::playable(&item).and_then(|p| platform::Player::open(&p, move || ctx.request_repaint_of(crate::viewer::id())));
+            Done::Player(item.path, player)
         }
-        Job::Cut(item, [start, end], size, after) => match (gallery::cut(&item, start, end, size), after) {
+        Job::Strip(..) => Done::Said(String::new()), // has a thread of its own
+        Job::Cut(item, [start, end], size, hevc, after) => match (gallery::cut(&item, start, end, size, hevc), after) {
             (Ok(new), After::Copy) => Done::Copy(new),
             (Ok(new), After::Page(page)) => Done::Page(new, page),
             (Ok(new), After::Link) => match share::upload(&new) {
@@ -209,7 +220,7 @@ fn work(job: Job, clipboard: &mut Option<arboard::Clipboard>) -> Done {
 }
 
 impl Workers {
-    fn start(ctx: &egui::Context) -> Workers {
+    fn start(ctx: &egui::Context, strip: Arc<AtomicU32>) -> Workers {
         let (jobs, todo) = channel::<Job>();
         let (done, results) = channel();
         let wanted: Wanted = Default::default();
@@ -231,31 +242,57 @@ impl Workers {
                 repaint.request_repaint();
             }
         });
-        let repaint = ctx.clone();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             platform::init_thread();
             gallery::tidy_copies();
             let mut clipboard = None;
             for job in todo {
-                if matches!(job, Job::Cut(..)) {
+                let (done, ctx) = (done.clone(), ctx.clone());
+                let both = move || {
+                    ctx.request_repaint();
+                    ctx.request_repaint_of(crate::viewer::id());
+                    ctx
+                };
+                match job {
+                    Job::Strip(item, times, number) => {
+                        let wanted = strip.clone();
+                        std::thread::spawn(move || {
+                            platform::init_thread();
+                            let Ok(path) = gallery::playable(&item) else { return };
+                            let _ = platform::video_frames(&path, &times, 240, &mut |i, data| {
+                                if let Ok(picture) = image::load_from_memory(&data) {
+                                    let _ = done.send(Done::Cell(item.path.clone(), number, i, shrink(picture, 240, 240)));
+                                    both.clone()();
+                                }
+                                wanted.load(Ordering::Relaxed) == number
+                            });
+                        });
+                    }
                     // takes long; everything else goes on meanwhile
-                    let (done, repaint) = (done.clone(), repaint.clone());
-                    std::thread::spawn(move || {
-                        platform::init_thread();
-                        let _ = done.send(work(job, &mut None));
-                        repaint.request_repaint();
-                    });
-                } else if done.send(work(job, &mut clipboard)).is_err() {
-                    return;
+                    Job::Cut(..) => {
+                        std::thread::spawn(move || {
+                            platform::init_thread();
+                            let ctx = both.clone()();
+                            let _ = done.send(work(job, &mut None, &ctx));
+                            both();
+                        });
+                    }
+                    job => {
+                        let ctx = both.clone()();
+                        if done.send(work(job, &mut clipboard, &ctx)).is_err() {
+                            return;
+                        }
+                        both();
+                    }
                 }
-                repaint.request_repaint();
             }
         });
         Workers { jobs, results, wanted }
     }
 }
 
-fn date(item: &Item) -> String {
+pub(crate) fn date(item: &Item) -> String {
     let [y, m, d, h, min, _] = platform::local_time(item.time);
     if matches!(crate::i18n::code(), "en" | "zh") { format!("{y}-{m:02}-{d:02} {h:02}:{min:02}") } else { format!("{d:02}.{m:02}.{y} {h:02}:{min:02}") }
 }
@@ -266,20 +303,28 @@ fn size(bytes: u64) -> String {
 }
 
 /// `inner` as large as it fits into `outer`, in the middle
-fn fit(inner: egui::Vec2, outer: Rect) -> Rect {
+pub(crate) fn fit(inner: egui::Vec2, outer: Rect) -> Rect {
     let scale = (outer.width() / inner.x.max(1.0)).min(outer.height() / inner.y.max(1.0));
     Rect::from_center_size(outer.center(), inner * scale)
 }
 
-/// Part of a texture that fills 16:9 without distortion
-fn filling(texture: &TextureHandle, rect: Rect) -> Rect {
+/// Part of a texture that fills this rectangle without distortion
+pub(crate) fn filling(texture: &TextureHandle, rect: Rect) -> Rect {
     let (have, want) = (texture.aspect_ratio(), rect.aspect_ratio());
     let part = if have > want { vec2(want / have, 1.0) } else { vec2(1.0, have / want) };
     Rect::from_center_size(pos2(0.5, 0.5), part)
 }
 
 impl Gallery {
-    fn send(&self, job: Job) {
+    /// Pictures for the documentation have no files behind them.
+    pub(crate) fn real(&self) -> bool {
+        cfg!(not(feature = "shots"))
+    }
+
+    pub(crate) fn send(&self, job: Job) {
+        if let Job::Strip(_, _, number) = &job {
+            self.strip_wanted.store(*number, Ordering::Relaxed);
+        }
         if let Some(workers) = &self.workers {
             let _ = workers.jobs.send(job);
         }
@@ -287,16 +332,19 @@ impl Gallery {
 
     /// Frees the pictures when nobody has looked at the page for a while
     pub fn rest(&mut self) {
-        if self.seen.is_some_and(|t| t.elapsed() > Duration::from_secs(60)) && !(self.small.is_empty() && self.large.is_empty()) {
+        if self.open.is_none() && self.seen.is_some_and(|t| t.elapsed() > Duration::from_secs(60)) && !(self.small.is_empty() && self.large.is_empty()) {
             self.small.clear();
             self.large.clear();
         }
     }
 
-    fn receive(&mut self, ctx: &egui::Context, s: &mut Shared) {
+    pub(crate) fn receive(&mut self, ctx: &egui::Context, s: &mut Shared) {
         let Some(workers) = &self.workers else { return };
         let load = |picture: Option<ColorImage>| picture.map(|p| ctx.load_texture("gallery", p, TextureOptions::LINEAR));
         let mut again = false;
+        let mut notes = Vec::new();
+        let viewing = self.open.is_some();
+        let mut say = |s: &mut Shared, text: String| if viewing { notes.push(text) } else { s.toast(text) };
         for done in workers.results.try_iter().collect::<Vec<_>>() {
             match done {
                 Done::Items(items) => {
@@ -313,20 +361,32 @@ impl Gallery {
                     }
                 }
                 Done::Length(path, length) => {
-                    if let Some(open) = self.open.as_mut().filter(|o| o.item.path == path) {
+                    if let Some(open) = viewer::of(&mut self.open, &path) {
                         open.length = Some(length);
                     }
                 }
-                Done::Frame(path, side, at, picture) => {
-                    if let Some(cut) = self.open.as_mut().filter(|o| o.item.path == path).and_then(|o| o.cut.as_mut()) {
-                        cut.asked[side] = None;
-                        cut.shown[side] = Some((at, load(picture)));
+                Done::Player(path, player) => {
+                    if let Some(open) = viewer::of(&mut self.open, &path) {
+                        open.show = match player {
+                            Ok(mut player) => {
+                                player.volume(self.volume);
+                                player.play();
+                                Show::Ready(player)
+                            }
+                            Err(why) => Show::Failed(why),
+                        };
+                    }
+                }
+                Done::Cell(path, number, i, picture) => {
+                    let cut = viewer::of(&mut self.open, &path).and_then(|o| o.cut.as_mut()).filter(|c| c.takes(number));
+                    if let Some(cell) = cut.and_then(|c| c.cells.get_mut(i)) {
+                        *cell = load(Some(picture));
                     }
                 }
                 Done::Said(text) => {
                     self.busy = self.busy.saturating_sub(1);
                     if !text.is_empty() {
-                        s.toast(text);
+                        say(s, text);
                     }
                 }
                 Done::Copy(path) => {
@@ -337,21 +397,24 @@ impl Gallery {
                     self.busy = self.busy.saturating_sub(1);
                     platform::show_in_folder(&path);
                     platform::open_file(Path::new(page));
-                    s.toast(tr("Clip saved. Drag it from the folder onto the page", "Clip gespeichert. Zieh ihn aus dem Ordner auf die Seite"));
+                    say(s, tr("Clip saved. Drag it from the folder onto the page", "Clip gespeichert. Zieh ihn aus dem Ordner auf die Seite").into());
                     again = true;
                 }
                 Done::Link(link) => {
                     self.busy = self.busy.saturating_sub(1);
-                    s.toast(format!("{}: {link}", tr("Link copied, it works for 3 days", "Link kopiert, er gilt 3 Tage")));
+                    say(s, format!("{}: {link}", tr("Link copied, it works for 3 days", "Link kopiert, er gilt 3 Tage")));
                     ctx.copy_text(link);
                     again = true;
                 }
                 Done::Written(text) => {
                     self.busy = self.busy.saturating_sub(1);
-                    s.toast(text);
+                    say(s, text);
                     again = true;
                 }
             }
+        }
+        if let (Some(open), Some(text)) = (&mut self.open, notes.pop()) {
+            open.note = Some((text, Instant::now()));
         }
         if again {
             self.scan(s);
@@ -365,7 +428,7 @@ impl Gallery {
     }
 
     /// Something that takes a moment and says when it is over
-    fn act(&mut self, job: Job) {
+    pub(crate) fn act(&mut self, job: Job) {
         self.busy += 1;
         self.send(job);
     }
@@ -407,21 +470,26 @@ impl Gallery {
             self.small.entry(path).or_insert_with(|| (Some(ctx.load_texture("demo", paint(i), TextureOptions::LINEAR)), Instant::now())).1 = Instant::now();
         }
         self.open = (viewer > 0).then(|| {
-            let half = |i: usize| Some((Duration::from_secs(4 + 9 * i as u64), Some(ctx.load_texture("demo", paint(3 + i), TextureOptions::LINEAR))));
-            let range = [Duration::from_secs(4), Duration::from_secs(13)];
-            Viewer {
-                item: item(3),
-                length: Some(Ok((Duration::from_secs(31), Look { width: 2560, height: 1440, fps: 60.0 }))),
-                cut: (viewer > 1).then(|| Cut { range, shown: [half(0), half(1)], ask, ..Cut::new() }),
-            }
+            let mut open = Viewer::new(item(3), false);
+            open.length = Some(Ok((Duration::from_secs(31), Look { width: 2560, height: 1440, fps: 60.0 }, true)));
+            open.at = Duration::from_secs(9);
+            open.cut = (viewer > 1).then(|| {
+                let mut cut = viewer::Cut::new(Duration::from_secs(31));
+                (cut.range, cut.ask) = ([Duration::from_secs(4), Duration::from_secs(19)], ask);
+                let cells = cut.cells.len();
+                cut.cells = (0..cells).map(|i| Some(ctx.load_texture("demo", paint(3 + i / 3 * 3), TextureOptions::LINEAR))).collect();
+                cut
+            });
+            open
         });
+        self.list = (0..7).map(item).collect();
     }
 
     pub fn show(&mut self, ui: &mut Ui, s: &mut Shared) {
         let ctx = ui.ctx().clone();
         let real = cfg!(not(feature = "shots"));
         if self.workers.is_none() && real {
-            self.workers = Some(Workers::start(&ctx));
+            self.workers = Some(Workers::start(&ctx, self.strip_wanted.clone()));
         }
         let focused = ctx.input(|i| i.focused);
         let away = self.seen.is_none_or(|t| t.elapsed() > Duration::from_secs(2));
@@ -469,17 +537,12 @@ impl Gallery {
             );
         }
         let clicked = self.grid(ui, &shown);
-        if let Some((i, twice)) = clicked {
+        if let Some(i) = clicked {
             let item = shown[i].clone();
-            if twice && item.kind != Kind::Picture {
-                self.open = None;
-                self.act(Job::Open(item));
-            } else {
-                self.look(item);
-            }
+            self.list = shown.iter().map(|i| (*i).clone()).collect();
+            self.look(item, false);
         }
         self.places(ui, s, &items);
-        self.viewer(&ctx, &shown, &mut s.config);
         drop(shown);
         self.items = Some(items);
     }
@@ -521,8 +584,8 @@ impl Gallery {
         });
     }
 
-    /// Only the visible rows are drawn. Returns the clicked file and whether it was a double click.
-    fn grid(&mut self, ui: &mut Ui, shown: &[&Item]) -> Option<(usize, bool)> {
+    /// Only the visible rows are drawn. Returns the clicked file.
+    fn grid(&mut self, ui: &mut Ui, shown: &[&Item]) -> Option<usize> {
         let p = colors(ui);
         let columns = if ui.available_width() > 560.0 { 3 } else { 2 };
         let width = (ui.available_width() - GAP * (columns - 1) as f32) / columns as f32;
@@ -581,8 +644,8 @@ impl Gallery {
             } else {
                 line(3.0, &when, p.weak);
             }
-            if response.clicked() || response.double_clicked() {
-                clicked = Some((i, response.double_clicked()));
+            if response.clicked() {
+                clicked = Some(i);
             }
             let source = if item.source.is_empty() { tr("Own folder", "Eigener Ordner") } else { item.source };
             response.on_hover_text(if item.size > 0 { format!("{source}, {}", size(item.size)) } else { source.into() }).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -654,15 +717,19 @@ impl Gallery {
         });
     }
 
-    fn look(&mut self, item: Item) {
+    pub(crate) fn look(&mut self, item: Item, full: bool) {
+        self.seen = Some(Instant::now());
         if item.kind == Kind::Picture {
             self.fetch(&item.path);
+        } else {
+            self.send(Job::Play(item.clone()));
+            self.send(Job::Length(item.clone()));
         }
-        self.open = Some(Viewer { item, length: None, cut: None });
+        self.open = Some(Viewer::new(item, full));
     }
 
     /// Loads a large picture, unless it is there or on its way
-    fn fetch(&mut self, path: &Path) {
+    pub(crate) fn fetch(&mut self, path: &Path) {
         if !self.large.iter().any(|(p, _)| p == path) {
             self.large.push((path.to_path_buf(), None));
             if self.large.len() > 3 {
@@ -671,307 +738,6 @@ impl Gallery {
             self.send(Job::Picture(path.to_path_buf()));
         }
     }
-
-    fn viewer(&mut self, ctx: &egui::Context, shown: &[&Item], config: &mut crate::config::Config) {
-        let Some(mut open) = self.open.take() else { return };
-        let screen = ctx.content_rect();
-        let width = (screen.width() - 90.0).clamp(420.0, 1000.0);
-        let height = (screen.height() - 190.0).clamp(200.0, 700.0);
-        let style = ctx.global_style();
-        let frame = Frame::popup(&style).inner_margin(Margin::same(16)).shadow(egui::Shadow::NONE);
-        let place = shown.iter().position(|i| i.path == open.item.path);
-        let mut go: Option<isize> = None;
-        let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("viewer")).frame(frame).show(ctx, |ui| {
-            ui.set_width(width);
-            ui.horizontal(|ui| {
-                let name = if open.item.game.is_empty() { date(&open.item) } else { open.item.game.clone() };
-                ui.add(egui::Label::new(bold(name, 16.0)).truncate());
-                if !open.item.game.is_empty() {
-                    hint(ui, &date(&open.item));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close |= icon_button(ui, Icon::Remove, tr("Close", "Schließen"), 28.0).clicked();
-                });
-            });
-            if open.cut.is_some() {
-                self.cutting(ui, &mut open, width, config);
-                return;
-            }
-            let small = self.small.get(&open.item.path).and_then(|(t, _)| t.as_ref());
-            let large = self.large.iter().find(|(p, _)| *p == open.item.path).and_then(|(_, t)| t.as_ref());
-            let shape = large.or(small).map_or(vec2(16.0, 9.0), |t| t.resolution_vec2());
-            let area = fit(shape, Rect::from_min_size(Pos2::ZERO, vec2(width, height))).size();
-            let (rect, response) = ui.allocate_exact_size(vec2(width, area.y), Sense::click());
-            let rect = Rect::from_center_size(rect.center(), area);
-            let p = colors(ui);
-            match large.or(small) {
-                Some(texture) => {
-                    ui.painter().add(egui::epaint::RectShape::filled(rect, 4.0, Color32::WHITE).with_texture(texture.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))));
-                }
-                None => {
-                    ui.painter().rect_filled(rect, 4.0, p.back);
-                }
-            }
-            let video = open.item.kind != Kind::Picture;
-            if video {
-                ui.painter().circle_filled(rect.center(), 30.0, Color32::from_black_alpha(170));
-                Icon::Play.paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(34.0, 34.0)), Color32::WHITE);
-                if response.on_hover_text(tr("Play", "Abspielen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.act(Job::Open(open.item.clone()));
-                }
-            }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if primary(ui, if video { tr("Play", "Abspielen") } else { tr("Open", "Öffnen") }).clicked() {
-                    self.act(Job::Open(open.item.clone()));
-                }
-                if video && ui.button(tr("Cut and share", "Zuschneiden und teilen")).clicked() {
-                    open.cut = Some(Cut::new());
-                    self.send(Job::Length(open.item.clone()));
-                }
-                if ui.button(tr("Copy", "Kopieren")).clicked() {
-                    self.act(if video { Job::CopyFile(open.item.clone()) } else { Job::CopyPicture(open.item.path.clone()) });
-                }
-                if open.item.kind == Kind::SteamClip && ui.button(tr("Save as MP4", "Als MP4 speichern")).clicked() {
-                    self.act(Job::SaveCopy(open.item.clone()));
-                }
-                if ui.button(tr("Show in folder", "Im Ordner zeigen")).clicked() {
-                    platform::show_in_folder(&open.item.path);
-                }
-                if self.busy > 0 {
-                    ui.spinner();
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    for (step, icon, name) in [(1, Icon::Next, tr("Older", "Älter")), (-1, Icon::Previous, tr("Newer", "Neuer"))] {
-                        let there = place.is_some_and(|i| i.checked_add_signed(step).is_some_and(|i| i < shown.len()));
-                        ui.add_enabled_ui(there, |ui| {
-                            if icon_button(ui, icon, name, 30.0).clicked() {
-                                go = Some(step);
-                            }
-                        });
-                    }
-                });
-            });
-        });
-        let cutting = open.cut.is_some();
-        if modal.is_top_modal && !modal.any_popup_open {
-            ctx.input(|i| {
-                if !cutting && i.key_pressed(egui::Key::ArrowRight) {
-                    go = Some(1);
-                } else if !cutting && i.key_pressed(egui::Key::ArrowLeft) {
-                    go = Some(-1);
-                }
-            });
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                if cutting { open.cut = None } else { close = true }
-            }
-            close |= !cutting && modal.backdrop_response.clicked();
-        }
-        if close {
-            return;
-        }
-        match go.and_then(|step| place?.checked_add_signed(step)).filter(|i| *i < shown.len()) {
-            Some(next) => {
-                self.look(shown[next].clone());
-                // and the one after it, so that it is there at once
-                let after = next.checked_add_signed(go.unwrap_or(1)).and_then(|i| shown.get(i));
-                if let Some(item) = after.filter(|i| i.kind == Kind::Picture && !platform::only_online(&i.path)) {
-                    self.fetch(&item.path);
-                }
-            }
-            None => self.open = Some(open),
-        }
-    }
-
-    fn cutting(&mut self, ui: &mut Ui, open: &mut Viewer, width: f32, config: &mut crate::config::Config) {
-        let p = colors(ui);
-        let size = &mut config.clip_size;
-        let back = |ui: &mut Ui| ui.button(tr("Back", "Zurück")).clicked();
-        let (length, look) = match &open.length {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    hint(ui, tr("Reading the video …", "Video wird gelesen …"));
-                });
-                if back(ui) {
-                    open.cut = None;
-                }
-                return;
-            }
-            Some(Err(e)) => {
-                ui.label(RichText::new(e).color(p.warning));
-                ui.horizontal(|ui| {
-                    if back(ui) {
-                        open.cut = None;
-                    }
-                    if primary(ui, tr("Play", "Abspielen")).clicked() {
-                        self.act(Job::Open(open.item.clone()));
-                    }
-                });
-                return;
-            }
-            Some(Ok(found)) => *found,
-        };
-        let Some(cut) = &mut open.cut else { return };
-        if cut.range[1].is_zero() {
-            cut.range[1] = length;
-        }
-        let half = (width - GAP) / 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            for side in 0..2 {
-                ui.vertical(|ui| {
-                    ui.set_width(half);
-                    let (rect, _) = ui.allocate_exact_size(vec2(half, half * 9.0 / 16.0), Sense::hover());
-                    ui.painter().rect_filled(rect, 4.0, p.back);
-                    if let Some((_, Some(texture))) = &cut.shown[side] {
-                        ui.painter().image(texture.id(), fit(texture.resolution_vec2(), rect), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-                    }
-                    let name = [tr("Start", "Anfang"), tr("End", "Ende")][side];
-                    ui.horizontal(|ui| {
-                        ui.label(bold(name, 14.0));
-                        let mut text = cut.text[side].clone().unwrap_or_else(|| show_time(cut.range[side]));
-                        let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(64.0));
-                        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
-                        if field.has_focus() {
-                            cut.text[side] = Some(text);
-                        } else if let Some(time) = cut.text[side].take().and_then(|t| gallery::parse_time(&t)) {
-                            set(cut, side, time, length);
-                        }
-                        for (label, step) in [("−1 s", -1.0), ("−0.1", -0.1), ("+0.1", 0.1), ("+1 s", 1.0f64)] {
-                            if ui.add(egui::Button::new(RichText::new(label).size(12.5)).min_size(vec2(0.0, 26.0))).clicked() {
-                                let time = (cut.range[side].as_secs_f64() + step).max(0.0);
-                                set(cut, side, Duration::from_secs_f64(time), length);
-                            }
-                        }
-                    });
-                });
-            }
-        });
-        bar(ui, cut, length);
-        for side in 0..2 {
-            // the very last moment has no picture
-            let at = cut.range[side].min(length.saturating_sub(Duration::from_millis(100)));
-            if cut.asked[side].is_none() && cut.shown[side].as_ref().is_none_or(|(shown, _)| *shown != at) && self.workers.is_some() {
-                cut.asked[side] = Some(at);
-                self.send(Job::Frame(open.item.clone(), side, at));
-            }
-        }
-        let [start, end] = cut.range;
-        let shape = (*size > 0).then(|| share::shape(look, end - start, *size));
-        ui.horizontal(|ui| {
-            ui.label(tr("Size", "Größe"));
-            choice(ui, size, &[(0, tr("Best quality", "Beste Qualität")), (10, "10 MB"), (20, "20 MB"), (50, "50 MB")]);
-            if *size > 0 {
-                let own = ui.add(egui::DragValue::new(size).range(2..=2000).suffix(" MB"));
-                own.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Size", "Größe")));
-            }
-            match &shape {
-                None => {}
-                Some(Ok(s)) => hint(ui, &format!("{} × {}, {:.0} fps", s.look.width, s.look.height, s.look.fps)),
-                Some(Err(e)) => drop(ui.label(RichText::new(e).small().color(p.warning))),
-            }
-        });
-        let possible = !matches!(shape, Some(Err(_)));
-        let (mut leave, mut save) = (false, None);
-        if cut.ask {
-            let mut to = share::SERVICES.iter().position(|(key, ..)| *key == config.share_with).unwrap_or(0);
-            let names: Vec<(usize, &str)> = share::SERVICES.iter().enumerate().map(|(i, (_, name, _))| (i, *name)).collect();
-            ui.horizontal(|ui| {
-                ui.label(tr("Share with", "Teilen über"));
-                choice(ui, &mut to, &names);
-            });
-            let (key, _, page) = share::SERVICES[to];
-            if key != config.share_with {
-                config.share_with = key.into();
-            }
-            let text = match page {
-                Some(_) => tr(
-                    "Saves the clip, opens the upload page in your browser and shows you the file. Drag it onto the page. There you decide who can watch it.",
-                    "Speichert den Clip, öffnet die Upload-Seite in deinem Browser und zeigt dir die Datei. Zieh sie auf die Seite. Dort entscheidest du, wer den Clip sehen kann.",
-                ),
-                None => tr(
-                    "The clip goes to litterbox.catbox.moe, a free service that is not part of OpenGameBar. Anyone with the link can watch it. It is deleted there after 3 days, and you cannot delete it earlier.",
-                    "Der Clip geht an litterbox.catbox.moe, einen kostenlosen Dienst, der nicht zu OpenGameBar gehört. Jeder mit dem Link kann ihn ansehen. Dort wird er nach 3 Tagen gelöscht, früher löschen kannst du ihn nicht.",
-                ),
-            };
-            hint(ui, text);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled_ui(possible, |ui| {
-                        primary(ui, if page.is_some() { tr("Save and open page", "Speichern und Seite öffnen") } else { tr("Upload and copy link", "Hochladen und Link kopieren") })
-                    })
-                    .inner
-                    .clicked()
-                {
-                    save = Some(page.map_or(After::Link, After::Page));
-                }
-                if ui.button(tr("Cancel", "Abbrechen")).clicked() {
-                    cut.ask = false;
-                }
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(possible, |ui| {
-                    if primary(ui, tr("Save clip", "Clip speichern")).clicked() {
-                        save = Some(After::Nothing);
-                    }
-                    if ui
-                        .button(tr("Save and copy", "Speichern und kopieren"))
-                        .on_hover_text(tr("Then paste it into any chat", "Danach in einen beliebigen Chat einfügen"))
-                        .clicked()
-                    {
-                        save = Some(After::Copy);
-                    }
-                    cut.ask = ui.button(tr("Share", "Teilen")).clicked();
-                });
-                leave |= back(ui);
-                hint(ui, &format!("{} {}. {}", tr("Length", "Länge"), show_time(end - start), tr("The original stays as it is", "Das Original bleibt, wie es ist")));
-            });
-        }
-        if let Some(after) = save {
-            self.act(Job::Cut(open.item.clone(), [start, end], *size, after));
-            leave = true;
-        }
-        if leave {
-            open.cut = None;
-        }
-    }
-}
-
-/// Moves one end; the other one is never crossed.
-fn set(cut: &mut Cut, side: usize, time: Duration, length: Duration) {
-    cut.range[side] = if side == 0 { time.min(cut.range[1].saturating_sub(SHORTEST)) } else { time.clamp((cut.range[0] + SHORTEST).min(length), length) };
-}
-
-/// The whole video with a handle at each end of the clip
-fn bar(ui: &mut Ui, cut: &mut Cut, length: Duration) {
-    let p = colors(ui);
-    let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click_and_drag());
-    let rect = outer.shrink2(vec2(7.0, 6.0));
-    let total = length.as_secs_f64().max(0.001);
-    let x = |t: Duration| rect.left() + rect.width() * (t.as_secs_f64() / total) as f32;
-    let id = response.id.with("side");
-    if let Some(at) = response.interact_pointer_pos() {
-        let started = response.drag_started() || response.clicked() || response.is_pointer_button_down_on() && !response.dragged();
-        if started {
-            let near = usize::from((at.x - x(cut.range[1])).abs() < (at.x - x(cut.range[0])).abs());
-            ui.data_mut(|d| d.insert_temp(id, near));
-        }
-        let side = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
-        let time = f64::from(((at.x - rect.left()) / rect.width()).clamp(0.0, 1.0)) * total;
-        set(cut, side, Duration::from_secs_f64(time), length);
-    }
-    let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, p.back);
-    let (from, to) = (x(cut.range[0]), x(cut.range[1]));
-    painter.rect_filled(Rect::from_x_y_ranges(from..=to, rect.y_range()), 0.0, p.accent.gamma_multiply(0.35));
-    for at in [from, to] {
-        painter.rect_filled(Rect::from_center_size(pos2(at, outer.center().y), vec2(8.0, 30.0)), 3.0, p.accent);
-    }
-    painter.text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, show_time(length), FontId::proportional(12.0), p.weak);
-    response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
 }
 
 #[cfg(test)]
@@ -979,24 +745,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_ends_of_a_clip_never_cross() {
-        let s = Duration::from_secs;
-        let mut cut = Cut { range: [s(2), s(8)], ..Cut::new() };
-        set(&mut cut, 0, s(9), s(10));
-        assert_eq!(cut.range, [s(8) - SHORTEST, s(8)]);
-        set(&mut cut, 1, s(1), s(10));
-        assert_eq!(cut.range, [s(8) - SHORTEST, s(8)]);
-        set(&mut cut, 1, s(99), s(10));
-        set(&mut cut, 0, s(0), s(10));
-        assert_eq!(cut.range, [s(0), s(10)]);
-    }
-
-    #[test]
     fn small_pictures_keep_their_shape() {
         let wide = shrink(image::DynamicImage::new_rgb8(3440, 1440), 384, 216);
         assert_eq!(wide.resolution(), [384, 161]);
         assert_eq!(shrink(image::DynamicImage::new_rgb8(20, 10), 384, 216).resolution(), [20, 10]);
-        let rect = fit(vec2(400.0, 100.0), Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0)));
+        let rect = fit(vec2(400.0, 100.0), Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 200.0)));
         assert_eq!((rect.width(), rect.height(), rect.center()), (200.0, 50.0, pos2(100.0, 100.0)));
     }
 }

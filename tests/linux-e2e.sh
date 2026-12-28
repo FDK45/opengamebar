@@ -383,6 +383,10 @@ check "every picture and sound in it can be decoded" "" ffmpeg -v error -i "$ALL
 check "it begins where Steam says" same sh -c "ffmpeg -v error -i '$ALL' -frames:v 1 '$T/a.png'; ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -ss 1.5 -frames:v 1 '$T/b.png'; ffmpeg -i '$T/a.png' -i '$T/b.png' -lavfi ssim -f null - 2>&1 | grep -oE 'All:[0-9.]+' | awk -F: '{print (\$2 > 0.95) ? \"same\" : \"other \" \$2}'"
 SMALL=$(ogb gallery clip "$HOME/Videos/OpenGameBar/Some Game/a.mp4" 0 5 --size 2 | python3 -c "import json,sys; print(json.load(sys.stdin)['written'])")
 check "a clip for a chat is small enough" ok sh -c "[ \$(stat -c %s '$SMALL') -le 2000000 ] && echo ok"; check "and as long as wanted" 5.0 seconds "$SMALL"
+codec() { ffprobe -v error -select_streams v -show_entries stream=codec_name,codec_tag_string -of csv=p=0 "$1"; }
+check "a clip is H.264, which plays everywhere" "h264,avc1" codec "$SMALL"
+ogb set clip_hevc on >/dev/null; NEW=$(ogb gallery clip "$HOME/Videos/OpenGameBar/Some Game/a.mp4" 0 5 --size 2 | python3 -c "import json,sys; print(json.load(sys.stdin)['written'])")
+check "or H.265 if wanted" "hevc,hvc1" codec "$NEW"; check "which is also small enough" ok sh -c "[ \$(stat -c %s '$NEW') -le 2000000 ] && echo ok"; ogb set clip_hevc off >/dev/null
 # never the real service: a server on this computer that keeps what it gets
 python3 -c "
 import http.server
@@ -397,7 +401,19 @@ check "a link for friends" https://litter.catbox.moe/abc123.mp4 echo "$LINK"
 check "the whole clip was sent, without its name" "True False" python3 -c "d=open('$T/sent','rb').read(); print(open('$SMALL','rb').read() in d, b' clip.mp4' in d)"
 check "a file outside is refused" 1 sh -c "'$BIN/ogb' gallery clip /etc/passwd 0 1 2>/dev/null; echo \$?"
 check "nothing half done is left" 0 sh -c "find '$T' -name '*.part.*' | wc -l"; check "Steam's files are untouched" "$BEFORE" state
-xdotool search --name '^OpenGameBar$' >/dev/null 2>&1; sleep 0.2
+# the window that shows and cuts them; places inside of it are fixed for its first size
+place() { read -r X Y < <(xwininfo -name "$1" | awk '/Absolute/ {printf "%s ", $NF}'); }; at() { xdotool mousemove $((X + $1)) $((Y + $2)) click 1; }
+shot() { [ -z "${PICTURES:-}" ] || ffmpeg -v error -y -f x11grab -video_size 1920x1080 -i "$DISPLAY" -frames:v 1 "$PICTURES/$1.png"; }
+place OpenGameBar; at 90 352; sleep 1.5; shot capture; at 325 530
+look() { xdotool search --onlyvisible --name '^Some Game' 2>/dev/null | wc -l; }; newest() { seconds "$(ls -t "$HOME/Videos/OpenGameBar/Some Game"/*.mp4 | head -1)"; }
+check "a click on a video opens a window for it" 1 look; sleep 1; check "it plays with sound" OpenGameBar field sink-inputs ffmpeg "s['properties']['application.name']"; shot viewer
+xdotool key space; sleep 0.5; check "the space bar stops it" "" field sink-inputs ffmpeg "s['index']"
+place 'Some Game – OpenGameBar'; at 255 793; sleep 1.5; for key in shift+Left shift+Left shift+Left shift+Left shift+Left shift+Right i shift+Right shift+Right o; do xdotool key $key; sleep 0.3; done
+sleep 0.5; shot cut; at 80 793; check "a clip from the first to the third second" 2.0 newest
+sleep 1; at 255 793; sleep 1; xdotool mousemove $((X + 1158)) $((Y + 645)) mousedown 1; for x in 1100 1000 900 800 700 650 610 592; do xdotool mousemove $((X + x)) $((Y + 645)); sleep 0.05; done; sleep 0.2; xdotool mouseup 1
+sleep 0.5; shot dragged; at 80 793; check "or by dragging its end to the middle" 2.5 newest
+sleep 0.5; xdotool key f; check "full screen" 1920x1080 sh -c "xwininfo -name 'Some Game – OpenGameBar' | awk '/Width|Height/ {print \$2}' | paste -sd x"; shot full
+xdotool key Escape; sleep 0.5; xdotool key Escape; check "Escape leaves it and then closes the window" 0 look
 ;;
 replay) # the last seconds of the game, saved after they happened
 buffering() { pgrep -c -P $APP ffmpeg; }; clips() { find "$HOME/Videos" -name '*.mp4' 2>/dev/null; }

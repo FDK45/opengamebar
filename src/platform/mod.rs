@@ -4,12 +4,15 @@ mod clip;
 #[cfg(windows)]
 mod encoder;
 #[cfg(windows)]
+mod player;
+#[cfg(windows)]
 mod recorder;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use self::{
-    clip::*,
+    clip::{can_hevc, cut_video, video_frames, video_length, video_look},
+    player::Player,
     recorder::{Recorder, Replay},
     windows::*,
 };
@@ -17,7 +20,9 @@ pub use self::{
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use self::linux::*;
+mod linux_player;
+#[cfg(target_os = "linux")]
+pub use self::{linux::*, linux_player::Player};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod other;

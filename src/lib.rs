@@ -35,6 +35,7 @@ pub mod strong;
 pub mod teamspeak;
 pub mod ui;
 pub mod update;
+pub mod viewer;
 pub mod voice;
 pub mod widgets;
 pub mod xbox_bar;

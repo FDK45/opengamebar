@@ -166,7 +166,7 @@ fn gallery(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
                 _ => return Err("use gallery clip <file> <from> <to> [--size <MB>]".into()),
             };
             let (from, to) = (gallery::parse_time(from).ok_or("from: use seconds or mm:ss")?, gallery::parse_time(to).ok_or("to: use seconds or mm:ss")?);
-            gallery::cut(&video(config, file)?, from, to, size).map(|new| json!({ "written": new }))
+            gallery::cut(&video(config, file)?, from, to, size, config.clip_hevc && platform::can_hevc()).map(|new| json!({ "written": new }))
         }
         ["link", file] => {
             let file = gallery::playable(&video(config, file)?)?;
@@ -438,7 +438,7 @@ pub fn run(arguments: &[String]) -> Result<Value, String> {
     let result = execute(&mut config, &arguments)?;
     if config != base {
         // what the app has saved in the meantime is kept
-        crate::config::merge(&base, &Config::load(), &config).save().map_err(|e| format!("could not save settings: {e}"))?;
+        config.save_changes(&crate::config::folder(), &base).map_err(|e| format!("could not save settings: {e}"))?;
     }
     Ok(result)
 }

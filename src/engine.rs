@@ -1283,8 +1283,8 @@ impl Engine {
     }
 }
 
-fn file_time() -> Option<std::time::SystemTime> {
-    std::fs::metadata(file("config.json")).and_then(|m| m.modified()).ok()
+fn file_time() -> config::Stamp {
+    config::stamp(&config::folder())
 }
 
 /// Do both names mean the same program?
@@ -1883,14 +1883,19 @@ impl Engine {
                 changed_at = Some(Instant::now());
                 saved = config;
             }
-            if file_stamp == file_time() && changed_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
-                changed_at = None;
-                match saved.save() {
-                    Ok(()) => {
+            if changed_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
+                match saved.save_unless_changed(&config::folder(), file_stamp) {
+                    Ok(Some(stamp)) => {
                         on_disk = saved.clone();
-                        file_stamp = file_time();
+                        file_stamp = stamp;
+                        changed_at = None;
                     }
-                    Err(e) => lock(&state).toast(format!("{}: {e}", tr("Could not save settings", "Einstellungen nicht gespeichert"))),
+                    // ogb was faster: its change is read first
+                    Ok(None) => {}
+                    Err(e) => {
+                        changed_at = None;
+                        lock(&state).toast(format!("{}: {e}", tr("Could not save settings", "Einstellungen nicht gespeichert")));
+                    }
                 }
             }
         }

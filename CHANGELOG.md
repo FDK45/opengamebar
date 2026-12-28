@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/FDK45/opengamebar/compare/v0.13.0...v0.14.0) (2026-12-28)
+
+
+### Features
+
+* warn about a loud voice only at night ([#52](https://github.com/FDK45/opengamebar/issues/52)) ([1fa3f69](https://github.com/FDK45/opengamebar/commit/1fa3f69702664c3a83f1282e5445829a82e433d6))
+
 ## [0.13.0](https://github.com/FDK45/opengamebar/compare/v0.12.1...v0.13.0) (2026-12-28)
 
 

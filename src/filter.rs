@@ -125,6 +125,8 @@ pub enum Status {
 
 /// Name under which other programs see the filtered microphone. On Windows the driver's own name follows.
 pub const OUTPUT_NAME: &str = "OpenGameBar Microphone";
+/// The same for PulseAudio and PipeWire
+pub const SOURCE: &str = "opengamebar_mic";
 
 fn is_virtual(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -191,6 +193,18 @@ pub fn microphone(wanted: &str) -> Result<cpal::Device, String> {
     let names: Vec<_> = devices.iter().map(name).collect();
     let default = default.map(|d| name(&d)).and_then(|d| names.iter().position(|n| *n == d));
     pick(&names, default, wanted).map(|i| devices.swap_remove(i)).ok_or_else(none)
+}
+
+/// The user's own voice for a recording: this microphone, or what the running filter makes of it
+#[derive(Clone, Debug)]
+pub struct Voice {
+    pub microphone: String,
+    pub cleaned: bool,
+}
+
+pub fn device_of(voice: &Voice) -> Result<cpal::Device, String> {
+    let clean = || cpal::default_host().input_devices().ok()?.find(|d| is_cable(&name(d)));
+    voice.cleaned.then(clean).flatten().map_or_else(|| microphone(&voice.microphone), Ok)
 }
 
 /// Runs as long as it is held.
@@ -307,8 +321,6 @@ mod io {
     use std::io::{Read, Write};
     use std::os::unix::fs::OpenOptionsExt;
     use std::process::{Child, Command, Stdio};
-
-    const SOURCE: &str = "opengamebar_mic";
 
     pub struct Parts {
         recorder: Child,

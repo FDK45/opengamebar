@@ -69,6 +69,10 @@ if [ $2 = party ] || [ $2 = music ]; then # a music player registered with the s
   # the window of the same game: a report only counts for the game in front
   mkdir "$T/window"; cp "$(which xterm)" "$T/window/dota2"; ogb game add dota2 >/dev/null
 fi
+if [ $2 = talking ]; then # the disk can be told to be almost full
+  mkdir "$T/tools"; export PATH=$T/tools:$PATH
+  printf '#!/bin/sh\n[ -f "%s" ] || exec /usr/bin/df "$@"\necho header; echo "disk 9 9 $(cat "%s") 99%% /"\n' "$T/free" "$T/free" >"$T/tools/df"; chmod +x "$T/tools/df"
+fi
 if [ $2 = messages ]; then # notifications travel over the session bus
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 & sleep 0.5
@@ -171,6 +175,11 @@ pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 0
 press ctrl+F9; check "screenshot in the folder of the game" 1 sh -c "ls '$HOME'/Pictures/OpenGameBar/Fakegame/*.png 2>/dev/null | wc -l"
 press ctrl+F10; check "recording starts" 1 sh -c "ls '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4 2>/dev/null | wc -l"; sleep 2; press ctrl+F10; sleep 1
 check "recording has video and audio" "audio video" sh -c "ffprobe -v error -show_entries stream=codec_type -of csv=p=0 '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4 | sort | xargs"
+videos() { ls "$HOME"/Videos/OpenGameBar/Fakegame/*.mp4 2>/dev/null | wc -l; }
+encoders() { pgrep -c -P $APP ffmpeg; }
+press ctrl+F10; check "second recording" 2 videos; echo 500000 >"$T/free"; check "disk almost full: it ends by itself" 0 encoders
+check "and the file is complete" 2 sh -c "for f in '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4; do ffprobe -v error \"\$f\" && echo; done | wc -l"
+press ctrl+F10; sleep 1; check "no new one without space" 2 videos; rm "$T/free"
 ;;
 crash)
 "$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
@@ -231,6 +240,9 @@ stays_closed() { # description, runs meanwhile
   local open=0; "${@:2}" & local p=$!; while kill -0 $p 2>/dev/null; do [ "$(muted discord)" = True ] || open=$((open + 1)); sleep 0.05; done
   if [ $open = 0 ]; then echo "ok    $1"; else echo "FAILED $1: open $open times"; FAILED=1; fi
 }
+loudness() { ffmpeg -v info -i "$(ls "$HOME"/Videos/OpenGameBar/*/*.mp4 "$HOME"/Videos/OpenGameBar/*.mp4 2>/dev/null | tail -1)" -vn -af volumedetect -f null - 2>&1 | grep -a -o 'max_volume: -*[0-9]*' | cut -d' ' -f2; }
+film() { press ctrl+F10; sleep 1; talk 2; press ctrl+F10; sleep 1.5; local db; db=$(loudness); if [ "${db:--99}" -gt -40 ]; then echo heard; else echo silent; fi; }
+check "recording: the own voice stays out" silent film; ogb set record_voice on >/dev/null; sleep 1; check "wanted: the own voice is in it" heard film
 ogb mute remove discord >/dev/null; sleep 1; check "switched off: microphone always open" False muted discord
 ogb set voice_gate on >/dev/null; check "silent: microphone closed" True muted discord; check "silent: music normal" 80 volume spotify
 talk 5 & P=$!; check "I talk: microphone open" False muted discord; check "I talk: music quieter" 16 volume spotify; wait $P

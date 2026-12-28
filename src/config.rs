@@ -601,6 +601,8 @@ pub struct Config {
     pub gallery_folders: Vec<String>,
     /// Largest size of a new clip in MB, 0 = best quality
     pub clip_size: u32,
+    /// The user's own voice in recordings too
+    pub record_voice: bool,
     /// Service chosen last, a key of `share::SERVICES`
     pub share_with: String,
     /// The microphone is only open in voice chat while you are talking
@@ -709,6 +711,7 @@ impl Default for Config {
             gallery_folders: Vec::new(),
             clip_size: 0,
             share_with: "youtube".into(),
+            record_voice: false,
             voice_gate: false,
             noise_filter: false,
             microphone: String::new(),

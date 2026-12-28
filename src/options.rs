@@ -128,6 +128,11 @@ pub const OPTIONS: &[Opt] = &[
     ),
     opt("clip_size", Kind::Whole(0, 2000), "Largest size of a new clip in MB, so that it fits into a chat; picture size and quality follow from it. 0 = best quality."),
     opt(
+        "record_voice",
+        Kind::Switch,
+        "Put the user's microphone into recordings too, cleaned if the noise filter runs. It is recorded even while voice chats are muted, so ask before switching it on.",
+    ),
+    opt(
         "share_with",
         Kind::Choice(&["youtube", "streamable", "litterbox"]),
         "Service offered first when the user shares a clip. YouTube and Streamable: their upload page opens in the browser. Litterbox: the app uploads the clip and copies the link.",

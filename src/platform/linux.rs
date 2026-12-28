@@ -803,6 +803,12 @@ fn file_name(extension: &str) -> String {
     format!("{}.{extension}", time.trim())
 }
 
+/// Bytes that are still free where this folder is
+pub fn free_space(folder: &std::path::Path) -> Option<u64> {
+    let text = output("df", &["-Pk", folder.to_str()?])?;
+    text.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|kilobytes| kilobytes * 1024)
+}
+
 fn ffmpeg(rate: &str) -> Result<Command, String> {
     let [x, y, w, h] = game_screen().ok_or(tr("needs an X11 session", "braucht eine X11-Sitzung"))?;
     let display = std::env::var("DISPLAY").unwrap_or_default();
@@ -846,14 +852,24 @@ impl Recorder {
         &self.path
     }
 
-    pub fn start(game: Option<&str>) -> Result<Self, String> {
+    /// ffmpeg does not tell while it is running
+    pub fn heard(&self) -> (bool, bool) {
+        (true, true)
+    }
+
+    pub fn start(game: Option<&str>, voice: Option<crate::filter::Voice>) -> Result<Self, String> {
         let path = target_folder(true, game)?.join(file_name("mp4"));
         let mut error = String::new();
         // without a reachable sound server, record at least the picture
         for sound in [true, false] {
             let mut command = ffmpeg("60")?;
             if sound {
-                command.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@", "-c:a", "aac", "-b:a", "160k"]);
+                command.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@"]);
+                if let Some(voice) = &voice {
+                    let source = if voice.cleaned { crate::filter::SOURCE } else { "@DEFAULT_SOURCE@" };
+                    command.args(["-f", "pulse", "-i", source, "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]", "-map", "0:v", "-map", "[a]"]);
+                }
+                command.args(["-c:a", "aac", "-b:a", "160k"]);
             }
             command.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]).arg(&path).stdin(Stdio::piped());
             let mut child = start(&mut command)?;

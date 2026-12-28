@@ -1,6 +1,7 @@
 //! Screen recording as MP4 with sound, via the Windows capture interface.
 //! The graphics card's encoder is used if there is one.
 use super::windows::{capture_monitor, file_name, init_thread, target_folder};
+use crate::filter::Voice;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -30,28 +31,44 @@ const AUDIO_CHUNK_MS: u64 = 20;
 /// how long audio may be in flight before silence is inserted
 const AUDIO_DELAY_MS: u64 = 120;
 
+/// Whether anything but silence has arrived so far
+#[derive(Clone, Default)]
+struct Heard {
+    game: Arc<AtomicBool>,
+    voice: Arc<AtomicBool>,
+}
+
+fn notice(flag: &AtomicBool, samples: &[f32], quiet: f32) {
+    if !flag.load(Ordering::Relaxed) && samples.iter().any(|s| s.abs() > quiet) {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
 pub struct Recorder {
     stop: Arc<AtomicBool>,
     path: PathBuf,
+    heard: Heard,
     thread: std::thread::JoinHandle<std::result::Result<PathBuf, String>>,
 }
 
 impl Recorder {
-    pub fn start(game: Option<&str>) -> std::result::Result<Self, String> {
+    pub fn start(game: Option<&str>, voice: Option<Voice>) -> std::result::Result<Self, String> {
         let folder = target_folder(true, game)?;
         let stop = Arc::new(AtomicBool::new(false));
         let (ready, started) = channel();
         let flag = stop.clone();
+        let heard = Heard::default();
+        let ears = heard.clone();
         let thread = std::thread::spawn(move || {
             init_thread();
             let name = file_name("mp4");
-            record(&folder, &name, flag, |path| {
+            record(&folder, &name, flag, voice, &ears, |path| {
                 let _ = ready.send(path);
             })
             .map_err(|e| e.to_string())
         });
         match started.recv_timeout(Duration::from_secs(8)) {
-            Ok(path) => Ok(Recorder { stop, path, thread }),
+            Ok(path) => Ok(Recorder { stop, path, heard, thread }),
             Err(_) => {
                 stop.store(true, Ordering::Relaxed);
                 if thread.is_finished() { Err(thread.join().ok().and_then(|r| r.err()).unwrap_or_default()) } else { Err("timeout".into()) }
@@ -64,20 +81,27 @@ impl Recorder {
         &self.path
     }
 
+    /// Neither sound of the programs nor the voice has been silent all the time: (sound, voice)
+    pub fn heard(&self) -> (bool, bool) {
+        (self.heard.game.load(Ordering::Relaxed), self.heard.voice.load(Ordering::Relaxed))
+    }
+
     pub fn stop(self) -> std::result::Result<PathBuf, String> {
         self.stop.store(true, Ordering::Relaxed);
         self.thread.join().unwrap_or_else(|_| Err("recorder".into()))
     }
 }
 
+type Queue = Arc<Mutex<VecDeque<f32>>>;
+
 struct Sound {
     rate: u32,
-    samples: Arc<Mutex<VecDeque<f32>>>,
+    samples: Queue,
     _stream: cpal::Stream,
 }
 
 /// Capture of the default output in stereo; None if that does not work.
-fn listen() -> Option<Sound> {
+fn listen(heard: Arc<AtomicBool>) -> Option<Sound> {
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
     if config.sample_format() != cpal::SampleFormat::F32 {
@@ -91,6 +115,7 @@ fn listen() -> Option<Sound> {
         .build_input_stream(
             config,
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                notice(&heard, data, 1e-4);
                 let mut queue = target.lock().unwrap_or_else(|e| e.into_inner());
                 for frame in data.chunks(channels) {
                     queue.push_back(frame[0]);
@@ -106,6 +131,42 @@ fn listen() -> Option<Sound> {
         .ok()?;
     stream.play().ok()?;
     Some(Sound { rate, samples, _stream: stream })
+}
+
+/// The user's microphone, one channel at `rate`
+fn listen_to_voice(voice: &Voice, rate: u32, heard: Arc<AtomicBool>) -> std::result::Result<(Queue, cpal::Stream), String> {
+    let device = crate::filter::device_of(voice)?;
+    let samples = Queue::default();
+    let target = samples.clone();
+    let (mut resample, mut ready) = (None, Vec::new());
+    let stream = crate::voice::capture(&device, move |data, from| {
+        let Some(data) = data else { return };
+        // a microphone that is switched off delivers exact zeros, an open one always has some noise
+        notice(&heard, data, 1e-6);
+        ready.clear();
+        resample.get_or_insert_with(|| crate::filter::Resampler::new(from, rate)).push(data, &mut ready);
+        let mut queue = target.lock().unwrap_or_else(|e| e.into_inner());
+        queue.extend(&ready);
+        // the clocks of two devices never run exactly alike: catch up instead of falling behind
+        if queue.len() > rate as usize * 2 / 5 {
+            let excess = queue.len() - rate as usize * AUDIO_DELAY_MS as usize / 1000;
+            queue.drain(..excess);
+        }
+    })?;
+    Ok((samples, stream))
+}
+
+/// The next `frames` of both as 16-bit stereo. What is missing is silence.
+fn blend(game: &mut VecDeque<f32>, voice: &mut VecDeque<f32>, frames: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(frames * 4);
+    for _ in 0..frames {
+        let voice = voice.pop_front().unwrap_or(0.0);
+        for _ in 0..2 {
+            let value = game.pop_front().unwrap_or(0.0) + voice;
+            bytes.extend(((value.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+    }
+    bytes
 }
 
 struct Picture {
@@ -155,7 +216,7 @@ fn wait_until(start: Instant, micros: u64) {
     }
 }
 
-fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: impl FnOnce(PathBuf)) -> Result<PathBuf> {
+fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, voice: Option<Voice>, heard: &Heard, ready: impl FnOnce(PathBuf)) -> Result<PathBuf> {
     let (monitor, _) = capture_monitor();
     let (device, context) = unsafe {
         let (mut device, mut context) = (None, None);
@@ -200,10 +261,13 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
     output.FrameRate()?.SetNumerator(FPS as u32)?;
     output.FrameRate()?.SetDenominator(1)?;
 
-    let sound = listen();
-    let source = match &sound {
-        Some(s) => MediaStreamSource::CreateFromDescriptors(&video, &AudioStreamDescriptor::Create(&AudioEncodingProperties::CreatePcm(s.rate, 2, 16)?)?)?,
-        None => {
+    let sound = listen(heard.game.clone());
+    let rate = sound.as_ref().map_or(48_000, |s| s.rate);
+    // without the microphone the recording is still worth having; the user is told that it is silent
+    let voice = voice.and_then(|v| listen_to_voice(&v, rate, heard.voice.clone()).ok());
+    let source = match sound.is_some() || voice.is_some() {
+        true => MediaStreamSource::CreateFromDescriptors(&video, &AudioStreamDescriptor::Create(&AudioEncodingProperties::CreatePcm(rate, 2, 16)?)?)?,
+        false => {
             profile.SetAudio(None)?;
             MediaStreamSource::CreateFromDescriptor(&video)?
         }
@@ -220,9 +284,10 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let queue = sound.as_ref().map(|s| (s.samples.clone(), s.rate));
-    if let Some((samples, _)) = &queue {
-        samples.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let game = sound.as_ref().map(|s| s.samples.clone()).unwrap_or_default();
+    let mine = voice.as_ref().map(|(samples, _)| samples.clone()).unwrap_or_default();
+    for queue in [&game, &mine] {
+        queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     let start = Instant::now();
@@ -245,20 +310,15 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
                 sample.SetDuration(span(1_000_000 / FPS))?;
                 request.SetSample(&sample)?;
             }
-        } else if let Some((samples, rate)) = &queue {
+        } else {
             let number = chunks.fetch_add(1, Ordering::Relaxed);
             let time = number * AUDIO_CHUNK_MS * 1000;
             wait_until(start, time + (AUDIO_CHUNK_MS + AUDIO_DELAY_MS) * 1000);
-            let count = (*rate as u64 * AUDIO_CHUNK_MS / 1000) as usize * 2;
-            let mut bytes = Vec::with_capacity(count * 2);
-            {
-                let mut samples = samples.lock().unwrap_or_else(|e| e.into_inner());
-                // Windows delivers nothing during silence, so it gets padded
-                for _ in 0..count {
-                    let value = samples.pop_front().unwrap_or(0.0);
-                    bytes.extend(((value.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-                }
-            }
+            let bytes = {
+                let mut game = game.lock().unwrap_or_else(|e| e.into_inner());
+                let mut mine = mine.lock().unwrap_or_else(|e| e.into_inner());
+                blend(&mut game, &mut mine, (u64::from(rate) * AUDIO_CHUNK_MS / 1000) as usize)
+            };
             let writer = DataWriter::new()?;
             writer.WriteBytes(&bytes)?;
             let sample = MediaStreamSample::CreateFromBuffer(&writer.DetachBuffer()?, span(time))?;
@@ -285,4 +345,27 @@ fn record(folder: &std::path::Path, name: &str, stop: Arc<AtomicBool>, ready: im
     pool.Close()?;
     stream.Close()?;
     result.map(|_| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_voice_joins_the_game_on_both_sides() {
+        let (mut game, mut voice) = (VecDeque::from([0.1, -0.1, 0.9, 0.0]), VecDeque::from([0.2, 0.5, 0.25]));
+        let bytes = blend(&mut game, &mut voice, 4);
+        let values: Vec<f32> = bytes.as_chunks::<2>().0.iter().map(|b| (f32::from(i16::from_le_bytes(*b)) / 327.67).round() / 100.0).collect();
+        assert_eq!(values, [0.3, 0.1, 1.0, 0.5, 0.25, 0.25, 0.0, 0.0], "never beyond the limit, and silence where nothing is left");
+        assert!(game.is_empty() && voice.is_empty());
+    }
+
+    #[test]
+    fn silence_is_noticed() {
+        let flag = AtomicBool::new(false);
+        notice(&flag, &[0.0; 100], 1e-6);
+        assert!(!flag.load(Ordering::Relaxed));
+        notice(&flag, &[0.0, 1e-5], 1e-6);
+        assert!(flag.load(Ordering::Relaxed));
+    }
 }

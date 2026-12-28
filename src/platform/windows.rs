@@ -597,6 +597,13 @@ pub fn open_folder(video: bool) {
     }
 }
 
+/// Bytes that are still free where this folder is
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let mut free = 0;
+    unsafe { windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
 /// Opens a file with the program the user chose for it
 pub fn open_file(path: &Path) {
     open_with_shell(&HSTRING::from(path), h!(""), None);
@@ -1121,6 +1128,12 @@ mod tests {
             there()
         });
         assert!(opened, "no window called Sound");
+    }
+
+    #[test]
+    fn the_free_space_is_known() {
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|free| free > 0));
+        assert_eq!(free_space(Path::new("Q:\\not there")), None);
     }
 
     #[test]

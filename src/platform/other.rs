@@ -71,14 +71,20 @@ impl Recorder {
     pub fn path(&self) -> &std::path::Path {
         std::path::Path::new("")
     }
-    pub fn start(_: Option<&str>) -> Result<Self, String> {
+    pub fn start(_: Option<&str>, _: Option<crate::filter::Voice>) -> Result<Self, String> {
         Err("not supported on this system yet".into())
+    }
+    pub fn heard(&self) -> (bool, bool) {
+        (true, true)
     }
     pub fn stop(self) -> Result<PathBuf, String> {
         Err("not supported".into())
     }
 }
 
+pub fn free_space(_: &std::path::Path) -> Option<u64> {
+    None
+}
 pub fn screenshot(_: Option<&str>) -> Result<PathBuf, String> {
     Err("not supported on this system yet".into())
 }

@@ -81,6 +81,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `dictation_apps` | `ogb dictation list`, `add`, `remove` | Programs the user dictates to. The chosen voice chats are muted while one of them listens, and it is never muted itself |
 | `gallery_folders` | `ogb gallery folders list`, `add <path>`, `remove <path>` | More folders with screenshots and videos for the gallery; one folder per game inside is recognised |
 | `clip_size` | 0 to 2000 | Largest size of a new clip in MB, 0 (default) = best quality. Picture size, frame rate and quality follow from it. Discord takes 20 MB per file without Nitro (December 2026) |
+| `record_voice` | on, off | The user's microphone in recordings too, cleaned if the noise filter runs. Recorded even while voice chats are muted, so ask first |
 | `share_with` | youtube, streamable, litterbox | Service offered first when the user shares a clip. The first two open their upload page in the browser, for the user's own account; Litterbox makes a link without one |
 | `game_voice` | `ogb game voice <process> <key\|general>` | Games in which the user holds another key to talk |
 | `music_player_auto` | `ogb set music_player auto` | Nobody chose the player, so it follows the one that runs |

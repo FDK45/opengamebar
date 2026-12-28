@@ -334,6 +334,9 @@ struct Engine {
     last_block: Instant,
     lesson: Lesson,
     recorder: Option<platform::Recorder>,
+    /// last look at the running recording, and whether the user was told that it is silent
+    recorder_at: Instant,
+    told_silent: bool,
     /// Program and name of the last game in front, for the folder of its screenshots
     title: Option<(String, String)>,
     saving: Option<std::thread::JoinHandle<()>>,
@@ -342,7 +345,6 @@ struct Engine {
     filter_at: Option<Instant>,
 }
 
-/// Which rules apply: those of Party Mode, otherwise those of the game while it is running
 /// Should the music go to full volume because the user is only watching?
 fn full_music(config: &Config, now: &Situation, party: bool) -> bool {
     if !config.music_watching || !(config.auto_mix || party) {
@@ -353,6 +355,21 @@ fn full_music(config: &Config, now: &Situation, party: bool) -> bool {
     rules::full_music(music, now)
 }
 
+/// A recording needs this much space to begin, and ends when only that much is left. The rest is for
+/// finishing the file, and for the system.
+const START_WITH: u64 = 2_000_000_000;
+const STOP_AT: u64 = 700_000_000;
+
+/// What to say about a recording in which nothing was heard yet: (sound, voice)
+fn silent_recording(heard: (bool, bool), voice_wanted: bool) -> Option<&'static str> {
+    match heard {
+        (false, _) => Some(tr("The recording has no sound so far", "Die Aufnahme hat bisher keinen Ton")),
+        (true, false) if voice_wanted => Some(tr("The recording does not hear your microphone", "Die Aufnahme hört dein Mikrofon nicht")),
+        _ => None,
+    }
+}
+
+/// Which rules apply: those of Party Mode, otherwise those of the game while it is running
 fn rule_set(now: &Situation, party: bool) -> Option<&str> {
     if party { Some(config::PARTY) } else { now.game.as_deref().filter(|_| now.in_game || now.playing) }
 }
@@ -498,8 +515,21 @@ impl Engine {
             }));
             (None, tr("Saving recording …", "Aufnahme wird gespeichert …").to_string())
         } else {
-            match platform::Recorder::start(self.game_title().as_deref()) {
+            let title = self.game_title();
+            let voice = {
+                let s = lock(&self.state);
+                let cleaned = s.live.filter == filter::Status::Running;
+                s.config.record_voice.then(|| filter::Voice { microphone: s.config.microphone.clone(), cleaned })
+            };
+            let space = platform::target_folder(true, title.as_deref()).map(|folder| platform::free_space(&folder));
+            let started = match space {
+                Ok(Some(free)) if free < START_WITH => Err(tr("less than 2 GB free on the disk", "weniger als 2 GB frei auf der Festplatte").into()),
+                Ok(_) => platform::Recorder::start(title.as_deref(), voice),
+                Err(e) => Err(e),
+            };
+            match started {
                 Ok(recorder) => {
+                    (self.recorder_at, self.told_silent) = (Instant::now(), false);
                     lock(&self.state).live.recording_file = Some(recorder.path().to_path_buf());
                     self.recorder = Some(recorder);
                     (Some(Instant::now()), tr("Recording started", "Aufnahme läuft").into())
@@ -510,6 +540,31 @@ impl Engine {
         let mut s = lock(&self.state);
         s.live.recording = since;
         s.toast(text);
+    }
+
+    /// Things that would otherwise only be noticed when the moment is gone: a full disk ends the
+    /// recording while the file can still be finished, and a silent one is reported early.
+    fn watch_recording(&mut self) {
+        let Some(recorder) = &self.recorder else { return };
+        if self.recorder_at.elapsed() < Duration::from_secs(5) {
+            return;
+        }
+        self.recorder_at = Instant::now();
+        let free = recorder.path().parent().and_then(platform::free_space);
+        if free.is_some_and(|free| free < STOP_AT) {
+            self.record();
+            lock(&self.state).toast(tr("Recording stopped, the disk is almost full", "Aufnahme beendet, die Festplatte ist fast voll"));
+            return;
+        }
+        let mut s = lock(&self.state);
+        let long = s.live.recording.is_some_and(|since| since.elapsed() > Duration::from_secs(10));
+        if long
+            && !self.told_silent
+            && let Some(text) = silent_recording(recorder.heard(), s.config.record_voice)
+        {
+            self.told_silent = true;
+            s.toast(text);
+        }
     }
 
     /// Brings the voice chat microphones into the desired state.
@@ -1136,6 +1191,8 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         last_block: now,
         lesson: Lesson::default(),
         recorder: None,
+        recorder_at: now,
+        told_silent: false,
         title: None,
         saving: None,
         filter: None,
@@ -1355,6 +1412,7 @@ impl Engine {
             if tick {
                 slow = Instant::now();
                 self.filter(&config);
+                self.watch_recording();
                 if output_at.elapsed() > Duration::from_secs(3) {
                     output_at = Instant::now();
                     let output = filter::output();
@@ -1508,6 +1566,15 @@ impl Engine {
 #[cfg(test)]
 mod undo_tests {
     use super::*;
+
+    #[test]
+    fn a_silent_recording_is_reported_once_it_matters() {
+        crate::i18n::set("en");
+        assert_eq!(silent_recording((true, true), true), None);
+        assert_eq!(silent_recording((true, false), false), None, "nobody wanted the microphone");
+        assert!(silent_recording((true, false), true).unwrap().contains("microphone"));
+        assert!(silent_recording((false, false), true).unwrap().contains("no sound"));
+    }
 
     #[test]
     fn a_player_on_two_devices_keeps_both_volumes() {

@@ -1632,7 +1632,7 @@ impl App {
                     if running { tr("Stop", "Stoppen") } else { tr("Record", "Aufnehmen") },
                     Action::Record,
                     record,
-                    tr("Records the screen at 60 fps with game sound, without your microphone", "Nimmt den Bildschirm mit 60 Bildern und Spielton auf, ohne dein Mikrofon"),
+                    tr("Records the screen at 60 fps with everything you hear", "Nimmt den Bildschirm mit 60 Bildern auf, mit allem, was du hörst"),
                 ),
             ] {
                 if video {
@@ -1654,6 +1654,13 @@ impl App {
                     }
                 });
             }
+            let detail = tr(
+                "Also while your voice chat is muted. If the noise filter is on, it cleans your voice here too",
+                "Auch während dein Voice-Chat stumm ist. Mit Rauschfilter wird deine Stimme auch hier gesäubert",
+            );
+            row(ui, tr("My microphone in videos", "Mein Mikrofon im Video"), detail, |ui| {
+                switch(ui, &mut s.config.record_voice, tr("My microphone in videos", "Mein Mikrofon im Video"));
+            });
         });
         self.gallery.show(ui, s);
     }

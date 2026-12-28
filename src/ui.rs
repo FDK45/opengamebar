@@ -1622,36 +1622,34 @@ impl App {
                 ),
             );
             let status = match link {
-                Link::NoKey if c.teamspeak_key.is_empty() => "",
+                Link::NoKey if c.teamspeak_key.is_empty() => tr("Reads only whether you are muted and who is talking", "Liest nur, ob du stumm bist und wer spricht"),
                 Link::NoKey => tr("Connecting …", "Verbindet …"),
                 Link::NotRunning => tr("TeamSpeak 3 is not running", "TeamSpeak 3 läuft nicht"),
-                Link::WrongKey => tr("TeamSpeak rejects this key", "TeamSpeak lehnt den Schlüssel ab"),
+                Link::WrongKey => tr("TeamSpeak rejects the access. Connect again", "TeamSpeak lehnt den Zugriff ab. Verbinde es neu"),
                 Link::NoServer => tr("Connected, but you are on no server", "Verbunden, aber du bist auf keinem Server"),
                 Link::Online(_) => tr("Connected", "Verbunden"),
             };
-            row(ui, tr("API key", "API-Schlüssel"), status, |ui| {
-                let width = if c.teamspeak_key.is_empty() { 120.0 } else { 220.0 };
-                ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(width));
-                if c.teamspeak_key.is_empty() && primary(ui, tr("Find it for me", "Für mich suchen")).clicked() {
-                    self.no_teamspeak_key = match crate::teamspeak::find_key() {
-                        Some(key) => {
-                            c.teamspeak_key = key;
-                            false
-                        }
-                        None => true,
-                    };
+            row(ui, "TeamSpeak 3", status, |ui| {
+                if !c.teamspeak_key.is_empty() {
+                    if ui.button(tr("Disconnect", "Trennen")).clicked() {
+                        c.teamspeak_key.clear();
+                    }
+                } else if primary(ui, tr("Connect", "Verbinden")).clicked() {
+                    match crate::teamspeak::find_key() {
+                        Some(key) => c.teamspeak_key = key,
+                        None => self.no_teamspeak_key = true,
+                    }
                 }
             });
-            if self.no_teamspeak_key && c.teamspeak_key.is_empty() {
-                hint(ui, tr("No key found. Start TeamSpeak 3 once with the ClientQuery addon", "Kein Schlüssel gefunden. Starte TeamSpeak 3 einmal mit dem Addon ClientQuery"));
+            if self.no_teamspeak_key || *link == Link::WrongKey {
+                let detail = tr(
+                    "No access found. Start TeamSpeak 3 once with the ClientQuery addon, or enter its key yourself: Tools > Options > Addons > ClientQuery > Settings",
+                    "Kein Zugang gefunden. Starte TeamSpeak 3 einmal mit dem Addon ClientQuery, oder trag seinen Schlüssel selbst ein: Extras > Optionen > Addons > ClientQuery > Einstellungen",
+                );
+                row(ui, tr("API key", "API-Schlüssel"), detail, |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut c.teamspeak_key).password(true).desired_width(220.0));
+                });
             }
-            hint(
-                ui,
-                tr(
-                    "You find it in TeamSpeak 3 under Tools > Options > Addons > ClientQuery > Settings. OpenGameBar only reads: whether you are muted and who is talking.",
-                    "Du findest ihn in TeamSpeak 3 unter Extras > Optionen > Addons > ClientQuery > Einstellungen. OpenGameBar liest nur: ob du stumm bist und wer spricht.",
-                ),
-            );
         });
     }
 

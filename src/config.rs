@@ -601,6 +601,8 @@ pub struct Config {
     pub gallery_folders: Vec<String>,
     /// Largest size of a new clip in MB, 0 = best quality
     pub clip_size: u32,
+    /// Service chosen last, a key of `share::SERVICES`
+    pub share_with: String,
     /// The microphone is only open in voice chat while you are talking
     pub voice_gate: bool,
     /// Noise filter for the microphone via a virtual microphone
@@ -706,6 +708,7 @@ impl Default for Config {
             dictation_apps: Vec::new(),
             gallery_folders: Vec::new(),
             clip_size: 0,
+            share_with: "youtube".into(),
             voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
@@ -875,6 +878,9 @@ impl Config {
         // a whole drive would take forever
         self.gallery_folders.retain(|f| std::path::Path::new(f).is_absolute() && std::path::Path::new(f).parent().is_some());
         self.gallery_folders.sort();
+        if !crate::share::SERVICES.iter().any(|(key, ..)| *key == self.share_with) {
+            self.share_with = Config::default().share_with;
+        }
         self.clip_size = if self.clip_size == 0 { 0 } else { self.clip_size.clamp(2, 2000) };
         self.gallery_folders.dedup();
         self.dictation_apps.sort();

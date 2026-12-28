@@ -32,6 +32,8 @@ enum Job {
 enum After {
     Nothing,
     Copy,
+    /// the user uploads it on this page
+    Page(&'static str),
     Link,
 }
 
@@ -46,6 +48,7 @@ enum Done {
     Written(String),
     /// To be copied, a new file or a link
     Copy(PathBuf),
+    Page(PathBuf, &'static str),
     Link(String),
 }
 
@@ -169,6 +172,7 @@ fn work(job: Job, clipboard: &mut Option<arboard::Clipboard>) -> Done {
         }
         Job::Cut(item, [start, end], size, after) => match (gallery::cut(&item, start, end, size), after) {
             (Ok(new), After::Copy) => Done::Copy(new),
+            (Ok(new), After::Page(page)) => Done::Page(new, page),
             (Ok(new), After::Link) => match share::upload(&new) {
                 Ok(link) => Done::Link(link),
                 Err(e) => Done::Written(format!("{e}. {}: {}", tr("Clip saved", "Clip gespeichert"), new.display())),
@@ -329,6 +333,13 @@ impl Gallery {
                     self.send(Job::CopyNew(path)); // still busy until that is done
                     again = true;
                 }
+                Done::Page(path, page) => {
+                    self.busy = self.busy.saturating_sub(1);
+                    platform::show_in_folder(&path);
+                    platform::open_file(Path::new(page));
+                    s.toast(tr("Clip saved. Drag it from the folder onto the page", "Clip gespeichert. Zieh ihn aus dem Ordner auf die Seite"));
+                    again = true;
+                }
                 Done::Link(link) => {
                     self.busy = self.busy.saturating_sub(1);
                     s.toast(format!("{}: {link}", tr("Link copied, it works for 3 days", "Link kopiert, er gilt 3 Tage")));
@@ -361,6 +372,7 @@ impl Gallery {
 
     #[cfg(feature = "shots")]
     pub fn demo(&mut self, ctx: &egui::Context, viewer: u8) {
+        let ask = viewer > 2;
         let now = std::time::SystemTime::now();
         let kinds = [Kind::Picture, Kind::SteamClip, Kind::Picture, Kind::Video, Kind::Picture, Kind::Video, Kind::Picture];
         let games = ["Night Harbour", "Night Harbour", "Star Courier", "Star Courier", "Star Courier", "Night Harbour", ""];
@@ -400,7 +412,7 @@ impl Gallery {
             Viewer {
                 item: item(3),
                 length: Some(Ok((Duration::from_secs(31), Look { width: 2560, height: 1440, fps: 60.0 }))),
-                cut: (viewer > 1).then(|| Cut { range, shown: [half(0), half(1)], ..Cut::new() }),
+                cut: (viewer > 1).then(|| Cut { range, shown: [half(0), half(1)], ask, ..Cut::new() }),
             }
         });
     }
@@ -468,7 +480,7 @@ impl Gallery {
             }
         }
         self.places(ui, s, &items);
-        self.viewer(&ctx, &shown, &mut s.config.clip_size);
+        self.viewer(&ctx, &shown, &mut s.config);
         drop(shown);
         self.items = Some(items);
     }
@@ -661,7 +673,7 @@ impl Gallery {
         }
     }
 
-    fn viewer(&mut self, ctx: &egui::Context, shown: &[&Item], size: &mut u32) {
+    fn viewer(&mut self, ctx: &egui::Context, shown: &[&Item], config: &mut crate::config::Config) {
         let Some(mut open) = self.open.take() else { return };
         let screen = ctx.content_rect();
         let width = (screen.width() - 90.0).clamp(420.0, 1000.0);
@@ -684,7 +696,7 @@ impl Gallery {
                 });
             });
             if open.cut.is_some() {
-                self.cutting(ui, &mut open, width, size);
+                self.cutting(ui, &mut open, width, config);
                 return;
             }
             let small = self.small.get(&open.item.path).and_then(|(t, _)| t.as_ref());
@@ -773,8 +785,9 @@ impl Gallery {
         }
     }
 
-    fn cutting(&mut self, ui: &mut Ui, open: &mut Viewer, width: f32, size: &mut u32) {
+    fn cutting(&mut self, ui: &mut Ui, open: &mut Viewer, width: f32, config: &mut crate::config::Config) {
         let p = colors(ui);
+        let size = &mut config.clip_size;
         let back = |ui: &mut Ui| ui.button(tr("Back", "Zurück")).clicked();
         let (length, look) = match &open.length {
             None => {
@@ -864,16 +877,36 @@ impl Gallery {
         let possible = !matches!(shape, Some(Err(_)));
         let (mut leave, mut save) = (false, None);
         if cut.ask {
-            hint(
-                ui,
-                tr(
+            let mut to = share::SERVICES.iter().position(|(key, ..)| *key == config.share_with).unwrap_or(0);
+            let names: Vec<(usize, &str)> = share::SERVICES.iter().enumerate().map(|(i, (_, name, _))| (i, *name)).collect();
+            ui.horizontal(|ui| {
+                ui.label(tr("Share with", "Teilen über"));
+                choice(ui, &mut to, &names);
+            });
+            let (key, _, page) = share::SERVICES[to];
+            if key != config.share_with {
+                config.share_with = key.into();
+            }
+            let text = match page {
+                Some(_) => tr(
+                    "Saves the clip, opens the upload page in your browser and shows you the file. Drag it onto the page. There you decide who can watch it.",
+                    "Speichert den Clip, öffnet die Upload-Seite in deinem Browser und zeigt dir die Datei. Zieh sie auf die Seite. Dort entscheidest du, wer den Clip sehen kann.",
+                ),
+                None => tr(
                     "The clip goes to litterbox.catbox.moe, a free service that is not part of OpenGameBar. Anyone with the link can watch it. It is deleted there after 3 days, and you cannot delete it earlier.",
                     "Der Clip geht an litterbox.catbox.moe, einen kostenlosen Dienst, der nicht zu OpenGameBar gehört. Jeder mit dem Link kann ihn ansehen. Dort wird er nach 3 Tagen gelöscht, früher löschen kannst du ihn nicht.",
                 ),
-            );
+            };
+            hint(ui, text);
             ui.horizontal(|ui| {
-                if ui.add_enabled_ui(possible, |ui| primary(ui, tr("Upload and copy link", "Hochladen und Link kopieren"))).inner.clicked() {
-                    save = Some(After::Link);
+                if ui
+                    .add_enabled_ui(possible, |ui| {
+                        primary(ui, if page.is_some() { tr("Save and open page", "Speichern und Seite öffnen") } else { tr("Upload and copy link", "Hochladen und Link kopieren") })
+                    })
+                    .inner
+                    .clicked()
+                {
+                    save = Some(page.map_or(After::Link, After::Page));
                 }
                 if ui.button(tr("Cancel", "Abbrechen")).clicked() {
                     cut.ask = false;
@@ -892,7 +925,7 @@ impl Gallery {
                     {
                         save = Some(After::Copy);
                     }
-                    cut.ask = ui.button(tr("Create a link", "Link erstellen")).clicked();
+                    cut.ask = ui.button(tr("Share", "Teilen")).clicked();
                 });
                 leave |= back(ui);
                 hint(ui, &format!("{} {}. {}", tr("Length", "Länge"), show_time(end - start), tr("The original stays as it is", "Das Original bleibt, wie es ist")));

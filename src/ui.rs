@@ -2248,7 +2248,7 @@ impl App {
         const WAIT: usize = 12;
         let number = self.shots / WAIT;
         let pages = Page::ALL.len();
-        if number > 2 * pages + 8 {
+        if number > 2 * pages + 9 {
             self.quitting = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -2287,7 +2287,7 @@ impl App {
                 })
                 .collect();
         }
-        self.gallery.demo(ctx, (number as i32 - 2 * pages as i32 - 6).clamp(0, 2) as u8);
+        self.gallery.demo(ctx, (number as i32 - 2 * pages as i32 - 6).clamp(0, 3) as u8);
         self.overlay_of = (number > 2 * pages + 4).then(|| "cs2".into());
         if number > 2 * pages + 4 {
             // the long pages from top to bottom

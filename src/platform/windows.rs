@@ -645,7 +645,7 @@ pub fn thumbnail(path: &Path, width: u32, height: u32) -> Option<(usize, usize, 
         let lines = GetDIBits(screen, bitmap, 0, h as u32, Some(pixels.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
         ReleaseDC(None, screen);
         let _ = DeleteObject(bitmap.into());
-        for p in pixels.chunks_exact_mut(4) {
+        for p in pixels.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
             p[3] = 255;
         }

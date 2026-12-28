@@ -57,6 +57,12 @@ pub fn shape(from: Look, length: Duration, megabytes: u32) -> Result<Shape, Stri
     Ok(Shape { look, video: video.min(enough(look)), audio })
 }
 
+/// Where a clip can go: key, name, and the page where the user uploads it with their own account.
+/// YouTube makes everything private that an app without an audit by Google uploads, and Streamable
+/// has no official way for other programs, so there the browser takes over.
+pub const SERVICES: [(&str, &str, Option<&str>); 3] =
+    [("youtube", "YouTube", Some("https://www.youtube.com/upload")), ("streamable", "Streamable", Some("https://streamable.com/")), ("litterbox", "Litterbox", None)];
+
 /// Deletes files by itself, needs no account and offers this address to other programs:
 /// https://litterbox.catbox.moe/tools.php
 pub const HOST: &str = "litterbox.catbox.moe";

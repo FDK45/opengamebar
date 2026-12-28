@@ -636,6 +636,8 @@ pub struct Config {
     pub loud_night: f32,
     pub loud_night_from: u8,
     pub loud_night_to: u8,
+    /// No warning by day
+    pub loud_only_at_night: bool,
     /// Seconds until the full warning
     pub loud_growth: f32,
     pub overlay: bool,
@@ -752,6 +754,7 @@ impl Default for Config {
             loud_night: 0.0,
             loud_night_from: 22,
             loud_night_to: 7,
+            loud_only_at_night: false,
             loud_growth: 8.0,
             overlay: true,
             overlay_only_in_game: true,

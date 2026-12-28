@@ -165,6 +165,7 @@ pub const OPTIONS: &[Opt] = &[
     opt("loud_night", Kind::Number(0.0, 1.0), "How much lower the limit is at night. 0 = the same all day."),
     opt("loud_night_from", Kind::Whole(0, 23), "Hour at which the night begins for `loud_night`."),
     opt("loud_night_to", Kind::Whole(0, 23), "Hour at which it ends."),
+    opt("loud_only_at_night", Kind::Switch, "Warn only between `loud_night_from` and `loud_night_to`, never by day."),
     opt(
         "loud_growth",
         Kind::Number(2.0, 30.0),

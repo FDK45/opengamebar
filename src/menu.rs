@@ -116,7 +116,13 @@ fn content(ui: &mut egui::Ui, state: &State, controls: &Controls) -> bool {
         crate::filter::Status::Failed(_) if c.noise_filter => tr("Not running", "Läuft nicht"),
         _ => state_of(c.noise_filter),
     };
-    let warning = if c.voice_profile.is_none() { tr("Calibrate first", "Zuerst einmessen") } else { state_of(c.warn_loud) };
+    let warning = if c.voice_profile.is_none() {
+        tr("Calibrate first", "Zuerst einmessen")
+    } else if s.live.loud_rests {
+        tr("From tonight", "Ab heute Nacht")
+    } else {
+        state_of(c.warn_loud)
+    };
     let time = live.recording.map(|t| t.elapsed().as_secs());
     let recording = time.map_or(tr("Start", "Starten").into(), |t| format!("{:02}:{:02}", t / 60, t % 60));
     // icon, name, state, on, action, does it close the menu

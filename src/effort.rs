@@ -47,6 +47,25 @@ pub fn mean<'a>(list: impl Iterator<Item = &'a Sound>) -> Option<Sound> {
     (n > 0).then(|| sum.map(|s| s / n as f32))
 }
 
+/// How many dB of a voice are left behind a wall, compared with a sound that has everything at 500 Hz.
+/// A plain wall holds back 6 dB more with every doubling of the pitch.
+fn through_a_wall(sound: &Sound) -> f32 {
+    let part = |(share, edges): (&f32, &[f32])| 10_f32.powf(share / 10.0) * (500.0 * 500.0) / (edges[0] * edges[1]);
+    10.0 * sound[1..].iter().zip(EDGES.windows(2)).map(part).sum::<f32>().log10()
+}
+
+/// Corrects a verdict for listeners behind a wall: a low voice goes through better than a high one that
+/// is just as loud. Louder voices are higher on average, which is not to count: the line of that average
+/// comes from the training data. Eight dB are about one step from normal to loud.
+pub fn behind_a_wall(score: f32, normal: &Sound, window: &[Block]) -> f32 {
+    let Some(now) = mean(window.iter().filter_map(|b| b.sound.as_ref())) else {
+        return score;
+    };
+    let usual = 2.74 - 4.45 * score.clamp(0.0, 2.0);
+    let more = through_a_wall(&now) - through_a_wall(normal) - usual;
+    score + (more / 8.0).clamp(-0.4, 0.4) * ((score - 0.5) / 0.5).clamp(0.0, 1.0)
+}
+
 /// Model input: difference to the normal voice and the normal voice itself.
 pub fn features(normal: &Sound, now: &Sound, clipped: f32) -> Vec<f32> {
     now.iter().zip(normal).map(|(a, b)| a - b).chain(normal.iter().copied()).chain([clipped]).collect()
@@ -70,4 +89,28 @@ pub fn estimate(normal: &Sound, window: &[Block]) -> Option<f32> {
     let x: Vec<f32> = features(normal, &now, clipped).iter().zip(&MODEL.mean).zip(&MODEL.scale).map(|((x, m), s)| (x - m) / s).collect();
     let dot = |w: &[f32]| w.iter().zip(&x).map(|(a, b)| a * b).sum::<f32>();
     Some(MODEL.hidden.iter().zip(&MODEL.hidden_bias).zip(&MODEL.out).map(|((w, b), o)| (dot(w) + b).tanh() * o).sum::<f32>() + MODEL.out_bias)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A voice with this much in each band, in dB
+    fn voice(tilt: f32) -> Block {
+        let mut sound: Sound = std::array::from_fn(|i| if i == 0 { 20.0 } else { -tilt * i as f32 });
+        let total = 10.0 * sound[1..].iter().map(|x| 10_f32.powf(x / 10.0)).sum::<f32>().log10();
+        sound[1..].iter_mut().for_each(|x| *x -= total);
+        Block { sound: Some(sound), db: -20.0, pitch: Some(20.0), whistle: false, clipped: false }
+    }
+
+    #[test]
+    fn behind_a_wall_a_low_voice_counts_more_than_a_high_one() {
+        let normal = voice(2.0).sound.unwrap();
+        let heard = |score, tilt| behind_a_wall(score, &normal, &[voice(tilt)]);
+        let (low, high) = (heard(1.0, 4.0), heard(1.0, -1.0));
+        assert!(low > 1.1 && high < 0.9, "{low} {high}");
+        assert!((0.6..=1.4).contains(&low) && (0.6..=1.4).contains(&high), "stays a correction");
+        assert_eq!(heard(0.4, 6.0), 0.4, "a normal voice is never too loud because of it");
+        assert_eq!(behind_a_wall(1.0, &normal, &[]), 1.0);
+    }
 }

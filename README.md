@@ -66,8 +66,8 @@ It can also show messages from WhatsApp, Signal, Telegram and others. This is of
 
 - While you hold the voice key of your game, your mic in other voice chats is muted, so people there don't hear what you say to your team.
 - The mic can stay closed until you start talking.
-- A noise filter removes fans, typing and whistling. It runs on your own computer and uses [RNNoise](https://github.com/xiph/rnnoise).
-- If you have to keep your voice down, the edge of the screen glows when you get too loud. It judges how your voice sounds and not only the level. It makes mistakes: loud laughter can set it off, and it misses some shouts. [How it was measured](training/README.md).
+- A noise filter removes fans, typing and whistling. It runs on your own computer and uses [RNNoise](https://github.com/xiph/rnnoise). The *Strong* level uses [DPDFNet](https://github.com/ceva-ip/DPDFNet) and also takes out key clicks, breathing and vacuum cleaners, for about a tenth of a processor core.
+- If you have to keep your voice down, the edge of the screen glows when you get too loud. It judges how your voice sounds and not only the level. It makes mistakes: loud laughter can set it off, and it misses some shouts. It can rest by day, or count low voices more because they go through walls more easily. [How it was measured](training/README.md).
 
 ![The too-loud warning glows at the screen edge](docs/too-loud.png)
 
@@ -118,4 +118,4 @@ It is written in Rust, with a lot of help from AI. The tests run on Windows and 
 
 If a game is not recognised or something sounds wrong, please [open an issue](https://github.com/FDK45/opengamebar/issues). To change something yourself, start with [CONTRIBUTING.md](CONTRIBUTING.md). The [roadmap](ROADMAP.md) lists what is planned next.
 
-[MIT licence](LICENSE)
+[MIT licence](LICENSE). The model of the strong noise filter is by Ceva, under the [Apache License 2.0](assets/dpdfnet/LICENSE).

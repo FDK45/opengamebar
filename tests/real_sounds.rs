@@ -3,6 +3,7 @@
 use opengamebar::effort::Sound;
 use opengamebar::filter::{Cleaner, Resampler};
 use opengamebar::rules::Alarm;
+use opengamebar::strong::Strong;
 use opengamebar::voice::{Block, Detector, Ear, Learned, Lesson};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -60,7 +61,7 @@ fn judge(normal: &Sound, sound: &[f32], gain: f32, bass: f32) -> (bool, bool) {
         })
         .collect();
     for (i, block) in blocks(&near).iter().enumerate() {
-        detector.update(start + Duration::from_millis(50 * i as u64), block, Some(normal), opengamebar::config::Config::default().loud_limit);
+        detector.update(start + Duration::from_millis(50 * i as u64), block, Some(normal), opengamebar::config::Config::default().loud_limit, false);
         heard |= detector.loud.is_some();
         shown |= alarm.update(0.05, detector.loud, opengamebar::config::Config::default().loud_growth) > 0.0;
     }
@@ -139,19 +140,34 @@ fn too_loud_with_real_voices() {
 
 #[test]
 fn noise_filter_with_real_recordings() {
+    measure(false);
+}
+
+#[test]
+fn strong_noise_filter_with_real_recordings() {
+    measure(true);
+}
+
+fn measure(strong: bool) {
     if folder().is_none() {
         return;
     }
     let clean = |s: &[f32]| {
-        let (mut out, mut c) = (Vec::new(), Cleaner::new(48_000));
+        let (mut out, mut c) = (Vec::new(), Cleaner::with(48_000, strong.then(|| Strong::new().unwrap())));
         c.push(s, |f| out.extend_from_slice(f));
         out
     };
     let mut groups: BTreeMap<String, Vec<f32>> = BTreeMap::new();
     for kind in ["noise", "whistle", "voice"] {
-        for (name, sound) in sounds(kind) {
+        let all = sounds(kind);
+        let several = |part: &[(String, Vec<f32>)]| part.iter().map(|(name, sound)| (name.clone(), db(&clean(sound)) - db(sound))).collect::<Vec<_>>();
+        let gains: Vec<_> = std::thread::scope(|s| {
+            let parts: Vec<_> = all.chunks(all.len().div_ceil(6).max(1)).map(|part| s.spawn(|| several(part))).collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+        });
+        for (name, gain) in gains {
             let group = if kind == "noise" { name.rsplit_once('_').unwrap().0.to_string() } else { kind.to_string() };
-            groups.entry(group).or_default().push(db(&clean(&sound)) - db(&sound));
+            groups.entry(group).or_default().push(gain);
         }
     }
     for (name, mut gains) in groups {

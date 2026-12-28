@@ -242,6 +242,9 @@ measure "whistling" 30 200 -f lavfi -i "sine=1500:duration=4.5"
 sleep 0.5; measure "fan" 15 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=4.5:seed=1"
 sleep 0.5; measure "deeper fan" 15 200 -f lavfi -i "anoisesrc=color=pink:amplitude=0.2:duration=4.5:seed=1"
 [ -f "${SPEECH:-}" ] && sleep 0.5 && measure "voice stays" -3 3 -i "$SPEECH" -t 4.5
+ogb set noise_filter_strong on >/dev/null; sleep 1.5; check "stronger level: the microphone is still there" 1 source_there
+measure "whistling, stronger level" 30 200 -f lavfi -i "sine=1500:duration=4.5"
+ogb set noise_filter_strong off >/dev/null; sleep 1.5; check "and back" 1 source_there
 # the microphone in voice chat only opens when talking
 ogb mute remove discord >/dev/null; ogb set voice_gate on >/dev/null; check "silent: microphone closed, even with nothing selected" True muted discord
 "$T/fakegame" 2>/dev/null & GAME=$!; sleep 0.7; game_front >/dev/null

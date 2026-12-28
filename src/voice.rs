@@ -273,7 +273,7 @@ impl Detector {
         pitches.len() >= 6 && steady * 3 >= pitches.len() * 2 - 2
     }
 
-    pub fn update(&mut self, now: Instant, block: &Block, normal: Option<&Sound>, limit: f32) {
+    pub fn update(&mut self, now: Instant, block: &Block, normal: Option<&Sound>, limit: f32, walls: bool) {
         self.recent.push_back((now, *block));
         while self.recent.front().is_some_and(|(t, _)| now.duration_since(*t) > Duration::from_millis(1500)) {
             self.recent.pop_front();
@@ -283,7 +283,8 @@ impl Detector {
             Some(normal) if self.speaking() => {
                 let mut voiced: Vec<Block> = self.recent.iter().map(|(_, b)| *b).filter(|b| b.sound.is_some()).collect();
                 voiced.drain(..voiced.len().saturating_sub(effort::WINDOW));
-                effort::estimate(normal, &voiced).unwrap_or(0.0).max(0.0)
+                let score = effort::estimate(normal, &voiced).unwrap_or(0.0).max(0.0);
+                if walls { effort::behind_a_wall(score, normal, &voiced) } else { score }
             }
             _ => 0.0,
         };
@@ -444,7 +445,7 @@ mod tests {
         let (mut any, mut time) = (false, 0);
         ear.push(&data, |block| {
             time += 50;
-            detector.update(start + Duration::from_millis(time), &block, None, 0.6);
+            detector.update(start + Duration::from_millis(time), &block, None, 0.6, false);
             any |= detector.speaking();
         });
         any
@@ -489,7 +490,7 @@ mod tests {
         let mut detector = Detector::default();
         let mut at = |i: u64, block: &Block| {
             // limit below zero: any voice counts as too loud
-            detector.update(start + Duration::from_millis(i * 50), block, block.sound.as_ref(), -0.5);
+            detector.update(start + Duration::from_millis(i * 50), block, block.sound.as_ref(), -0.5, false);
             (detector.speaking(), detector.loud.is_some())
         };
         assert!((0..5).all(|i| !at(i, &block).0));
@@ -541,7 +542,7 @@ mod tests {
     #[test]
     fn the_warning_ends_in_silence_even_with_the_lowest_limit() {
         let mut detector = Detector { loud: Some(0.5), ..Detector::default() };
-        detector.update(Instant::now(), &analyze(&[0.0; 2400], 48_000), None, *LIMITS.start());
+        detector.update(Instant::now(), &analyze(&[0.0; 2400], 48_000), None, *LIMITS.start(), false);
         assert_eq!(detector.loud, None);
     }
 

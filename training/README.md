@@ -21,6 +21,10 @@ Share of 0.4 to 0.8 second pieces rated above a limit (the default is 1.0):
 
 Second check with other recordings ([CREMA-D](https://github.com/CheyneyComputerScience/CREMA-D), 8 people, default limit 1.0, whole sentences): a warning for 6 of 47 normal sentences, 1 of 47 when simulated close to the microphone, and 71 of 96 angry ones. Of 40 noises (typing, vacuum cleaner, wind, whistling, coughing …) only laughter and one breathing recording set it off.
 
+## Behind a wall
+
+The setting *Neighbours behind a wall* corrects the rating by how much of a voice a plain wall lets through: 6 dB less with every doubling of the pitch. For the ten test people at limit 1.0, the third of the loud pieces that goes through best sets it off in 37 instead of 25 % of cases, the third that goes through worst in 70 instead of 82 %. For very loud pieces it is 72 instead of 68 % and 92 instead of 100 %. Normal voices set it off in 8 instead of 5 % of cases. Real walls differ and have not been measured.
+
 Not tested: everyday headsets in long sessions, children, languages other than English.
 
 ## Repeat it

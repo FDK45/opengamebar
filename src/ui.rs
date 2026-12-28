@@ -842,6 +842,13 @@ impl App {
                 if s.config.loud_only_at_night {
                     night_hours(ui, &mut s.config);
                 }
+                let detail = tr(
+                    "Low voices go through walls more easily, so they count more and high ones less",
+                    "Tiefe Stimmen dringen eher durch Wände, darum zählen sie mehr und hohe weniger",
+                );
+                row(ui, tr("Neighbours behind a wall", "Nachbarn hinter der Wand"), detail, |ui| {
+                    switch(ui, &mut s.config.loud_walls, tr("Neighbours behind a wall", "Nachbarn hinter der Wand"));
+                });
                 if self.loud_more {
                     let dark = s.live.night && s.config.loud_night > 0.0;
                     let detail = if dark {
@@ -970,6 +977,23 @@ impl App {
             switch(ui, &mut s.config.noise_filter, tr("Noise filter", "Rauschfilter"));
         });
         if s.config.noise_filter {
+            line(ui);
+            let levels = [(false, tr("Normal", "Normal")), (true, tr("Strong", "Stark"))];
+            let detail = tr(
+                "Strong removes more: also key clicks, breathing and vacuum cleaners. Uses more of the processor",
+                "Stark entfernt mehr: auch Klicks von Tasten, Atmen und Staubsauger. Braucht mehr Prozessor",
+            );
+            row(ui, tr("Filter level", "Stufe des Filters"), detail, |ui| {
+                let strong = &mut s.config.noise_filter_strong;
+                egui::ComboBox::from_id_salt("filter level").width(120.0).selected_text(levels[usize::from(*strong)].1).show_ui(ui, |ui| {
+                    for (level, name) in levels {
+                        ui.selectable_value(strong, level, name);
+                    }
+                });
+            });
+            if s.live.filter_too_slow && s.config.noise_filter_strong {
+                hint(ui, tr("This computer is too slow for the strong level, so the normal one runs", "Dieser PC ist zu langsam für die starke Stufe, deshalb läuft die normale"));
+            }
             line(ui);
         }
         match &s.live.filter {

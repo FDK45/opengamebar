@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/FDK45/opengamebar/compare/v0.10.0...v0.11.0) (2026-12-28)
+
+
+### Features
+
+* a gallery with clips that are easy to share ([#44](https://github.com/FDK45/opengamebar/issues/44)) ([cfbca2e](https://github.com/FDK45/opengamebar/commit/cfbca2e7ad5d6673d9bdfb586db464c1309d2bff))
+
 ## [0.10.0](https://github.com/FDK45/opengamebar/compare/v0.9.0...v0.10.0) (2026-12-27)
 
 

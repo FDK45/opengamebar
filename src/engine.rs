@@ -149,7 +149,7 @@ pub struct Live {
     pub capture: Capture,
     pub perf: platform::Usage,
     pub recording: Option<Instant>,
-    /// The last seconds are being kept: how many are there, and bytes in memory
+    /// Of the last seconds, how many are there to be saved, and bytes in memory
     pub replay: Option<(f64, u64)>,
     /// The screen is recorded or streamed, by this app or by a program known for it
     pub watched: bool,
@@ -655,9 +655,10 @@ impl Engine {
             let (seconds, voice) = how.clone();
             replay.starting = Some((std::thread::spawn(move || platform::Replay::start(seconds, voice)), how));
         }
-        let state = replay.running.as_ref().map(|(running, _)| (running.buffer().seconds(), running.buffer().size()));
-        replay.told &= state.is_none_or(|(seconds, _)| seconds < 1.0);
-        lock(&self.state).live.replay = state;
+        let running = replay.running.as_ref().map(|(running, _)| running.buffer());
+        replay.told &= running.is_none_or(|buffer| buffer.seconds() < 1.0);
+        let there = running.or(replay.before.as_ref().map(|(buffer, _)| buffer));
+        lock(&self.state).live.replay = there.map(|buffer| (buffer.seconds(), buffer.size()));
     }
 
     fn save_replay(&mut self) {

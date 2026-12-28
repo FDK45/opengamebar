@@ -1523,7 +1523,7 @@ mod tests {
         let load = |bindings: &str| Config::from_json(&format!(r#"{{"version": 5, "bindings": {bindings}}}"#)).unwrap().bindings;
         assert_eq!(load("[]"), [replay_key()]);
         let own = Binding::new(CTRL, 0x77, Action::Mute, "discord", 5, false);
-        assert_eq!(load(&serde_json::to_string(&[own.clone()]).unwrap()), [own]);
+        assert_eq!(load(&serde_json::to_string(std::slice::from_ref(&own)).unwrap()), [own]);
         // removed by the user, it stays away
         assert!(Config::from_json(r#"{"version": 6, "bindings": []}"#).unwrap().bindings.is_empty());
     }

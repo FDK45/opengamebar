@@ -407,7 +407,11 @@ check "it has a readable end" ok sh -c "ffprobe -v error '$(sleep 2; clips)' && 
 check "as long as chosen" 10.0 sh -c "ffprobe -v error -show_entries format=duration -of csv=p=0 '$(clips)' | cut -c1-4"
 check "picture and sound can be decoded" "" ffmpeg -v error -i "$(clips)" -f null -; check "with sound" aac ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 "$(clips)"
 check "it begins before the moment" blue color 1; check "and ends after it" red color 9
-kill $GAME; check "on the desktop nothing is recorded" 0 buffering
+ogb bind add Ctrl+F7 Menu >/dev/null; kill $GAME; check "on the desktop nothing is recorded" 0 buffering; sleep 1
+for i in 1 2 3 4; do press ctrl+F7; sleep 1.5; [ "$(windows 'quick menu')" = 1 ] && break; done
+# the button lies across the whole menu, above the switches; the others do nothing to the files
+eval "$(xdotool search --name 'quick menu' getwindowgeometry --shell | grep -E '^(X|Y|WIDTH)=')"; xdotool mousemove $((X + WIDTH / 2)) $((Y + 300)) click 1
+check "its last seconds can still be saved from the quick menu" 2 sh -c "find '$HOME/Videos' -name '*.mp4' | wc -l"
 ;;
 esac
 check "output device unchanged" "$OUTPUT" output

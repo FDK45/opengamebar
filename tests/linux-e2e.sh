@@ -346,12 +346,13 @@ kill $GAME
 cs2music) # music kits off while the user's own music is playing
 kits() { [ -f "$KITS" ] && grep -v '^//' "$KITS" | tr -d '"' | sed 's/snd_//;s/_volume//' | xargs; }
 loaded() { ogb check | python3 -c "import json,sys; print(json.load(sys.stdin)['cs2_music_kits_file_loaded'])"; }
+muted() { ogb check | python3 -c "import json,sys; print(json.load(sys.stdin)['cs2_music_kits_muted'])"; }
 sleep 6; check "switched off: no file created" 1 sh -c "[ -f '$KITS' ]; echo \$?"; echo "bind x y" > "${KITS%/*}/autoexec.cfg"
 ogb set cs2_kits_off on >/dev/null; check "music playing: music kits muted, 10 second music not" "mvp 0 roundend 0" kits
 check "the game loads the file on start" True loaded; check "and the own autoexec is still there" "bind x y" head -1 "${KITS%/*}/autoexec.cfg"
-volumes 0 0; sleep 6; check "CS2 picked up the zeros: stays muted" "mvp 0 roundend 0" kits
+volumes 0 0; sleep 6; check "CS2 picked up the zeros: stays muted" "mvp 0 roundend 0" kits; check "and that is what the check says" True muted
 pkill -f "$T/spotify"; check "player quit: old volumes back" "mvp 0.16 roundend 0.2" kits
-volumes 0.16 0.2; check "restored: nothing left to do" "" kits
+volumes 0.16 0.2; check "restored: nothing left to do" "" kits; check "audible again, says the check" False muted
 "$T/spotify" --playback /dev/zero 2>/dev/null & check "player back: muted again" "mvp 0 roundend 0" kits
 volumes 0.5 0; sleep 6; ogb set cs2_kits_off off >/dev/null; check "one slider changed in game: the other still comes back" "mvp 0.5 roundend 0.2" kits; check "and the autoexec is as before" "bind x y" cat "${KITS%/*}/autoexec.cfg"
 volumes 0.5 0.2; sleep 6; ogb set cs2_kits_off on >/dev/null; check "switched on again" "mvp 0 roundend 0" kits; volumes 0 0

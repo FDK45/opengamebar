@@ -416,6 +416,7 @@ fn check(config: &Config, has_teamspeak: bool) -> Value {
         "settings_file": file("config.json"),
         "app_running": platform::is_running(),
         "cs2_music_kits_file_loaded": crate::cs2_music::loaded_at_start(),
+        "cs2_music_kits_muted": crate::cs2_music::Watch::default().check(false, &config.cs2_kits_saved) == crate::cs2_music::Proof::Muted,
         "platform_supported": platform::SUPPORTED,
         "cs2_connected": cs2,
         "voice_calibrated": config.voice_profile.is_some(),

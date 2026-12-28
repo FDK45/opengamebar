@@ -74,7 +74,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `not_games` | `ogb game remove` | Never a game |
 | `own_presets` | `ogb rule save` | Mixes the user saved under a name |
 | `casual_rounds` | on, off | Round rules in warmup, deathmatch and arms race too. Off (default): dying there does not move the music, only talking lowers it |
-| `cs2_kits_off` | on, off | Mute CS2 music kits while the music player runs; adds one line to the game's `autoexec.cfg`, applies from the next start of CS2 |
+| `cs2_kits_off` | on, off | Mute CS2 music kits if the music player is open when CS2 starts; adds one line to the game's `autoexec.cfg`. CS2 cannot switch it during the game. `ogb check` says under `cs2_music_kits_muted` whether it worked, once CS2 was quit |
 | `voice` | a key | The key the user holds to talk in the game. Setting it turns `voice_from_game` off |
 | `voice_from_game` | on, off | Read that key from the settings of the game if known (CS2); otherwise `voice` applies |
 | `mute_all` | on, off | Mute every voice chat while that key is held, never the game or a recording program |
@@ -96,6 +96,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `loud_limit` | 0.1 to 1.8 | 0 is a normal voice, 1 loud, 2 very loud. Lower warns earlier. The app shows half of it, as 0 to 1, in a live view under Voice where the user can drag it |
 | `loud_night` | 0 to 1 | How much lower the limit is at night; 0 = the same all day |
 | `loud_night_from`, `loud_night_to` | 0 to 23 | Hours between which the night lasts |
+| `loud_only_at_night` | on, off | Warn only during these hours, never by day |
 | `loud_growth` | 2 to 30 | Seconds until the glow fills the screen |
 | `flash` | on, off | The red glow |
 | `flash_everywhere` | on, off | Glow on every screen instead of only the one with the game |

@@ -355,7 +355,7 @@ impl App {
             if s.live.alone && s.config.auto_mix && s.config.needs(When::ITalk) {
                 lamp(ui, false, tr("Alone in voice chat: the music stays when you talk", "Allein im Voice-Chat: Die Musik bleibt, wenn du redest"));
             }
-            if s.live.kits_unloaded {
+            if s.live.kits == crate::cs2_music::Proof::Failed {
                 lamp(ui, false, tr("CS2 music kits are not muted yet: launch option missing, see Games", "CS2-Musikkits noch nicht stumm: Startoption fehlt, siehe Spiele"));
             }
         });
@@ -415,6 +415,7 @@ impl App {
                 Some(error) if s.config.warn_loud => error,
                 _ if !calibrated => tr("Calibrate first", "Zuerst einmessen"),
                 _ if s.live.loud => tr("Too loud", "Zu laut"),
+                _ if s.live.loud_rests => tr("From tonight", "Ab heute Nacht"),
                 _ => state(s.config.warn_loud, tr("Listening", "Hört zu")),
             };
             if tile(ui, width, Icon::Sound, tr("Too-loud warning", "Zu-laut-Warnung"), text, s.config.warn_loud).clicked() {
@@ -835,6 +836,12 @@ impl App {
                         }
                     });
                 });
+                row(ui, tr("Only at night", "Nur nachts"), tr("Never warns by day", "Tagsüber warnt es nie"), |ui| {
+                    switch(ui, &mut s.config.loud_only_at_night, tr("Only at night", "Nur nachts"));
+                });
+                if s.config.loud_only_at_night {
+                    night_hours(ui, &mut s.config);
+                }
                 if self.loud_more {
                     let dark = s.live.night && s.config.loud_night > 0.0;
                     let detail = if dark {
@@ -850,12 +857,8 @@ impl App {
                             }
                         });
                     });
-                    if s.config.loud_night > 0.0 {
-                        row(ui, tr("Night from, until", "Nacht von, bis"), "", |ui| {
-                            // laid out from right to left
-                            ui.add(egui::DragValue::new(&mut s.config.loud_night_to).range(0..=23).suffix(":00"));
-                            ui.add(egui::DragValue::new(&mut s.config.loud_night_from).range(0..=23).suffix(":00"));
-                        });
+                    if s.config.loud_night > 0.0 && !s.config.loud_only_at_night {
+                        night_hours(ui, &mut s.config);
                     }
                     row(
                         ui,
@@ -1142,42 +1145,6 @@ impl App {
                 },
             );
         });
-        // only for those who have such a game
-        if s.live.cs2_found || s.live.rounds {
-            group(ui, tr("Games with rounds", "Spiele mit Runden"), |ui| {
-                let known = crate::games::ALL.iter().filter(|g| g.parse.is_some()).map(|g| g.name).collect::<Vec<_>>().join(", ");
-                hint(ui, &format!("{} {known}", tr("Only for games that report their rounds. So far:", "Nur für Spiele, die ihre Runden melden. Bisher:")));
-                line(ui);
-                let between = tr(
-                    "Gets quieter slowly before the round starts, and is back once it is decided",
-                    "Wird vor dem Rundenstart langsam leiser und ist da, sobald die Runde entschieden ist",
-                );
-                row(ui, tr("Music between rounds", "Musik zwischen den Runden"), between, |ui| {
-                    switch(ui, &mut s.config.music_between_rounds, "Between rounds");
-                });
-                line(ui);
-                let casual = tr(
-                    "Off: where nothing is at stake, such as warmup, the music does not jump every time you die. Talking always lowers it",
-                    "Aus: Wo es um nichts geht, etwa beim Aufwärmen, springt die Musik nicht bei jedem Tod. Beim Reden wird sie immer leiser",
-                );
-                row(ui, tr("Round rules in casual modes too", "Rundenregeln auch in lockeren Modi"), casual, |ui| {
-                    switch(ui, &mut s.config.casual_rounds, "Casual");
-                });
-                line(ui);
-                let detail = tr(
-                    "When you are out of the round, the music fades up. When someone talks, it drops",
-                    "Bist du aus der Runde, blendet die Musik auf. Spricht jemand, wird sie leiser",
-                );
-                row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
-                    let c = &mut s.config;
-                    switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
-                    if c.music_watching {
-                        ui.spacing_mut().slider_width = 90.0;
-                        percent(ui, &mut c.music_watching_volume, 0.0..=1.0);
-                    }
-                });
-            });
-        }
         let mut apps: Vec<String> = [MUSIC, GAME].map(String::from).into();
         apps.extend(chats(&s.config, &s.live));
         apps.extend(
@@ -1205,9 +1172,6 @@ impl App {
                 row(ui, tr("Party Mode", "Party-Modus"), detail, |ui| {
                     switch(ui, &mut s.config.party, tr("Party Mode", "Party-Modus"));
                 });
-                if s.live.cs2_found {
-                    hint(ui, tr("In Counter-Strike 2 it also mutes the music kits.", "In Counter-Strike 2 macht er auch die Musikkits stumm."));
-                }
             });
         }
         if !party && s.live.party {
@@ -1501,16 +1465,57 @@ impl App {
                 },
             );
         });
+        let known = crate::games::ALL.iter().any(|g| g.process == game && g.parse.is_some());
+        if known || s.live.rounds && s.live.situation.game.as_deref() == Some(game) {
+            Self::rounds(ui, s);
+        }
         if game == "cs2" {
             self.music_kits(ui, s);
         }
     }
 
+    /// The music in games that tell when a round begins and ends
+    fn rounds(ui: &mut Ui, s: &mut Shared) {
+        group(ui, tr("Music during the rounds", "Musik in den Runden"), |ui| {
+            let between = tr(
+                "Gets quieter slowly before the round starts, and is back once it is decided",
+                "Wird vor dem Rundenstart langsam leiser und ist da, sobald die Runde entschieden ist",
+            );
+            row(ui, tr("Music between rounds", "Musik zwischen den Runden"), between, |ui| {
+                switch(ui, &mut s.config.music_between_rounds, "Between rounds");
+            });
+            line(ui);
+            let casual = tr(
+                "Off: where nothing is at stake, such as warmup, the music does not jump every time you die. Talking always lowers it",
+                "Aus: Wo es um nichts geht, etwa beim Aufwärmen, springt die Musik nicht bei jedem Tod. Beim Reden wird sie immer leiser",
+            );
+            row(ui, tr("Round rules in casual modes too", "Rundenregeln auch in lockeren Modi"), casual, |ui| {
+                switch(ui, &mut s.config.casual_rounds, "Casual");
+            });
+            line(ui);
+            let detail = tr(
+                "When you are out of the round, the music fades up. When someone talks, it drops",
+                "Bist du aus der Runde, blendet die Musik auf. Spricht jemand, wird sie leiser",
+            );
+            row(ui, tr("Music up while watching", "Musik beim Zuschauen aufdrehen"), detail, |ui| {
+                let c = &mut s.config;
+                switch(ui, &mut c.music_watching, tr("Music while watching", "Musik beim Zuschauen"));
+                if c.music_watching {
+                    ui.spacing_mut().slider_width = 90.0;
+                    percent(ui, &mut c.music_watching_volume, 0.0..=1.0);
+                }
+            });
+        });
+    }
+
     /// The music that Counter-Strike 2 plays itself
     fn music_kits(&self, ui: &mut Ui, s: &mut Shared) {
         group(ui, tr("Music of the game", "Musik des Spiels"), |ui| {
-            let detail = tr("Bomb and 10-second music stay, they are useful", "Bomben- und 10-Sekunden-Musik bleiben, die sind nützlich");
-            row(ui, tr("Mute music kits while your own music runs", "Musikkits stumm, wenn eigene Musik läuft"), detail, |ui| {
+            let detail = tr(
+                "Muted from the start of CS2 if your music player is open by then; CS2 cannot switch it during the game. Bomb and 10-second music stay. The Party Mode always mutes the kits",
+                "Gilt ab dem Start von CS2, wenn dein Musikplayer dann offen ist; im laufenden Spiel kann CS2 nicht umschalten. Bomben- und 10-Sekunden-Musik bleiben. Der Party-Modus schaltet die Kits immer stumm",
+            );
+            row(ui, tr("Mute music kits for your own music", "Musikkits stumm für eigene Musik"), detail, |ui| {
                 switch(ui, &mut s.config.cs2_kits_off, "Kits");
             });
             if s.config.cs2_kits_off || s.config.party {
@@ -1518,9 +1523,20 @@ impl App {
                     ui.label(RichText::new(error).color(colors(ui).danger));
                 }
                 line(ui);
+                match s.live.kits {
+                    crate::cs2_music::Proof::Muted => return lamp(ui, true, tr("Checked: CS2 has muted the music kits", "Geprüft: CS2 hat die Musikkits stummgeschaltet")),
+                    crate::cs2_music::Proof::Open => {
+                        let text = tr(
+                            "Set up. Quit CS2 once after playing with music, then it says here whether it worked",
+                            "Eingerichtet. Beende CS2 einmal nach einem Spiel mit Musik, dann steht hier, ob es geklappt hat",
+                        );
+                        return hint(ui, text);
+                    }
+                    crate::cs2_music::Proof::Failed => lamp(ui, false, tr("The music kits still play", "Die Musikkits spielen noch")),
+                }
                 let detail = tr(
-                    "OpenGameBar sets it up, just restart CS2 once. Only if the kits still play: add this in Steam under CS2, Properties, Launch options",
-                    "OpenGameBar richtet es ein, starte nur CS2 einmal neu. Nur falls die Kits dann noch spielen: trag das in Steam bei CS2 unter Eigenschaften, Startoptionen ein",
+                    "Add this in Steam under CS2, Properties, Launch options, then restart CS2",
+                    "Trag das in Steam bei CS2 unter Eigenschaften, Startoptionen ein und starte CS2 neu",
                 );
                 row(ui, &format!("{}: {}", tr("Launch option", "Startoption"), crate::cs2_music::LAUNCH_OPTION), detail, |ui| {
                     if ui.button(tr("Copy", "Kopieren")).clicked() {
@@ -2297,6 +2313,15 @@ impl eframe::App for App {
 }
 
 /// Development: save every page as a picture in light and dark, then quit.
+/// From when to when it is night
+fn night_hours(ui: &mut Ui, c: &mut Config) {
+    row(ui, tr("Night from, until", "Nacht von, bis"), "", |ui| {
+        // laid out from right to left
+        ui.add(egui::DragValue::new(&mut c.loud_night_to).range(0..=23).suffix(":00"));
+        ui.add(egui::DragValue::new(&mut c.loud_night_from).range(0..=23).suffix(":00"));
+    });
+}
+
 #[cfg(feature = "shots")]
 impl App {
     /// Sample values, so the pictures show something without running programs

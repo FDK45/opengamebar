@@ -132,6 +132,56 @@ fn launch_options(vdf: &str) -> &str {
     ""
 }
 
+/// Has it worked? CS2 stores its volumes when it quits, so they tell what it has loaded.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Proof {
+    /// CS2 has not run with it yet
+    #[default]
+    Open,
+    Muted,
+    Failed,
+}
+
+/// Follows CS2 from start to exit
+#[derive(Default)]
+pub struct Watch {
+    running: bool,
+    /// The file as CS2 found it on start would have muted the kits
+    armed: bool,
+    /// What CS2 had stored when it started
+    before: String,
+    failed: bool,
+}
+
+impl Watch {
+    /// `muting`: the file on the disk mutes the kits right now. `stored`: the settings file of CS2.
+    fn look(&mut self, running: bool, muting: bool, stored: &str, saved: &Volumes) -> Proof {
+        let current = read(stored);
+        let audible = |v: Option<&String>| v.is_some_and(|v| !is_zero(v));
+        let muted = saved.iter().any(|(name, value)| !is_zero(value) && current.get(name).is_some_and(|v| is_zero(v)));
+        if running && !self.running {
+            (self.armed, self.before) = (muting, stored.into());
+        }
+        self.running = running;
+        // a crash stores nothing and says nothing
+        if self.armed && !running && stored != self.before {
+            self.armed = false;
+            self.failed = !muted && saved.keys().any(|name| audible(current.get(name)));
+        }
+        match () {
+            _ if muted => Proof::Muted,
+            _ if self.failed => Proof::Failed,
+            _ => Proof::Open,
+        }
+    }
+
+    pub fn check(&mut self, running: bool, saved: &Volumes) -> Proof {
+        let file = crate::gsi::folder().and_then(|f| std::fs::read_to_string(f.join(FILE)).ok()).unwrap_or_default();
+        let muting = file.lines().any(|l| l.ends_with(" \"0\""));
+        self.look(running, muting, &crate::cs2_keys::settings("cs2_machine_convars.vcfg"), saved)
+    }
+}
+
 /// Brings the file up to date. `off` = music kits should be muted on the next load.
 pub fn update(saved: &mut Volumes, off: bool, running: bool) -> Result<(), String> {
     let folder = crate::gsi::folder().ok_or(crate::i18n::tr("CS2 was not found", "CS2 wurde nicht gefunden"))?;
@@ -204,6 +254,28 @@ mod tests {
         let silent = loud.keys().map(|k| (k.clone(), "0".to_string())).collect();
         assert!(plan(&silent, &mut saved, false, true, false).contains("snd_mvp_volume \"0.16\"\n"));
         assert_eq!(plan(&loud, &mut saved, false, true, false), EMPTY);
+    }
+
+    #[test]
+    fn tells_whether_it_has_worked() {
+        let silent = LOUD.replace("0.16", "0").replace("0.1\"", "0\"");
+        let saved = read(LOUD);
+        let mut watch = Watch::default();
+        assert_eq!(watch.look(false, true, LOUD, &saved), Proof::Open);
+        assert_eq!(watch.look(true, true, LOUD, &saved), Proof::Open, "CS2 has not stored anything yet");
+        assert_eq!(watch.look(false, true, &silent, &saved), Proof::Muted);
+
+        // it has stored something, but the kits are as loud as before
+        let other = format!("{LOUD}\t\t\"cl_y\"\t\t\"1\"\n");
+        let run = |muting: bool, stored: &str| {
+            let mut watch = Watch::default();
+            watch.look(false, muting, LOUD, &saved);
+            watch.look(true, muting, LOUD, &saved);
+            watch.look(false, muting, stored, &saved)
+        };
+        assert_eq!(run(true, &other), Proof::Failed);
+        assert_eq!(run(true, LOUD), Proof::Open, "a crash proves nothing");
+        assert_eq!(run(false, &other), Proof::Open, "started without music, so nothing to mute");
     }
 
     #[test]

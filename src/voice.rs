@@ -219,6 +219,11 @@ pub fn is_night(hour: u8, from: u8, to: u8) -> bool {
     if from <= to { (from..to).contains(&hour) } else { hour >= from || hour < to }
 }
 
+/// Is it the time to warn? The same hour twice means that no night is set, then it always is.
+pub fn is_time(hour: u8, only_at_night: bool, from: u8, to: u8) -> bool {
+    !only_at_night || from == to || is_night(hour, from, to)
+}
+
 /// The limit that applies right now: lower at night, from the hour `from` until `to`
 pub fn limit_at(hour: u8, limit: f32, night: f32, from: u8, to: u8) -> f32 {
     if is_night(hour, from, to) { (limit - night).max(*LIMITS.start()) } else { limit }
@@ -372,6 +377,13 @@ mod tests {
         assert_eq!([0, 1, 5].map(|h| at(h, 1, 5)), [1.0, 0.7, 1.0]);
         assert_eq!(at(3, 8, 8), 1.0, "no night at all");
         assert_eq!(limit_at(23, 0.2, 1.0, 22, 7), *LIMITS.start(), "never below what can be set");
+    }
+
+    #[test]
+    fn it_can_warn_only_at_night() {
+        assert_eq!([21, 22, 0, 6, 7].map(|h| is_time(h, true, 22, 7)), [false, true, true, true, false]);
+        assert!(is_time(12, false, 22, 7));
+        assert!(is_time(12, true, 8, 8), "no night set: rather warn than never");
     }
 
     /// Voice-like sound: `press` close to 1 = many overtones

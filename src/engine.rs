@@ -90,6 +90,8 @@ pub struct Live {
     pub game_silent: Option<String>,
     /// Limit of the too-loud warning that applies at this hour
     pub loud_limit: f32,
+    /// It is day and the warning is only wanted at night
+    pub loud_rests: bool,
     /// The stricter limit of the night applies
     pub night: bool,
     /// the same for voice chats only, without the game
@@ -131,8 +133,8 @@ pub struct Live {
     pub alive: Option<bool>,
     pub situation: Situation,
     pub kits_error: Option<String>,
-    /// Music kits should be muted, but CS2 does not load our file on start
-    pub kits_unloaded: bool,
+    /// Whether CS2 has muted the music kits
+    pub kits: cs2_music::Proof,
     pub filter: filter::Status,
     pub cs2_ready: bool,
     /// CS2 is installed on this PC
@@ -1140,12 +1142,14 @@ impl Engine {
             self.retry.0 = now;
         }
 
-        let excess = self.detector.loud.filter(|_| config.warn_loud && calibration.is_none());
+        let time = voice::is_time(hour, config.loud_only_at_night, config.loud_night_from, config.loud_night_to);
+        let excess = self.detector.loud.filter(|_| config.warn_loud && time && calibration.is_none());
         let loud = excess.is_some();
         let mut s = lock(&self.state);
         s.live.listening = self.stream.is_some() && !silent;
         s.live.score = self.detector.score;
         s.live.loud_limit = limit;
+        s.live.loud_rests = config.warn_loud && !time;
         s.live.night = voice::is_night(hour, config.loud_night_from, config.loud_night_to);
         s.live.speaking = !silent && self.detector.speaking();
         s.live.alarm = self.alarm.update(now.duration_since(self.alarm_at).as_secs_f32(), excess, config.loud_growth);
@@ -1544,6 +1548,7 @@ impl Engine {
         // since when another player runs instead of the configured one
         let mut other_player: Option<Instant> = None;
         let mut kits_at = Instant::now();
+        let mut kits_watch = cs2_music::Watch::default();
         let mut hooked = None; // whether CS2 loads our file; also cleans up once after switching off
         let mut keys_at: Option<(Instant, _)> = None;
         // the program that is listening to dictation
@@ -1752,7 +1757,9 @@ impl Engine {
                 if (kits_off || !config.cs2_kits_saved.is_empty()) && kits_at.elapsed() > Duration::from_secs(5) {
                     kits_at = Instant::now();
                     let mut kits = config.cs2_kits_saved.clone();
-                    let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player), apps.iter().any(|a| a.app == "cs2"));
+                    let running = apps.iter().any(|a| a.app == "cs2");
+                    let proof = kits_watch.check(running, &kits);
+                    let result = cs2_music::update(&mut kits, kits_off && apps.iter().any(|a| a.app == config.music_player), running);
                     let result = result.and(cs2_music::hook(kits_off));
                     if kits_off {
                         hooked = Some(true);
@@ -1760,7 +1767,7 @@ impl Engine {
                     let unloaded = kits_off && result.is_ok() && cs2_music::loaded_at_start() == Some(false);
                     let mut s = lock(&state);
                     s.live.kits_error = result.err();
-                    s.live.kits_unloaded = unloaded;
+                    s.live.kits = if unloaded { cs2_music::Proof::Failed } else { proof };
                     if kits != config.cs2_kits_saved {
                         s.config.cs2_kits_saved = kits;
                     }

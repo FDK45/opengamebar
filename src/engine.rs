@@ -136,6 +136,8 @@ pub struct Live {
     /// Whether CS2 has muted the music kits
     pub kits: cs2_music::Proof,
     pub filter: filter::Status,
+    /// The strong level is wanted, but the normal one runs
+    pub filter_too_slow: bool,
     pub cs2_ready: bool,
     /// CS2 is installed on this PC
     pub cs2_found: bool,
@@ -362,7 +364,7 @@ struct Engine {
     saving: Vec<std::thread::JoinHandle<()>>,
     replay: Replay,
     /// running filter with the microphone it was started for
-    filter: Option<(Filter, String)>,
+    filter: Option<(Filter, String, bool)>,
     filter_at: Option<Instant>,
 }
 
@@ -1129,7 +1131,7 @@ impl Engine {
             if calibration.is_some() {
                 self.lesson.push(&block);
             } else {
-                self.detector.update(now, &block, config.voice_profile.as_ref(), limit);
+                self.detector.update(now, &block, config.voice_profile.as_ref(), limit, config.loud_walls);
             }
         }
         // without new data no old warning may stay
@@ -1230,7 +1232,7 @@ impl Engine {
 
     /// Starts and stops the noise filter; restarts it on its own after a device change.
     fn filter(&mut self, config: &Config) {
-        if self.filter.as_ref().is_some_and(|(f, input)| !config.noise_filter || f.lost() || *input != config.microphone) {
+        if self.filter.as_ref().is_some_and(|(f, input, strong)| !config.noise_filter || f.lost() || *input != config.microphone || *strong != config.noise_filter_strong) {
             self.filter = None;
         }
         let status = if !config.noise_filter {
@@ -1242,9 +1244,10 @@ impl Engine {
             return;
         } else {
             self.filter_at = Some(Instant::now());
-            match Filter::start(&config.microphone) {
+            match Filter::start(&config.microphone, config.noise_filter_strong) {
                 Ok(f) => {
-                    self.filter = Some((f, config.microphone.clone()));
+                    lock(&self.state).live.filter_too_slow = f.too_slow;
+                    self.filter = Some((f, config.microphone.clone(), config.noise_filter_strong));
                     if config.cable_by_us {
                         crate::cable::name_devices(); // not possible yet if Windows needed a restart
                     }

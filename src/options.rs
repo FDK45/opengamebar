@@ -104,6 +104,11 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Remove fans, typing, blowing and whistling from the microphone. Windows needs a virtual microphone first: `cable install`. Every voice chat and game then has to use the microphone OpenGameBar Microphone; `check` tells its exact name.",
     ),
+    opt(
+        "noise_filter_strong",
+        Kind::Switch,
+        "Stronger level of `noise_filter`: also removes key clicks, breathing and vacuum cleaners almost completely. Needs about a tenth of a processor core. On a computer too slow for it, the normal level runs.",
+    ),
     opt("voice_from_game", Kind::Switch, "Read the in-game voice key from the settings of the game, if OpenGameBar knows how (CS2). Otherwise `voice` applies."),
     opt("microphone", Kind::Text, "Name of the real microphone, used by the noise filter and the loudness warning. Empty: the system default. Windows only."),
     opt(
@@ -166,6 +171,11 @@ pub const OPTIONS: &[Opt] = &[
     opt("loud_night_from", Kind::Whole(0, 23), "Hour at which the night begins for `loud_night`."),
     opt("loud_night_to", Kind::Whole(0, 23), "Hour at which it ends."),
     opt("loud_only_at_night", Kind::Switch, "Warn only between `loud_night_from` and `loud_night_to`, never by day."),
+    opt(
+        "loud_walls",
+        Kind::Switch,
+        "For neighbours behind a wall: low voices, which go through walls more easily, count more in the loudness verdict, high ones less. An estimate; the app does not know the walls.",
+    ),
     opt(
         "loud_growth",
         Kind::Number(2.0, 30.0),

@@ -621,6 +621,8 @@ pub struct Config {
     pub voice_gate: bool,
     /// Noise filter for the microphone via a virtual microphone
     pub noise_filter: bool,
+    /// Removes more, but needs more of the processor
+    pub noise_filter_strong: bool,
     /// Name of the microphone; empty = system default
     pub microphone: String,
     pub warn_loud: bool,
@@ -638,6 +640,8 @@ pub struct Config {
     pub loud_night_to: u8,
     /// No warning by day
     pub loud_only_at_night: bool,
+    /// Counts what goes through a wall: low voices more, high ones less
+    pub loud_walls: bool,
     /// Seconds until the full warning
     pub loud_growth: f32,
     pub overlay: bool,
@@ -743,6 +747,7 @@ impl Default for Config {
             replay_seconds: 30,
             voice_gate: false,
             noise_filter: false,
+            noise_filter_strong: false,
             microphone: String::new(),
             warn_loud: false,
             warn_beep: false,
@@ -755,6 +760,7 @@ impl Default for Config {
             loud_night_from: 22,
             loud_night_to: 7,
             loud_only_at_night: false,
+            loud_walls: false,
             loud_growth: 8.0,
             overlay: true,
             overlay_only_in_game: true,

@@ -1,6 +1,7 @@
-//! Noise filter for the user's microphone: microphone -> RNNoise -> virtual microphone.
+//! Noise filter for the user's microphone: microphone -> RNNoise or DPDFNet -> virtual microphone.
 //! Only the microphone passes through here, never game or music audio. Everything stays on this computer.
 use crate::i18n::tr;
+use crate::strong::Strong;
 use crate::voice::is_whistle;
 use cpal::traits::{DeviceTrait, HostTrait};
 use nnnoiseless::DenoiseState;
@@ -34,6 +35,8 @@ const DROPOUT: usize = 48;
 /// Takes audio at any sample rate and returns cleaned audio at 48 kHz.
 pub struct Cleaner {
     model: Box<DenoiseState<'static>>,
+    /// Cleans instead of `model`
+    strong: Option<Strong>,
     resample: Resampler,
     input: Vec<f32>,
     /// last 50 ms for whistle detection
@@ -56,8 +59,13 @@ pub struct Cleaner {
 
 impl Cleaner {
     pub fn new(rate: u32) -> Self {
+        Cleaner::with(rate, None)
+    }
+
+    pub fn with(rate: u32, strong: Option<Strong>) -> Self {
         Cleaner {
             model: DenoiseState::new(),
+            strong,
             resample: Resampler::new(rate, RATE),
             input: Vec::new(),
             recent: VecDeque::new(),
@@ -117,6 +125,13 @@ impl Cleaner {
             while self.recent.len() > 5 * FRAME {
                 self.recent.pop_front();
             }
+            if let Some(strong) = &mut self.strong {
+                // comes later than it takes to notice a whistle, and needs no help in pauses
+                let clean = strong.clean(&std::array::from_fn(|i| raw[i].clamp(-1.0, 1.0)));
+                let whistling = self.whistles();
+                out(&self.fade(clean, if whistling { 0.0 } else { 1.0 }));
+                continue;
+            }
             let silent = raw.chunk_by(|a, b| *a == 0.0 && *b == 0.0).map(<[f32]>::len).max().unwrap_or(0);
             self.dropout = if silent > DROPOUT { 2 * DELAY } else { self.dropout.saturating_sub(1) };
             // the model expects values like 16-bit audio
@@ -135,29 +150,37 @@ impl Cleaner {
             };
             self.delayed.push_back(clean);
 
-            // to the model, whistles sound similar to voice, hence a separate detection
-            let (a, b) = self.recent.as_slices();
-            let window = [a, b].concat();
-            let tail = &window[window.len().saturating_sub(3 * FRAME)..];
-            self.whistling = if is_whistle(tail, RATE) { DELAY + 4 } else { self.whistling.saturating_sub(1) };
+            let whistling = self.whistles();
             if self.delayed.len() > DELAY {
-                let mut frame = self.delayed.pop_front().unwrap_or([0.0; FRAME]);
+                let frame = self.delayed.pop_front().unwrap_or([0.0; FRAME]);
                 // almost silent in pauses, but not dead: that sounds more natural
-                let target = if self.whistling > 0 {
+                let target = if whistling {
                     0.0
                 } else if self.open > 0 {
                     1.0
                 } else {
                     PAUSE
                 };
-                let (from, step) = (self.gain, (target - self.gain) / FRAME as f32);
-                for (i, s) in frame.iter_mut().enumerate() {
-                    *s *= from + step * i as f32; // smooth, so nothing clicks
-                }
-                self.gain = target;
-                out(&frame);
+                out(&self.fade(frame, target));
             }
         }
+    }
+
+    /// To the models, whistles sound similar to voice, hence a separate detection
+    fn whistles(&mut self) -> bool {
+        let (a, b) = self.recent.as_slices();
+        let window = [a, b].concat();
+        let tail = &window[window.len().saturating_sub(3 * FRAME)..];
+        self.whistling = if is_whistle(tail, RATE) { DELAY + 4 } else { self.whistling.saturating_sub(1) };
+        self.whistling > 0
+    }
+
+    /// Changes the volume smoothly, so nothing clicks
+    fn fade(&mut self, mut frame: [f32; FRAME], target: f32) -> [f32; FRAME] {
+        let (from, step) = (self.gain, (target - self.gain) / FRAME as f32);
+        frame.iter_mut().enumerate().for_each(|(i, s)| *s *= from + step * i as f32);
+        self.gain = target;
+        frame
     }
 }
 
@@ -293,14 +316,18 @@ pub fn device_of(voice: &Voice) -> Result<cpal::Device, String> {
 
 /// Runs as long as it is held.
 pub struct Filter {
+    /// The strong level was wanted, but this computer is too slow for it
+    pub too_slow: bool,
     lost: Arc<AtomicBool>,
     _parts: io::Parts,
 }
 
 impl Filter {
-    pub fn start(input: &str) -> Result<Filter, Status> {
+    pub fn start(input: &str, strong: bool) -> Result<Filter, Status> {
         let lost = Arc::new(AtomicBool::new(false));
-        Ok(Filter { _parts: io::start(input, lost.clone())?, lost })
+        let model = if strong { Some(Strong::new().map_err(Status::Failed)?) } else { None };
+        let model = model.and_then(|mut m| m.is_fast_enough().then_some(m));
+        Ok(Filter { too_slow: strong && model.is_none(), _parts: io::start(input, model, lost.clone())?, lost })
     }
 
     /// A device is gone, the filter has to be restarted.
@@ -370,7 +397,7 @@ mod io {
         )
     }
 
-    pub fn start(input: &str, lost: Arc<AtomicBool>) -> Result<Parts, Status> {
+    pub fn start(input: &str, mut strong: Option<Strong>, lost: Arc<AtomicBool>) -> Result<Parts, Status> {
         let failed = |e: String| Status::Failed(e);
         let outputs = cpal::default_host().output_devices().map_err(|e| failed(e.to_string()))?;
         let cable = outputs.into_iter().find(|d| is_cable(&name(d))).ok_or(Status::NeedsCable)?;
@@ -390,7 +417,7 @@ mod io {
         let source = crate::voice::capture(&microphone(input).map_err(failed)?, move |data, rate| {
             let Some(data) = data else { return lost.store(true, Ordering::Relaxed) };
             ready.clear();
-            cleaner.get_or_insert_with(|| Cleaner::new(rate)).push(data, |frame| resample.push(frame, &mut ready));
+            cleaner.get_or_insert_with(|| Cleaner::with(rate, strong.take())).push(data, |frame| resample.push(frame, &mut ready));
             buffer.lock().unwrap_or_else(|e| e.into_inner()).push(&ready);
         })
         .map_err(failed)?;
@@ -430,7 +457,7 @@ mod io {
         }
     }
 
-    pub fn start(_: &str, lost: Arc<AtomicBool>) -> Result<Parts, Status> {
+    pub fn start(_: &str, strong: Option<Strong>, lost: Arc<AtomicBool>) -> Result<Parts, Status> {
         let failed = |e: String| Status::Failed(e);
         unload();
         let sources = pactl(&["list", "short", "sources"]).ok_or_else(|| failed(tr("Needs pactl", "Benötigt pactl").into()))?;
@@ -463,7 +490,7 @@ mod io {
             .map_err(|e| failed(format!("parec: {e}")))?;
         let mut sound = recorder.stdout.take().expect("stdout is piped");
         std::thread::spawn(move || {
-            let mut cleaner = Cleaner::new(RATE);
+            let mut cleaner = Cleaner::with(RATE, strong);
             let mut bytes = [0_u8; FRAME * 4];
             while sound.read_exact(&mut bytes).is_ok() {
                 let samples: Vec<f32> = bytes.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();

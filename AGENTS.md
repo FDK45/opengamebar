@@ -81,6 +81,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `mute_apps` | `ogb mute` | Only these voice chats instead of all |
 | `mute_except` | `ogb mute` | Voice chats that stay open while `mute_all` is on |
 | `noise_filter` | on, off | Clean the microphone with RNNoise on this computer. Windows: run `ogb cable install` once. Then every voice chat and game must use the microphone `OpenGameBar Microphone`; `ogb check` tells the exact name |
+| `noise_filter_strong` | on, off | Stronger level of the noise filter with DPDFNet: also removes key clicks, breathing and vacuum cleaners almost completely. Needs about a tenth of a processor core; on a computer too slow for it, the normal level runs |
 | `microphone` | text | Real microphone for filter and loudness; empty is the system default (Windows only) |
 | `dictation_apps` | `ogb dictation list`, `add`, `remove` | Programs the user dictates to. The chosen voice chats are muted while one of them listens, and it is never muted itself |
 | `gallery_folders` | `ogb gallery folders list`, `add <path>`, `remove <path>` | More folders with screenshots and videos for the gallery; one folder per game inside is recognised |
@@ -97,6 +98,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `loud_night` | 0 to 1 | How much lower the limit is at night; 0 = the same all day |
 | `loud_night_from`, `loud_night_to` | 0 to 23 | Hours between which the night lasts |
 | `loud_only_at_night` | on, off | Warn only during these hours, never by day |
+| `loud_walls` | on, off | For neighbours behind a wall: low voices, which go through walls more easily, count more, high ones less. An estimate |
 | `loud_growth` | 2 to 30 | Seconds until the glow fills the screen |
 | `flash` | on, off | The red glow |
 | `flash_everywhere` | on, off | Glow on every screen instead of only the one with the game |

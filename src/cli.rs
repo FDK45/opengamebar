@@ -10,6 +10,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   get [key]                         current values
   update [check]                    install the newest version for the next start, or only look
   version                           version of this program
+  licenses                          licences of OpenGameBar and of the model it brings along
   set <key> <value> [<key> <value>] change settings; all or nothing
   reset <key>                       back to the default
   bind list
@@ -444,6 +445,9 @@ pub fn run(arguments: &[String]) -> Result<Value, String> {
 
 fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
     match arguments {
+        ["licenses"] => Ok(
+            json!({ "OpenGameBar": include_str!("../LICENSE").lines().collect::<Vec<_>>(), "DPDFNet-2, strong noise filter, by Ceva": crate::strong::LICENSE.lines().collect::<Vec<_>>() }),
+        ),
         [] | ["help" | "--help" | "-h"] => Ok(json!({ "help": HELP.lines().collect::<Vec<_>>() })),
         ["options"] => Ok(json!(OPTIONS.iter().map(options::describe).collect::<Vec<_>>())),
         ["options", key] => options::find(key).map(options::describe),

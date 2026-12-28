@@ -293,6 +293,18 @@ pub fn ends(error: &cpal::Error) -> bool {
     !matches!(error.kind(), Xrun | RealtimeDenied | DeviceChanged)
 }
 
+/// What the user can do something about, in their language
+fn plain(error: cpal::Error) -> String {
+    let text = error.to_string();
+    // Windows reports its privacy switch as E_ACCESSDENIED, which arrives without a kind of its own
+    let denied = error.kind() == cpal::ErrorKind::PermissionDenied || text.contains("-2147024891");
+    match error.kind() {
+        _ if denied => crate::i18n::tr("The system does not allow access to the microphone", "Das System erlaubt den Zugriff auf das Mikrofon nicht").into(),
+        cpal::ErrorKind::DeviceNotAvailable => crate::i18n::tr("Microphone not connected", "Mikrofon nicht angeschlossen").into(),
+        _ => text,
+    }
+}
+
 /// Reads a microphone as mono audio. `on_data(None)` = it is gone.
 pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) + Send + 'static) -> Result<cpal::Stream, String> {
     fn open<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, on_data: impl FnMut(Option<&[f32]>, u32) + Send + 'static) -> Result<cpal::Stream, cpal::Error>
@@ -320,7 +332,7 @@ pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) +
             None,
         )
     }
-    let config = device.default_input_config().map_err(|e| e.to_string())?;
+    let config = device.default_input_config().map_err(plain)?;
     let stream = match config.sample_format() {
         SampleFormat::F32 => open::<f32>(device, config.config(), on_data),
         SampleFormat::I16 => open::<i16>(device, config.config(), on_data),
@@ -328,8 +340,8 @@ pub fn capture(device: &cpal::Device, on_data: impl FnMut(Option<&[f32]>, u32) +
         SampleFormat::U16 => open::<u16>(device, config.config(), on_data),
         other => return Err(format!("{}: {other}", crate::i18n::tr("Unsupported microphone format", "Mikrofonformat wird nicht unterstützt"))),
     }
-    .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
+    .map_err(plain)?;
+    stream.play().map_err(plain)?;
     Ok(stream)
 }
 

@@ -72,6 +72,26 @@ impl Controls {
         });
     }
 
+    /// Game on the left, voice chat on the right; in the middle both are as loud as the user set them
+    pub fn fader(ui: &mut Ui, chat_mix: &mut i32) {
+        ui.horizontal(|ui| {
+            ui.set_min_height(38.0);
+            let p = colors(ui);
+            let (game, chat) = (*chat_mix <= 0, *chat_mix >= 0);
+            let name = |ui: &mut Ui, text: &str, on: bool| ui.label(RichText::new(text).color(if on { p.text } else { p.weak }));
+            name(ui, tr("Game", "Spiel"), game);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                name(ui, tr("Voice chat", "Voice-Chat"), chat);
+                ui.spacing_mut().slider_width = ui.available_width();
+                let slider = ui.add(egui::Slider::new(chat_mix, -100..=100).show_value(false).trailing_fill(false));
+                // the middle has to be easy to hit
+                if slider.dragged() && chat_mix.abs() < 6 || slider.double_clicked() {
+                    *chat_mix = 0;
+                }
+            });
+        });
+    }
+
     /// Title, buttons and volume of the music player
     pub fn media(&self, ui: &mut Ui, live: &mut Live, player: &str) {
         let p = colors(ui);

@@ -19,6 +19,16 @@ const VOICE: f32 = 0.6;
 const HOLD: usize = 30;
 const PAUSE: f32 = 0.03;
 
+/// The model takes steady hiss, such as a fan, for a voice now and then and lets all of it through.
+/// How evenly the sound is spread over the frequencies tells them apart: over a quarter of a second,
+/// hiss had 0.32 to 0.57 in the measurements, and every one of 667 recordings of voices less than 0.25.
+const HISS: f32 = 0.3;
+const HISS_BLOCKS: usize = 25;
+/// So many blocks are enough where there was hiss a moment ago
+const HISS_AGAIN: usize = 8;
+/// A single block with a voice in it, even over the hiss
+const NOT_HISS: f32 = 0.2;
+
 /// Takes audio at any sample rate and returns cleaned audio at 48 kHz.
 pub struct Cleaner {
     model: Box<DenoiseState<'static>>,
@@ -30,6 +40,13 @@ pub struct Cleaner {
     whistling: usize,
     /// Blocks that stay open after the last voice
     open: usize,
+    /// what the model made of the last 30 ms
+    cleaned: VecDeque<f32>,
+    /// flatness of the last blocks that the model took for a voice
+    flat: VecDeque<f32>,
+    hiss: bool,
+    since_hiss: usize,
+    fft: Arc<dyn realfft::RealToComplex<f32>>,
     gain: f32,
 }
 
@@ -43,8 +60,47 @@ impl Cleaner {
             delayed: VecDeque::new(),
             whistling: 0,
             open: 0,
+            cleaned: VecDeque::from([0.0; 3 * FRAME]),
+            flat: VecDeque::new(),
+            hiss: false,
+            since_hiss: HISS_BLOCKS,
+            fft: realfft::RealFftPlanner::new().plan_fft_forward(3 * FRAME),
             gain: 0.0,
         }
+    }
+
+    /// Is it really a voice what the model lets through, or only hiss?
+    fn is_hiss(&mut self) -> bool {
+        let flat = self.flatness();
+        self.flat.push_back(flat);
+        if self.flat.len() > HISS_BLOCKS {
+            self.flat.pop_front();
+        }
+        if self.hiss {
+            self.hiss = flat > NOT_HISS;
+            self.since_hiss = 0;
+        } else {
+            self.since_hiss += 1;
+            let needed = if self.since_hiss <= HISS_BLOCKS { HISS_AGAIN } else { HISS_BLOCKS };
+            let last = self.flat.iter().rev().take(needed);
+            self.hiss = self.flat.len() >= needed && self.since_hiss >= HISS_AGAIN && last.sum::<f32>() / needed as f32 > HISS;
+        }
+        self.hiss
+    }
+
+    /// Geometric by arithmetic mean of the spectrum from 100 to 8000 Hz: 0 for a tone, high for noise
+    fn flatness(&self) -> f32 {
+        let size = self.cleaned.len();
+        let window = |i: usize| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / size as f32).cos();
+        let mut input: Vec<f32> = self.cleaned.iter().enumerate().map(|(i, s)| s * window(i)).collect();
+        let mut spectrum = self.fft.make_output_vec();
+        if self.fft.process(&mut input, &mut spectrum).is_err() {
+            return 0.0;
+        }
+        let bin = |hz: usize| hz * size / RATE as usize;
+        let power: Vec<f32> = spectrum[bin(100)..bin(8000)].iter().map(|c| c.norm_sqr() + 1e-9).collect();
+        let count = power.len() as f32;
+        (power.iter().map(|p| p.ln()).sum::<f32>() / count).exp() / (power.iter().sum::<f32>() / count)
     }
 
     pub fn push(&mut self, samples: &[f32], mut out: impl FnMut(&[f32])) {
@@ -59,8 +115,17 @@ impl Cleaner {
             let scaled: Vec<f32> = raw.iter().map(|s| s.clamp(-1.0, 1.0) * 32767.0).collect();
             let mut clean = [0.0; FRAME];
             let voice = self.model.process_frame(&mut clean, &scaled);
-            self.open = if voice > VOICE { DELAY + HOLD } else { self.open.saturating_sub(1) };
-            self.delayed.push_back(clean.map(|s| (s / 32767.0).clamp(-1.0, 1.0)));
+            let clean = clean.map(|s| (s / 32767.0).clamp(-1.0, 1.0));
+            self.cleaned.drain(..FRAME);
+            self.cleaned.extend(clean);
+            self.open = if voice <= VOICE {
+                self.open.saturating_sub(1)
+            } else if self.is_hiss() {
+                0
+            } else {
+                DELAY + HOLD
+            };
+            self.delayed.push_back(clean);
 
             // to the model, whistles sound similar to voice, hence a separate detection
             let (a, b) = self.recent.as_slices();
@@ -125,6 +190,8 @@ pub enum Status {
 
 /// Name under which other programs see the filtered microphone. On Windows the driver's own name follows.
 pub const OUTPUT_NAME: &str = "OpenGameBar Microphone";
+/// The same for PulseAudio and PipeWire
+pub const SOURCE: &str = "opengamebar_mic";
 
 fn is_virtual(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -166,10 +233,21 @@ fn name(device: &cpal::Device) -> String {
 
 /// Name of the device that plays the sound of all programs. None: not known on this system
 pub fn output() -> Option<String> {
-    if cfg!(target_os = "linux") {
-        return None;
-    }
+    #[cfg(target_os = "linux")]
+    return crate::platform::default_device(true);
+    #[cfg(not(target_os = "linux"))]
     cpal::default_host().default_output_device().map(|d| name(&d)).filter(|n| !n.is_empty())
+}
+
+/// The microphone that is really used right now. None: unknown, or it is the virtual one
+pub fn input(wanted: &str) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return crate::platform::default_device(false).filter(|_| wanted.is_empty());
+    #[cfg(not(target_os = "linux"))]
+    {
+        let device = if wanted.is_empty() { cpal::default_host().default_input_device() } else { microphone(wanted).ok() };
+        device.map(|d| name(&d)).filter(|n| !n.is_empty() && !is_virtual(n))
+    }
 }
 
 /// Real microphones to choose from
@@ -191,6 +269,18 @@ pub fn microphone(wanted: &str) -> Result<cpal::Device, String> {
     let names: Vec<_> = devices.iter().map(name).collect();
     let default = default.map(|d| name(&d)).and_then(|d| names.iter().position(|n| *n == d));
     pick(&names, default, wanted).map(|i| devices.swap_remove(i)).ok_or_else(none)
+}
+
+/// The user's own voice for a recording: this microphone, or what the running filter makes of it
+#[derive(Clone, Debug)]
+pub struct Voice {
+    pub microphone: String,
+    pub cleaned: bool,
+}
+
+pub fn device_of(voice: &Voice) -> Result<cpal::Device, String> {
+    let clean = || cpal::default_host().input_devices().ok()?.find(|d| is_cable(&name(d)));
+    voice.cleaned.then(clean).flatten().map_or_else(|| microphone(&voice.microphone), Ok)
 }
 
 /// Runs as long as it is held.
@@ -307,8 +397,6 @@ mod io {
     use std::io::{Read, Write};
     use std::os::unix::fs::OpenOptionsExt;
     use std::process::{Child, Command, Stdio};
-
-    const SOURCE: &str = "opengamebar_mic";
 
     pub struct Parts {
         recorder: Child,
@@ -432,6 +520,39 @@ mod tests {
             ),
             ("whistle", (0..n).map(|i| 0.2 * (TAU * 1500.0 * t(i) + 30.0 * (t(i) * 5.0).sin()).sin() + d() * 0.01).collect()),
         ]
+    }
+
+    /// The model alone takes most of these for a voice and leaves them as they are
+    #[test]
+    fn a_steady_hiss_is_never_let_through_for_long() {
+        for seed in 1..=12 {
+            let (mut white, mut a, mut b, mut c) = (noise(seed * 7919), 0.0, 0.0, 0.0);
+            // pink noise, which is close to a fan: Paul Kellet's filter
+            let mut pink = || {
+                let w = white();
+                a = 0.99765 * a + w * 0.0990460;
+                b = 0.963 * b + w * 0.2965164;
+                c = 0.57 * c + w * 1.0526913;
+                0.03 * (a + b + c + w * 0.1848)
+            };
+            let sound: Vec<f32> = (0..4 * RATE).map(|_| pink()).collect();
+            let start = 2 * RATE as usize;
+            let gain = db(&clean(&sound, RATE)[start..]) - db(&sound[start..]);
+            assert!(gain < -15.0, "seed {seed}: {gain:.1} dB");
+        }
+    }
+
+    #[test]
+    fn a_voice_is_heard_again_right_after_the_hiss() {
+        let mut white = noise(5);
+        let mut cleaner = Cleaner::new(RATE);
+        (0..HISS_BLOCKS).for_each(|_| {
+            cleaner.cleaned = (0..3 * FRAME).map(|_| white() * 0.05).collect();
+            cleaner.is_hiss();
+        });
+        assert!(cleaner.hiss);
+        cleaner.cleaned = (0..3 * FRAME).map(|i| (1..9).map(|n| (TAU * 150.0 * n as f32 * i as f32 / RATE as f32).sin() / n as f32).sum::<f32>() * 0.1 + white() * 0.01).collect();
+        assert!(!cleaner.is_hiss());
     }
 
     #[test]

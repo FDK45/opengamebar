@@ -27,6 +27,7 @@ OpenGameBar is for people who play with music or voice chat running. It turns th
 - Your music gets quieter when a game is in front, quieter again when someone talks in your voice chat, and goes back to where it was afterwards.
 - Any key, mouse button or volume wheel can control one app, so the wheel can turn the music down and leave the game alone. This works on the desktop too.
 - You decide how far and how fast the volume changes, for all games or for a single one. There are presets to start from.
+- One slider shifts the balance between the game and the voice chat, also with keys.
 - Party Mode keeps the music in front of the game sound and still turns it down when someone talks.
 
 The mixer shows how loud each program is and which rule is changing it. If you move a slider, the rule remembers it. The level bars need Windows.
@@ -41,21 +42,23 @@ The mixer shows how loud each program is and which rule is changing it. If you m
 
 ### Screenshots, recordings and clips
 
+Recordings contain everything you hear, and your own microphone if you want it there. On Windows OpenGameBar tells you early if a recording is silent. Before the disk is full, it ends the recording properly.
+
 One page shows them all, sorted by game: those of OpenGameBar and those that Steam, the Xbox Game Bar and other programs saved on the same computer. You can look at pictures, play videos, copy both for a chat, and cut a part out of a video as a new clip. Clips from Steam's own recorder work too and can be saved as an ordinary MP4. The original files are never changed.
 
 To send a clip to friends, choose how large it may be, for example 20 MB for Discord. OpenGameBar picks the resolution and quality that fit, and copies the file so that you can paste it into the chat. For a link there are three ways: OpenGameBar opens the upload page of YouTube or Streamable, where you use your own account, and shows you the file to drag in. Or it uploads the clip to [Litterbox](https://litterbox.catbox.moe), a free service without an account that deletes it after three days. It says so before it does that; nothing is uploaded otherwise.
 
 ### Overlay
 
-A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. While the music is turned down, one line stays in the corner: quieter or paused, the reason, and Party Mode if it is on. It can be symbols without words instead, or off. If you want CPU, memory and graphics load on screen all the time, you can switch that on.
+A small entry appears when something changes: which app got quieter and why, the next song, your mic being muted, that someone is talking in your voice chat. It disappears again after a few seconds. While the music is turned down, one line stays in the corner: quieter or paused, the reason, and Party Mode if it is on. It can be symbols without words instead, or off. If you want the time and how long you have been playing, or CPU, memory and graphics load on screen all the time, you can switch that on.
+
+It also tells you about things that are easy to miss in a game: the sound or the microphone has moved to another device, the battery of the laptop or an Xbox controller is low, or, if you like, that you have been playing for two hours.
 
 You choose the entries, how detailed they are, and the corner and size for each game. With a key for "Arrange the overlay" you can drag it into place while the game is running.
 
-It can also show messages from WhatsApp, Signal, Telegram and others. This is off until you pick the programs. OpenGameBar then reads their notifications on your computer and does not save or send them.
+It can also show messages from WhatsApp, Signal, Telegram and others. This is off until you pick the programs. OpenGameBar then reads their notifications on your computer and does not save or send them. While OpenGameBar records or a program like OBS is open, only the name of the messenger appears. It cannot tell when you share your screen in Discord.
 
-![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
-
-*Several entries at once, for the picture. In a game you usually see one.*
+![The overlay in the corner of the screen: Spotify went down to 16 % because someone is talking, and it is Alex](docs/overlay.png)
 
 ### Voice
 

@@ -2,10 +2,11 @@
 //! An ordinary window in front of the game; the game itself is not touched.
 use crate::config::Action;
 use crate::controls::Controls;
-use crate::engine::{State, lock};
+use crate::engine::{Live, State, lock};
 use crate::i18n::tr;
 use crate::overlay::{Opened, fit, forget, left, window as borderless};
 use crate::platform;
+use crate::reminders::duration;
 use crate::widgets::{DARK, Icon, hint, tile};
 use eframe::egui::{self, Frame, Margin, Rect, ScrollArea, Stroke, ViewportCommand, ViewportId, pos2, vec2};
 use std::time::Duration;
@@ -83,15 +84,27 @@ pub fn window(ctx: &egui::Context, state: &State, controls: &Controls) {
     });
 }
 
+/// Time, playing time and batteries in one line
+fn header(live: &Live) -> String {
+    let played = (live.played.as_secs() >= 60).then(|| format!("{} {}", tr("You have been playing for", "Du spielst seit"), duration(live.played)));
+    let batteries = live.batteries.iter().filter_map(|b| Some(format!("{} {} %", b.name, b.percent?)));
+    std::iter::once(crate::overlay::clock(live)).chain(played).chain(batteries).collect::<Vec<_>>().join(" · ")
+}
+
 /// true = the choice closes the menu
 fn content(ui: &mut egui::Ui, state: &State, controls: &Controls) -> bool {
     let mut shared = lock(state);
     let s = &mut *shared;
     let mut close = false;
+    hint(ui, &header(&s.live));
+    ui.add_space(4.0);
     controls.media(ui, &mut s.live, &s.config.music_player);
     let others = s.live.apps.iter_mut().filter(|a| a.app != s.config.music_player);
     for app in others.take(VOLUMES) {
         controls.volume_row(ui, app, 110.0);
+    }
+    if !s.live.chats.is_empty() || s.config.chat_mix != 0 {
+        Controls::fader(ui, &mut s.config.chat_mix);
     }
     ui.add_space(6.0);
     let gap = 8.0;

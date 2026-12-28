@@ -55,6 +55,10 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | Key | Values | Meaning |
 |---|---|---|
 | `auto_mix` | on, off | Master switch for the mix rules |
+| `chat_mix` | -100 to 100 | Game against voice chat. 0: both as the user set them; 40: game 40 % quieter; -40: voice chat 40 % quieter |
+| `break_after` | 0 to 600 | Minutes of playing after which the overlay says how long it has been, 0 (default) = never |
+| `battery_warning` | 0 to 50 | Percent from which on the overlay warns about a weak battery, 0 = never |
+| `message_private` | on, off | While OpenGameBar records or OBS, Streamlabs, XSplit or a similar program is open, messages show only the program. Screen sharing in Discord cannot be noticed |
 | `balance` | on, off | Keep the game as audible as before while anyone talks (at most 6 dB) |
 | `music_watching` | on, off | Turn the music up while the user is out of the round and watches; fades evenly, drops when anyone talks |
 | `restore_seconds` | 0.3 to 5 | Seconds from the last word until everything is back at its normal volume, default 1. Also the length of the fades between rounds. Short values can make the music rise between two sentences |
@@ -81,6 +85,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `dictation_apps` | `ogb dictation list`, `add`, `remove` | Programs the user dictates to. The chosen voice chats are muted while one of them listens, and it is never muted itself |
 | `gallery_folders` | `ogb gallery folders list`, `add <path>`, `remove <path>` | More folders with screenshots and videos for the gallery; one folder per game inside is recognised |
 | `clip_size` | 0 to 2000 | Largest size of a new clip in MB, 0 (default) = best quality. Picture size, frame rate and quality follow from it. Discord takes 20 MB per file without Nitro (December 2026) |
+| `record_voice` | on, off | The user's microphone in recordings too, cleaned if the noise filter runs. Recorded even while voice chats are muted, so ask first |
 | `share_with` | youtube, streamable, litterbox | Service offered first when the user shares a clip. The first two open their upload page in the browser, for the user's own account; Litterbox makes a link without one |
 | `game_voice` | `ogb game voice <process> <key\|general>` | Games in which the user holds another key to talk |
 | `music_player_auto` | `ogb set music_player auto` | Nobody chose the player, so it follows the one that runs |
@@ -114,9 +119,9 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `bindings` | `ogb bind` | Shortcuts |
 | `voice_profile`, `cs2_kits_saved`, `xbox_bar_saved`, `tray_explained`, `cable_by_us`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
-Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`.
+Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `MoreGame`, `MoreChat` (move `chat_mix` by the step), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`.
 
-Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (one line while the rules turn the music down or Party Mode is on: what and why; only symbols with `detail icon`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Performance`, `Notices`, `Messages`. `Performance` knows only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
+Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (one line while the rules turn the music down or Party Mode is on: what and why; only symbols with `detail icon`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Clock` (time and how long the user has been playing), `Performance`, `Notices`, `Messages`. `Clock` and `Performance` know only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
 Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 

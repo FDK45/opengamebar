@@ -32,13 +32,17 @@ pub enum Action {
     Panel,
     Screenshot,
     Record,
+    MoreGame,
+    MoreChat,
 }
 
 impl Action {
-    pub const ALL: [Action; 16] = [
+    pub const ALL: [Action; 18] = [
         Action::VolumeUp,
         Action::VolumeDown,
         Action::Mute,
+        Action::MoreGame,
+        Action::MoreChat,
         Action::PlayPause,
         Action::Next,
         Action::Previous,
@@ -59,6 +63,8 @@ impl Action {
             Action::VolumeUp => tr("Volume up", "Lauter"),
             Action::VolumeDown => tr("Volume down", "Leiser"),
             Action::Mute => tr("Mute on/off", "Stumm an/aus"),
+            Action::MoreGame => tr("More game, less voice chat", "Mehr Spiel, weniger Voice-Chat"),
+            Action::MoreChat => tr("More voice chat, less game", "Mehr Voice-Chat, weniger Spiel"),
             Action::PlayPause => tr("Play / pause", "Wiedergabe / Pause"),
             Action::Next => tr("Next track", "Nächster Titel"),
             Action::Previous => tr("Previous track", "Voriger Titel"),
@@ -80,7 +86,7 @@ impl Action {
     }
 
     pub fn has_step(self) -> bool {
-        matches!(self, Action::VolumeUp | Action::VolumeDown)
+        matches!(self, Action::VolumeUp | Action::VolumeDown | Action::MoreGame | Action::MoreChat)
     }
 }
 
@@ -419,6 +425,7 @@ pub enum Part {
     /// The voice chat in use, whatever program that is
     VoiceChat,
     Recording,
+    Clock,
     Performance,
     Notices,
     Messages,
@@ -427,17 +434,18 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 10] =
-        [Part::Loud, Part::MicMuted, Part::Volume, Part::Status, Part::Music, Part::VoiceChat, Part::Recording, Part::Performance, Part::Notices, Part::Messages];
+    pub const ALL: [Part; 11] =
+        [Part::Loud, Part::MicMuted, Part::Volume, Part::Status, Part::Music, Part::VoiceChat, Part::Recording, Part::Clock, Part::Performance, Part::Notices, Part::Messages];
 
     pub fn name(self) -> &'static str {
         match self {
             Part::Loud => tr("Too loud", "Zu laut"),
-            Part::MicMuted => tr("Mic muted and why", "Mikro stumm und warum"),
+            Part::MicMuted => tr("Mic muted", "Mikro stumm"),
             Part::Volume => tr("Volume", "Lautstärke"),
             Part::Music => tr("Music", "Musik"),
             Part::VoiceChat => tr("Voice chat", "Voice-Chat"),
             Part::Recording => tr("Recording", "Aufnahme"),
+            Part::Clock => tr("Clock and playing time", "Uhr und Spielzeit"),
             Part::Performance => tr("Performance", "Leistung"),
             Part::Notices => tr("Notices", "Hinweise"),
             Part::Messages => tr("Messages", "Nachrichten"),
@@ -448,40 +456,36 @@ impl Part {
     pub fn detail(self) -> &'static str {
         match self {
             Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
-            Part::MicMuted => tr("Shows every change when you mute or unmute, and why", "Zeigt jeden Wechsel beim Stummschalten und warum"),
-            Part::Volume => tr(
-                "On events: which app gets quieter or louder, and why. Always: your music player",
-                "Bei Ereignissen: welches Programm leiser oder lauter wird und warum. Immer: dein Musik-Player",
-            ),
+            Part::MicMuted => tr("Every change, and why", "Jeder Wechsel und warum"),
+            Part::Volume => tr("What gets quieter or louder, and why", "Was leiser oder lauter wird und warum"),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
-            Part::VoiceChat => tr(
-                "On events: who is talking. Always: your mic too, in the program you are talking in right now",
-                "Bei Ereignissen: wer spricht. Immer: auch dein Mikro, jeweils in dem Programm, in dem du gerade sprichst",
-            ),
+            Part::VoiceChat => tr("Who is talking, and whether your mic is off", "Wer spricht und ob dein Mikro aus ist"),
             Part::Recording => tr("Running time", "Laufende Zeit"),
+            Part::Clock => tr("The time, and how long you have been playing", "Die Uhrzeit, und wie lange du schon spielst"),
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
-            Part::Messages => tr("From the messengers you choose below", "Von den Messengern, die du unten auswählst"),
-            Part::Status => tr(
-                "Whether the music is turned down right now, why, and whether Party Mode is on. Always: also when it is normal",
-                "Ob die Musik gerade leiser ist, warum, und ob der Party-Modus an ist. Immer: auch wenn sie normal läuft",
-            ),
+            Part::Messages => tr("From the programs chosen below", "Von den unten gewählten Programmen"),
+            Part::Status => tr("Whether it is turned down, and why", "Ob sie leiser gestellt ist und warum"),
         }
     }
 
     /// Does "on events" make any difference compared to "always"?
     pub fn has_events(self) -> bool {
-        self != Part::Performance
+        !matches!(self, Part::Performance | Part::Clock)
     }
 
-    /// Parts that only exist on an event
+    /// Can it be shown shorter?
+    pub fn has_detail(self) -> bool {
+        !matches!(self, Part::Performance | Part::Clock | Part::Notices)
+    }
+
     /// Without a game in front it is just in the way
     pub fn only_in_game(self) -> bool {
-        matches!(self, Part::Music | Part::VoiceChat | Part::Performance | Part::Messages | Part::Status)
+        matches!(self, Part::Music | Part::VoiceChat | Part::Clock | Part::Performance | Part::Messages | Part::Status)
     }
 
     pub fn has_always(self) -> bool {
-        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Performance | Part::Status)
+        matches!(self, Part::Volume | Part::Music | Part::VoiceChat | Part::Clock | Part::Performance | Part::Status)
     }
 }
 
@@ -559,6 +563,8 @@ pub struct Config {
     pub menu_entry: bool,
     /// Keep the game as audible as before while someone talks
     pub balance: bool,
+    /// Game against voice chat: below 0 the voice chat gets quieter by that many percent, above 0 the game
+    pub chat_mix: i32,
     /// Out of the round and watching: the music gets this volume instead of its normal one
     pub music_watching: bool,
     /// Before a round the music gets quieter slowly, and it is back as soon as the round is decided
@@ -601,6 +607,8 @@ pub struct Config {
     pub gallery_folders: Vec<String>,
     /// Largest size of a new clip in MB, 0 = best quality
     pub clip_size: u32,
+    /// The user's own voice in recordings too
+    pub record_voice: bool,
     /// Service chosen last, a key of `share::SERVICES`
     pub share_with: String,
     /// The microphone is only open in voice chat while you are talking
@@ -642,6 +650,12 @@ pub struct Config {
     pub message_apps: Vec<String>,
     /// Show the text too, not only who writes
     pub message_text: bool,
+    /// While something records or streams the screen, show only which program has a message
+    pub message_private: bool,
+    /// Minutes of playing after which the overlay suggests a break, 0 = never
+    pub break_after: u32,
+    /// Percent from which on a battery counts as weak, 0 = never say anything
+    pub battery_warning: u8,
     /// API key for TeamSpeak 3 (ClientQuery)
     pub teamspeak_key: String,
     /// Program name of the player that `MUSIC` refers to
@@ -686,6 +700,7 @@ impl Default for Config {
             music_player: "spotify".into(),
             music_player_auto: true,
             balance: false,
+            chat_mix: 0,
             music_watching: true,
             music_between_rounds: true,
             music_watching_volume: 1.0,
@@ -709,6 +724,7 @@ impl Default for Config {
             gallery_folders: Vec::new(),
             clip_size: 0,
             share_with: "youtube".into(),
+            record_voice: false,
             voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
@@ -730,7 +746,7 @@ impl Default for Config {
                     part,
                     // it stays on screen for a whole round, so it is one line
                     detail: if part == Part::Status { Detail::Short } else { Detail::Full },
-                    show: if matches!(part, Part::Performance | Part::Messages) { Show::Off } else { Show::Events },
+                    show: if matches!(part, Part::Clock | Part::Performance | Part::Messages) { Show::Off } else { Show::Events },
                 })
                 .into(),
             overlay_anchor: 0,
@@ -742,6 +758,9 @@ impl Default for Config {
             overlay_games: [("cs2".to_string(), Look { anchor: 2, margin: 10.0, scale: 0.9, detail: Some(Detail::Short), nudge: [0.0; 2] })].into(),
             message_apps: Vec::new(),
             message_text: true,
+            message_private: true,
+            break_after: 0,
+            battery_warning: 15,
             teamspeak_key: String::new(),
             language: "auto".into(),
             theme: "auto".into(),
@@ -910,6 +929,9 @@ impl Config {
         self.games.dedup();
         let mut seen = std::collections::BTreeSet::new();
         self.message_apps = self.message_apps.iter().map(|a| crate::messages::plain_name(a)).filter(|a| !a.is_empty() && seen.insert(a.clone())).collect();
+        self.chat_mix = self.chat_mix.clamp(-100, 100);
+        self.break_after = self.break_after.min(600);
+        self.battery_warning = self.battery_warning.min(50);
         self.loud_growth = self.loud_growth.clamp(2.0, 30.0);
         self.restore_seconds = self.restore_seconds.clamp(0.3, 5.0);
         // every part exactly once, also after an update with new ones
@@ -978,6 +1000,20 @@ impl Config {
             }
         }
         self
+    }
+
+    /// How much the parts of the overlay say, if that is the same for all
+    pub fn common_detail(&self) -> Option<Detail> {
+        let mut all = self.overlay_items.iter().filter(|i| i.part.has_detail() && i.part != Part::Status).map(|i| i.detail);
+        let first = all.next()?;
+        all.all(|d| d == first).then_some(first)
+    }
+
+    pub fn set_detail(&mut self, detail: Detail) {
+        for item in self.overlay_items.iter_mut().filter(|i| i.part.has_detail()) {
+            // the status stays on screen for a whole round, so it is never longer than one line
+            item.detail = if item.part == Part::Status && detail == Detail::Full { Detail::Short } else { detail };
+        }
     }
 
     /// The general place, as a start for a game's own
@@ -1133,7 +1169,7 @@ impl Config {
                     discord["show"] = "Off".into();
                     before.extend([part("TeamSpeak"), discord]);
                 }
-                Some("Messages" | "Status") | None => {}
+                Some("Messages" | "Status" | "Clock") | None => {}
                 Some(name) => before.push(part(name)),
             }
         }
@@ -1561,7 +1597,7 @@ mod tests {
         // it saves only what it knows; the choice and the order survive that
         file.as_object_mut().unwrap().remove("overlay_parts");
         let back = Config::from_json(&file.to_string()).unwrap().overlay_items;
-        let without = |items: &[Item]| items.iter().filter(|i| !matches!(i.part, Part::Messages | Part::Status)).cloned().collect::<Vec<_>>();
+        let without = |items: &[Item]| items.iter().filter(|i| !matches!(i.part, Part::Messages | Part::Status | Part::Clock)).cloned().collect::<Vec<_>>();
         assert_eq!(without(&back), without(&config.overlay_items));
     }
 

@@ -129,6 +129,8 @@ struct App {
     glass: Option<bool>,
     /// Name of another program for messages, being typed
     message_app: String,
+    /// Settings of the too-loud warning that hardly anyone needs
+    loud_more: bool,
     #[cfg(feature = "shots")]
     shots: usize,
 }
@@ -208,6 +210,7 @@ pub fn run() -> eframe::Result {
                 voice_at: Instant::now(),
                 glass: None,
                 message_app: String::new(),
+                loud_more: false,
                 #[cfg(feature = "shots")]
                 shots: 0,
             }))
@@ -474,6 +477,10 @@ impl App {
     }
 
     fn mixer(&mut self, ui: &mut Ui, s: &mut Shared) {
+        group(ui, tr("Game against voice chat", "Spiel gegen Voice-Chat"), |ui| {
+            Controls::fader(ui, &mut s.config.chat_mix);
+            hint(ui, tr("In the middle both are as loud as you set them", "In der Mitte sind beide so laut, wie du sie eingestellt hast"));
+        });
         group(ui, "", |ui| {
             if s.live.apps.is_empty() {
                 hint(ui, tr("Programs appear here as soon as they play sound.", "Programme erscheinen hier, sobald sie Ton ausgeben."));
@@ -488,13 +495,7 @@ impl App {
                 level_row(ui, level, normal.map(|n| (n, app.volume, why)), 196.0);
             }
         });
-        hint(
-            ui,
-            tr(
-                "Tip: under Shortcuts you can control each program with keys, including the volume keys or a volume wheel.",
-                "Tipp: Unter Tastenkürzel steuerst du jedes Programm per Taste, auch mit den Lautstärketasten oder einem Lautstärkerad.",
-            ),
-        );
+        hint(ui, tr("Keys and a volume wheel can control each program too, see Shortcuts", "Auch Tasten und ein Lautstärkerad können jedes Programm regeln, siehe Tastenkürzel"));
     }
 
     fn shortcuts(&mut self, ui: &mut Ui, s: &mut Shared) {
@@ -504,6 +505,7 @@ impl App {
                 s.live.capture = Capture::Off;
             }
         });
+        ui.add_space(6.0);
         let mut remove = None;
         group(ui, "", |ui| {
             let count = s.config.bindings.len();
@@ -691,7 +693,64 @@ impl App {
     }
 
     fn voice(&mut self, ui: &mut Ui, s: &mut Shared) {
-        self.microphone(ui, s);
+        group(ui, "", |ui| {
+            self.microphone(ui, s);
+            line(ui);
+            self.noise_filter(ui, s);
+            line(ui);
+            Self::gate(ui, s);
+        });
+        self.voice_chats(ui, s);
+        self.loudness(ui, s);
+        let runs = chats(&s.config, &s.live).iter().any(|a| a == "teamspeak") || s.live.teamspeak != Link::NoKey;
+        if runs || !s.config.teamspeak_key.is_empty() || *self.has_teamspeak.get_or_insert_with(|| crate::teamspeak::find_key().is_some()) {
+            self.has_teamspeak = Some(true); // stays, also while the key is being replaced
+            self.teamspeak(ui, &mut s.config, &s.live.teamspeak);
+        }
+    }
+
+    /// Which voice chats do not hear what is said to the team
+    fn voice_chats(&mut self, ui: &mut Ui, s: &mut Shared) {
+        group(ui, tr("Voice chats", "Voice-Chats"), |ui| {
+            hint(
+                ui,
+                tr(
+                    "The voice chats switched on here do not hear you while you hold the voice key of the game. If you muted yourself, OpenGameBar leaves that alone.",
+                    "Die hier eingeschalteten Voice-Chats hören dich nicht, solange du die Sprachtaste des Spiels hältst. Hast du dich selbst stummgeschaltet, lässt OpenGameBar das so.",
+                ),
+            );
+            voice_apps(ui, &mut s.config, &s.live, &mut self.seen_chats);
+            hint(
+                ui,
+                tr(
+                    "Voice chats appear here as soon as they run or use your microphone. If yours is missing, join a call once.",
+                    "Voice-Chats erscheinen hier, sobald sie laufen oder dein Mikrofon benutzen. Fehlt deiner, geh einmal in einen Anruf.",
+                ),
+            );
+            line(ui);
+            let names = s.live.voice_keys.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" / ");
+            let detail = match &s.live.voice_game {
+                _ if names.is_empty() => tr("Without it nothing is muted while you talk in a game", "Ohne sie wird beim Sprechen im Spiel nichts stumm").to_string(),
+                Some(game) => format!("{}: {names}", app_label(game)),
+                None => names.clone(),
+            };
+            row(ui, tr("Voice key in the game", "Sprachtaste im Spiel"), &detail, |ui| {
+                if ui.button(if names.is_empty() { tr("Choose", "Wählen") } else { tr("Change", "Ändern") }).clicked() {
+                    (self.page, self.games_of) = (Page::Games, s.live.voice_game.clone());
+                }
+            });
+            line(ui);
+            dictation(ui, &mut s.config, &s.live.mic_users);
+            if s.config.mute_all || !s.config.mute_apps.is_empty() || !s.live.muted_apps.is_empty() {
+                line(ui);
+                let (on, text) = mute_status(&s.config, &s.live);
+                lamp(ui, on, &text);
+            }
+        });
+    }
+
+    /// The too-loud warning: calibrate the voice, set the limit
+    fn loudness(&mut self, ui: &mut Ui, s: &mut Shared) {
         group(ui, tr("Am I too loud?", "Bin ich zu laut?"), |ui| {
             hint(
                 ui,
@@ -747,7 +806,6 @@ impl App {
                         (false, tr("Say something, also loudly, and watch the bars", "Sag etwas, ruhig auch laut, und schau auf die Balken"))
                     };
                     lamp(ui, on, text);
-                    hint(ui, &format!("{} {:.2}", tr("Loudest moment of the last 12 seconds:", "Lautester Moment der letzten 12 Sekunden:"), peak / 2.0));
                     ui.horizontal(|ui| {
                         let heard = peak > 0.02;
                         for (fine, text) in [(true, tr("That was still fine", "Das war noch okay")), (false, tr("That was too loud", "Das war zu laut"))] {
@@ -757,31 +815,15 @@ impl App {
                             }
                         }
                     });
-                    hint(
-                        ui,
-                        tr(
-                            "The bars are your voice, red ones are above the line. Drag the line, or talk and then tell the app how it was.",
-                            "Die Balken sind deine Stimme, rote liegen über der Linie. Zieh die Linie, oder sprich und sag der App danach, wie es war.",
-                        ),
-                    );
+                    hint(ui, tr("Drag the line, or talk and then say how it was", "Zieh die Linie, oder sprich und sag danach, wie es war"));
                 }
-                row(ui, tr("Limit", "Grenze"), tr("0 is your normal voice, 1 is very loud", "0 ist deine normale Stimme, 1 ist sehr laut"), |ui| {
-                    let mut value = s.config.loud_limit / 2.0;
-                    slider(ui, |ui| {
-                        if ui.add(egui::Slider::new(&mut value, crate::voice::LIMITS.start() / 2.0..=crate::voice::LIMITS.end() / 2.0).fixed_decimals(2)).changed() {
-                            s.config.loud_limit = value * 2.0;
-                        }
-                    });
-                });
                 let levels = [
                     (1.3, 0.2, tr("Late: only when you are very loud", "Spät: nur wenn du sehr laut bist")),
                     (1.0, 0.3, tr("Normal: when you are loud", "Normal: wenn du laut bist")),
                     (0.7, 0.3, tr("Early: when you get louder", "Früh: wenn du lauter wirst")),
                     (0.45, 0.25, tr("Very early: just above your normal voice", "Sehr früh: knapp über deiner normalen Stimme")),
                 ];
-                let detail =
-                    tr("Sets the limit and the night for you. You can still fine-tune both", "Stellt Grenze und Nacht für dich ein. Beides kannst du danach noch anpassen");
-                row(ui, tr("When to warn", "Wann warnen"), detail, |ui| {
+                row(ui, tr("When to warn", "Wann warnen"), "", |ui| {
                     let c = &mut s.config;
                     let current =
                         levels.iter().find(|h| (h.0 - c.loud_limit).abs() < 0.01 && (h.1 - c.loud_night).abs() < 0.01).map_or(tr("Adjusted by you", "Selbst angepasst"), |h| h.2);
@@ -793,58 +835,60 @@ impl App {
                         }
                     });
                 });
-                let dark = s.live.night && s.config.loud_night > 0.0;
-                let detail = if dark {
-                    tr("Night right now, so it warns earlier", "Gerade ist Nacht, deshalb warnt es früher")
-                } else {
-                    tr("0 = the same all day", "0 = den ganzen Tag gleich")
-                };
-                row(ui, tr("Stricter at night", "Nachts strenger"), detail, |ui| {
-                    let mut value = s.config.loud_night / 2.0;
-                    slider(ui, |ui| {
-                        if ui.add(egui::Slider::new(&mut value, 0.0..=0.5).fixed_decimals(2)).changed() {
-                            s.config.loud_night = value * 2.0;
-                        }
-                    });
-                });
-                if s.config.loud_night > 0.0 {
-                    row(ui, tr("Night from, until", "Nacht von, bis"), "", |ui| {
-                        // laid out from right to left
-                        ui.add(egui::DragValue::new(&mut s.config.loud_night_to).range(0..=23).suffix(":00"));
-                        ui.add(egui::DragValue::new(&mut s.config.loud_night_from).range(0..=23).suffix(":00"));
-                    });
-                }
-                row(
-                    ui,
-                    tr("Red glow", "Rotes Leuchten"),
-                    tr("Starts thin at the edge and grows until you are quieter", "Beginnt schmal am Rand und wächst, bis du leiser bist"),
-                    |ui| {
-                        switch(ui, &mut s.config.flash, "Glow");
-                    },
-                );
-                if s.config.flash {
-                    row(ui, tr("On every screen", "Auf allen Bildschirmen"), "", |ui| {
-                        switch(ui, &mut s.config.flash_everywhere, tr("On every screen", "Auf allen Bildschirmen"));
-                    });
-                    row(ui, tr("Glow strength", "Stärke des Leuchtens"), "", |ui| {
+                if self.loud_more {
+                    let dark = s.live.night && s.config.loud_night > 0.0;
+                    let detail = if dark {
+                        tr("Night right now, so it warns earlier", "Gerade ist Nacht, deshalb warnt es früher")
+                    } else {
+                        tr("0 = the same all day", "0 = den ganzen Tag gleich")
+                    };
+                    row(ui, tr("Stricter at night", "Nachts strenger"), detail, |ui| {
+                        let mut value = s.config.loud_night / 2.0;
                         slider(ui, |ui| {
-                            percent(ui, &mut s.config.flash_strength, 0.2..=1.0);
+                            if ui.add(egui::Slider::new(&mut value, 0.0..=0.5).fixed_decimals(2)).changed() {
+                                s.config.loud_night = value * 2.0;
+                            }
                         });
                     });
+                    if s.config.loud_night > 0.0 {
+                        row(ui, tr("Night from, until", "Nacht von, bis"), "", |ui| {
+                            // laid out from right to left
+                            ui.add(egui::DragValue::new(&mut s.config.loud_night_to).range(0..=23).suffix(":00"));
+                            ui.add(egui::DragValue::new(&mut s.config.loud_night_from).range(0..=23).suffix(":00"));
+                        });
+                    }
                     row(
                         ui,
-                        tr("Fills the screen after", "Füllt den Bildschirm nach"),
-                        tr("Much faster when you are much too loud", "Viel schneller, wenn du viel zu laut bist"),
+                        tr("Red glow", "Rotes Leuchten"),
+                        tr("Starts thin at the edge and grows until you are quieter", "Beginnt schmal am Rand und wächst, bis du leiser bist"),
                         |ui| {
-                            slider(ui, |ui| {
-                                ui.add(egui::Slider::new(&mut s.config.loud_growth, 2.0..=30.0).suffix(" s").max_decimals(0));
-                            });
+                            switch(ui, &mut s.config.flash, "Glow");
                         },
                     );
+                    if s.config.flash {
+                        row(ui, tr("On every screen", "Auf allen Bildschirmen"), "", |ui| {
+                            switch(ui, &mut s.config.flash_everywhere, tr("On every screen", "Auf allen Bildschirmen"));
+                        });
+                        row(ui, tr("Glow strength", "Stärke des Leuchtens"), "", |ui| {
+                            slider(ui, |ui| {
+                                percent(ui, &mut s.config.flash_strength, 0.2..=1.0);
+                            });
+                        });
+                        row(
+                            ui,
+                            tr("Fills the screen after", "Füllt den Bildschirm nach"),
+                            tr("Much faster when you are much too loud", "Viel schneller, wenn du viel zu laut bist"),
+                            |ui| {
+                                slider(ui, |ui| {
+                                    ui.add(egui::Slider::new(&mut s.config.loud_growth, 2.0..=30.0).suffix(" s").max_decimals(0));
+                                });
+                            },
+                        );
+                    }
+                    row(ui, tr("Short beep", "Kurzer Ton"), "", |ui| {
+                        switch(ui, &mut s.config.warn_beep, "Beep");
+                    });
                 }
-                row(ui, tr("Short beep", "Kurzer Ton"), "", |ui| {
-                    switch(ui, &mut s.config.warn_beep, "Beep");
-                });
             }
             ui.horizontal(|ui| {
                 let start = if calibrated { ui.button(tr("Calibrate again", "Neu einmessen")) } else { primary(ui, tr("Calibrate", "Einmessen")) };
@@ -854,68 +898,34 @@ impl App {
                 if ui.button(tr("Show warning", "Warnung zeigen")).clicked() {
                     self.preview = Some(Instant::now());
                 }
-            });
-        });
-        self.noise_filter(ui, s);
-        group(ui, tr("Microphone in voice chat", "Mikrofon im Voice-Chat"), |ui| {
-            let detail = tr("Closed while you are silent, open as soon as you talk", "Zu, solange du still bist. Offen, sobald du sprichst");
-            row(ui, tr("Open by talking", "Durch Reden öffnen"), detail, |ui| {
-                switch(ui, &mut s.config.voice_gate, tr("Open by talking", "Durch Reden öffnen"));
-            });
-            if s.config.voice_gate {
-                line(ui);
-                let text = match s.live.gate {
-                    Some(true) => tr("Open, the others hear you", "Offen, die anderen hören dich"),
-                    Some(false) => tr("Closed until you talk", "Zu, bis du sprichst"),
-                    None if !s.live.muted_apps.is_empty() => tr("Closed while you talk in game or dictate", "Zu, während du im Spiel sprichst oder diktierst"),
-                    None if s.live.chatting && !s.live.chat_hears => tr("You muted yourself in the voice chat", "Du bist im Voice-Chat selbst stummgeschaltet"),
-                    None if s.live.chatting && !s.live.gated => {
-                        tr("The program using your microphone is not selected below, it stays open", "Das Programm an deinem Mikrofon ist unten nicht ausgewählt, es bleibt offen")
-                    }
-                    None if s.live.chatting && !s.live.listening => tr("Cannot hear your microphone, so it stays open", "Hört dein Mikrofon nicht, deshalb bleibt es offen"),
-                    None => tr("Waits for a voice chat", "Wartet auf einen Voice-Chat"),
-                };
-                lamp(ui, s.live.gate == Some(true), text);
-            }
-        });
-        group(ui, tr("Voice chats", "Voice-Chats"), |ui| {
-            hint(
-                ui,
-                tr(
-                    "The voice chats switched on here do not hear you while you hold the voice key of the game. If you muted yourself, OpenGameBar leaves that alone.",
-                    "Die hier eingeschalteten Voice-Chats hören dich nicht, solange du die Sprachtaste des Spiels hältst. Hast du dich selbst stummgeschaltet, lässt OpenGameBar das so.",
-                ),
-            );
-            voice_apps(ui, &mut s.config, &s.live, &mut self.seen_chats);
-            hint(
-                ui,
-                tr(
-                    "Voice chats appear here as soon as they run or use your microphone. If yours is missing, join a call once.",
-                    "Voice-Chats erscheinen hier, sobald sie laufen oder dein Mikrofon benutzen. Fehlt deiner, geh einmal in einen Anruf.",
-                ),
-            );
-            line(ui);
-            let names = s.live.voice_keys.iter().map(|k| key_label(*k)).collect::<Vec<_>>().join(" / ");
-            let detail = match &s.live.voice_game {
-                _ if names.is_empty() => tr("Without it nothing is muted while you talk in a game", "Ohne sie wird beim Sprechen im Spiel nichts stumm").to_string(),
-                Some(game) => format!("{}: {names}", app_label(game)),
-                None => names.clone(),
-            };
-            row(ui, tr("Voice key in the game", "Sprachtaste im Spiel"), &detail, |ui| {
-                if ui.button(if names.is_empty() { tr("Choose", "Wählen") } else { tr("Change", "Ändern") }).clicked() {
-                    (self.page, self.games_of) = (Page::Games, s.live.voice_game.clone());
+                let text = if self.loud_more { tr("Fewer settings", "Weniger Einstellungen") } else { tr("More settings", "Mehr Einstellungen") };
+                if calibrated && ui.button(text).clicked() {
+                    self.loud_more ^= true;
                 }
             });
-            line(ui);
-            dictation(ui, &mut s.config, &s.live.mic_users);
-            line(ui);
-            let (on, text) = mute_status(&s.config, &s.live);
-            lamp(ui, on, &text);
         });
-        let runs = chats(&s.config, &s.live).iter().any(|a| a == "teamspeak") || s.live.teamspeak != Link::NoKey;
-        if runs || !s.config.teamspeak_key.is_empty() || *self.has_teamspeak.get_or_insert_with(|| crate::teamspeak::find_key().is_some()) {
-            self.has_teamspeak = Some(true); // stays, also while the key is being replaced
-            self.teamspeak(ui, &mut s.config, &s.live.teamspeak);
+    }
+
+    /// The microphone opens in voice chat only while the user talks
+    fn gate(ui: &mut Ui, s: &mut Shared) {
+        let detail = tr("Closed while you are silent, open as soon as you talk", "Zu, solange du still bist. Offen, sobald du sprichst");
+        row(ui, tr("Open by talking", "Durch Reden öffnen"), detail, |ui| {
+            switch(ui, &mut s.config.voice_gate, tr("Open by talking", "Durch Reden öffnen"));
+        });
+        if s.config.voice_gate {
+            line(ui);
+            let text = match s.live.gate {
+                Some(true) => tr("Open, the others hear you", "Offen, die anderen hören dich"),
+                Some(false) => tr("Closed until you talk", "Zu, bis du sprichst"),
+                None if !s.live.muted_apps.is_empty() => tr("Closed while you talk in game or dictate", "Zu, während du im Spiel sprichst oder diktierst"),
+                None if s.live.chatting && !s.live.chat_hears => tr("You muted yourself in the voice chat", "Du bist im Voice-Chat selbst stummgeschaltet"),
+                None if s.live.chatting && !s.live.gated => {
+                    tr("The program using your microphone is not selected below, it stays open", "Das Programm an deinem Mikrofon ist unten nicht ausgewählt, es bleibt offen")
+                }
+                None if s.live.chatting && !s.live.listening => tr("Cannot hear your microphone, so it stays open", "Hört dein Mikrofon nicht, deshalb bleibt es offen"),
+                None => tr("Waits for a voice chat", "Wartet auf einen Voice-Chat"),
+            };
+            lamp(ui, s.live.gate == Some(true), text);
         }
     }
 
@@ -929,109 +939,102 @@ impl App {
             None => tr("Not in use. Only opened for what you turn on", "Wird nicht benutzt. Nur offen für das, was du einschaltest"),
         };
         let names = self.microphones.get_or_insert_with(crate::filter::microphones);
-        group(ui, "", |ui| {
-            row(ui, tr("Microphone", "Mikrofon"), detail, |ui| {
-                let standard = tr("System default", "Standard des Systems");
-                if names.is_empty() {
-                    // on Linux the microphone is chosen in the system
-                    if cfg!(windows) {
-                        ui.label(RichText::new(tr("No microphone found", "Kein Mikrofon gefunden")).color(colors(ui).warning));
-                    } else {
-                        ui.label(standard);
-                    }
-                    return;
+        row(ui, tr("Microphone", "Mikrofon"), detail, |ui| {
+            let standard = tr("System default", "Standard des Systems");
+            if names.is_empty() {
+                // on Linux the microphone is chosen in the system
+                if cfg!(windows) {
+                    ui.label(RichText::new(tr("No microphone found", "Kein Mikrofon gefunden")).color(colors(ui).warning));
+                } else {
+                    ui.label(standard);
                 }
-                let current = if s.config.microphone.is_empty() { standard } else { &s.config.microphone }.to_string();
-                egui::ComboBox::from_id_salt("microphone").width(260.0).selected_text(current).truncate().show_ui(ui, |ui| {
-                    ui.selectable_value(&mut s.config.microphone, String::new(), standard);
-                    for name in names.iter() {
-                        ui.selectable_value(&mut s.config.microphone, name.clone(), name);
-                    }
-                });
+                return;
+            }
+            let current = if s.config.microphone.is_empty() { standard } else { &s.config.microphone }.to_string();
+            egui::ComboBox::from_id_salt("microphone").width(260.0).selected_text(current).truncate().show_ui(ui, |ui| {
+                ui.selectable_value(&mut s.config.microphone, String::new(), standard);
+                for name in names.iter() {
+                    ui.selectable_value(&mut s.config.microphone, name.clone(), name);
+                }
             });
         });
     }
 
     fn noise_filter(&mut self, ui: &mut Ui, s: &mut Shared) {
         use crate::filter::Status;
-        group(ui, tr("Noise filter", "Rauschfilter"), |ui| {
-            let detail = tr("Removes fans, typing, blowing and whistling from your microphone", "Entfernt Lüfter, Tippen, Pusten und Pfeifen aus deinem Mikrofon");
-            row(ui, tr("Clean up my microphone", "Mein Mikrofon säubern"), detail, |ui| {
-                switch(ui, &mut s.config.noise_filter, tr("Noise filter", "Rauschfilter"));
-            });
-            if s.config.noise_filter {
-                line(ui);
-            }
-            match &s.live.filter {
-                _ if !s.config.noise_filter => {}
-                Status::Running => {
-                    let title = format!(
-                        "{} “{}”",
-                        tr("In your voice chat and in the game, choose the microphone", "Wähle im Voice-Chat und im Spiel das Mikrofon"),
-                        s.live.virtual_microphone.as_deref().unwrap_or(crate::filter::OUTPUT_NAME)
-                    );
-                    row(ui, &title, tr("The filter is running. Other sound is not rerouted", "Der Filter läuft. Anderer Ton wird nicht umgeleitet"), |_| {});
-                }
-                Status::NeedsCable => {
-                    let title = tr("One step is missing: the virtual microphone", "Ein Schritt fehlt: das virtuelle Mikrofon");
-                    let detail = tr(
-                        "OpenGameBar sets it up in the background; Windows asks for permission once",
-                        "OpenGameBar richtet es im Hintergrund ein; Windows fragt einmal um Erlaubnis",
-                    );
-                    row(ui, title, detail, |ui| {
-                        if ui.add_enabled(s.live.cable != Cable::Working, egui::Button::new(tr("Set up", "Einrichten"))).clicked() {
-                            crate::cable::start(&self.state, true);
-                        }
-                    });
-                    hint(
-                        ui,
-                        tr(
-                            "Uses the driver VB-CABLE by VB-Audio. It is donationware: if it helps you, support them at www.vb-cable.com",
-                            "Nutzt den Treiber VB-CABLE von VB-Audio. Er ist Donationware: Wenn er dir hilft, unterstütze sie auf www.vb-cable.com",
-                        ),
-                    );
-                }
-                Status::Failed(error) => {
-                    ui.label(RichText::new(error).color(colors(ui).danger));
-                }
-                Status::Off => hint(ui, tr("Starting …", "Startet …")),
-            }
-            match &s.live.cable {
-                Cable::Idle => {}
-                Cable::Working => hint(ui, tr("One moment, Windows is working on the driver …", "Einen Moment, Windows arbeitet am Treiber …")),
-                Cable::Restart => {
-                    hint(ui, tr("Almost done. Restart the PC once so that Windows can finish it", "Fast fertig. Starte den PC einmal neu, damit Windows es abschließen kann"))
-                }
-                Cable::Failed(error) => {
-                    ui.label(RichText::new(error).color(colors(ui).danger));
-                }
-            }
-            if s.live.output.as_deref().is_some_and(crate::filter::swallows_sound) {
-                line(ui);
-                let text = tr("Your sound goes into the virtual device, so you hear nothing", "Dein Ton läuft ins virtuelle Gerät, darum hörst du nichts");
-                row(
-                    ui,
-                    text,
-                    tr(
-                        "Pick your headset or speakers in the list and click “Set Default”",
-                        "Wähle in der Liste dein Headset oder deine Lautsprecher und klicke auf „Als Standard“",
-                    ),
-                    |ui| {
-                        if ui.button(tr("Show devices", "Geräte zeigen")).clicked() {
-                            platform::open_sound_settings();
-                        }
-                    },
+        let detail = tr("Removes fans, typing, blowing and whistling from your microphone", "Entfernt Lüfter, Tippen, Pusten und Pfeifen aus deinem Mikrofon");
+        row(ui, tr("Clean up my microphone", "Mein Mikrofon säubern"), detail, |ui| {
+            switch(ui, &mut s.config.noise_filter, tr("Noise filter", "Rauschfilter"));
+        });
+        if s.config.noise_filter {
+            line(ui);
+        }
+        match &s.live.filter {
+            _ if !s.config.noise_filter => {}
+            Status::Running => {
+                let title = format!(
+                    "{} “{}”",
+                    tr("In your voice chat and in the game, choose the microphone", "Wähle im Voice-Chat und im Spiel das Mikrofon"),
+                    s.live.virtual_microphone.as_deref().unwrap_or(crate::filter::OUTPUT_NAME)
                 );
+                row(ui, &title, tr("The filter is running. Other sound is not rerouted", "Der Filter läuft. Anderer Ton wird nicht umgeleitet"), |_| {});
             }
-            if s.config.cable_by_us && !matches!(s.live.cable, Cable::Working | Cable::Restart) && s.live.filter != Status::NeedsCable {
-                line(ui);
-                row(ui, tr("Virtual microphone", "Virtuelles Mikrofon"), tr("Set up by OpenGameBar", "Von OpenGameBar eingerichtet"), |ui| {
-                    if ui.button(tr("Remove", "Entfernen")).clicked() {
-                        crate::cable::start(&self.state, false);
+            Status::NeedsCable => {
+                let title = tr("One step is missing: the virtual microphone", "Ein Schritt fehlt: das virtuelle Mikrofon");
+                let detail = tr(
+                    "OpenGameBar sets it up in the background; Windows asks for permission once",
+                    "OpenGameBar richtet es im Hintergrund ein; Windows fragt einmal um Erlaubnis",
+                );
+                row(ui, title, detail, |ui| {
+                    if ui.add_enabled(s.live.cable != Cable::Working, egui::Button::new(tr("Set up", "Einrichten"))).clicked() {
+                        crate::cable::start(&self.state, true);
                     }
                 });
+                hint(
+                    ui,
+                    tr(
+                        "Uses the driver VB-CABLE by VB-Audio. It is donationware: if it helps you, support them at www.vb-cable.com",
+                        "Nutzt den Treiber VB-CABLE von VB-Audio. Er ist Donationware: Wenn er dir hilft, unterstütze sie auf www.vb-cable.com",
+                    ),
+                );
             }
-        });
+            Status::Failed(error) => {
+                ui.label(RichText::new(error).color(colors(ui).danger));
+            }
+            Status::Off => hint(ui, tr("Starting …", "Startet …")),
+        }
+        match &s.live.cable {
+            Cable::Idle => {}
+            Cable::Working => hint(ui, tr("One moment, Windows is working on the driver …", "Einen Moment, Windows arbeitet am Treiber …")),
+            Cable::Restart => {
+                hint(ui, tr("Almost done. Restart the PC once so that Windows can finish it", "Fast fertig. Starte den PC einmal neu, damit Windows es abschließen kann"))
+            }
+            Cable::Failed(error) => {
+                ui.label(RichText::new(error).color(colors(ui).danger));
+            }
+        }
+        if s.live.output.as_deref().is_some_and(crate::filter::swallows_sound) {
+            line(ui);
+            let text = tr("Your sound goes into the virtual device, so you hear nothing", "Dein Ton läuft ins virtuelle Gerät, darum hörst du nichts");
+            row(
+                ui,
+                text,
+                tr("Pick your headset or speakers in the list and click “Set Default”", "Wähle in der Liste dein Headset oder deine Lautsprecher und klicke auf „Als Standard“"),
+                |ui| {
+                    if ui.button(tr("Show devices", "Geräte zeigen")).clicked() {
+                        platform::open_sound_settings();
+                    }
+                },
+            );
+        }
+        if s.config.cable_by_us && !matches!(s.live.cable, Cable::Working | Cable::Restart) && s.live.filter != Status::NeedsCable {
+            line(ui);
+            row(ui, tr("Virtual microphone", "Virtuelles Mikrofon"), tr("Set up by OpenGameBar", "Von OpenGameBar eingerichtet"), |ui| {
+                if ui.button(tr("Remove", "Entfernen")).clicked() {
+                    crate::cable::start(&self.state, false);
+                }
+            });
+        }
     }
 
     /// A rule as a sentence with selectable parts. false = delete
@@ -1376,7 +1379,7 @@ impl App {
                 switch(ui, &mut s.config.voice_from_game, tr("Voice key from the game", "Taste aus dem Spiel"));
             });
         });
-        group(ui, tr("Games", "Spiele"), |ui| {
+        group(ui, "", |ui| {
             row(
                 ui,
                 tr("Recognise games automatically", "Spiele automatisch erkennen"),
@@ -1632,7 +1635,7 @@ impl App {
                     if running { tr("Stop", "Stoppen") } else { tr("Record", "Aufnehmen") },
                     Action::Record,
                     record,
-                    tr("Records the screen at 60 fps with game sound, without your microphone", "Nimmt den Bildschirm mit 60 Bildern und Spielton auf, ohne dein Mikrofon"),
+                    tr("60 fps, with everything you hear", "60 Bilder pro Sekunde, mit allem, was du hörst"),
                 ),
             ] {
                 if video {
@@ -1654,6 +1657,14 @@ impl App {
                     }
                 });
             }
+            line(ui);
+            let detail = tr(
+                "Also while your voice chat is muted. If the noise filter is on, it cleans your voice here too",
+                "Auch während dein Voice-Chat stumm ist. Mit Rauschfilter wird deine Stimme auch hier gesäubert",
+            );
+            row(ui, tr("My microphone in videos", "Mein Mikrofon im Video"), detail, |ui| {
+                switch(ui, &mut s.config.record_voice, tr("My microphone in videos", "Mein Mikrofon im Video"));
+            });
         });
         self.gallery.show(ui, s);
     }
@@ -1722,14 +1733,6 @@ impl App {
                             if item.part.has_always() {
                                 options.push((Show::Always, tr("Always", "Immer")));
                             }
-                            if item.show != Show::Off && !matches!(item.part, crate::config::Part::Notices | crate::config::Part::Performance) {
-                                egui::ComboBox::from_id_salt("detail").width(86.0).selected_text(item.detail.name()).show_ui(ui, |ui| {
-                                    for detail in Detail::ALL {
-                                        ui.selectable_value(&mut item.detail, detail, detail.name());
-                                    }
-                                });
-                                ui.add_space(8.0);
-                            }
                             choice(ui, &mut item.show, &options);
                         });
                         // the arrows last: only now is the centre of the row known
@@ -1752,51 +1755,24 @@ impl App {
             if let Some((a, b)) = swap {
                 c.overlay_items.swap(a, b);
             }
-        });
-        group(ui, tr("Messages over the game", "Nachrichten über dem Spiel"), |ui| {
-            let mut apps: Vec<String> = messages::KNOWN.iter().map(|(app, _)| app.to_string()).collect();
-            apps.extend(c.message_apps.iter().filter(|a| !messages::KNOWN.iter().any(|(k, _)| k == a)).cloned());
-            for app in apps {
-                let (name, mut on) = (messages::label(&app), c.message_apps.contains(&app));
-                row(ui, &name, "", |ui| {
-                    if switch(ui, &mut on, &name).changed() {
-                        c.set_messages(&app, on);
-                    }
-                });
-            }
-            row(ui, tr("Another program", "Anderes Programm"), tr("The name its notifications show", "Der Name, den seine Benachrichtigungen zeigen"), |ui| {
-                let add = ui.button(tr("Add", "Hinzufügen")).clicked();
-                let field = ui.add(egui::TextEdit::singleline(&mut self.message_app).desired_width(160.0));
-                if add || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    c.set_messages(&std::mem::take(&mut self.message_app), true);
-                }
-            });
             line(ui);
-            let text = tr("Show the text", "Text anzeigen");
-            row(ui, text, tr("Off: only who writes", "Aus: nur, wer schreibt"), |ui| {
-                switch(ui, &mut c.message_text, text);
+            let before = c.common_detail();
+            let mut detail = before;
+            row(ui, tr("Detail", "Umfang"), "", |ui| {
+                choice(ui, &mut detail, &Detail::ALL.map(|d| (Some(d), d.name())));
             });
-            if s.live.messages_blocked && cfg!(windows) {
-                let detail = tr(
-                    "Allow desktop apps to access notifications in the Windows settings, and do not run OpenGameBar as administrator",
-                    "Erlaube Desktop-Apps in den Windows-Einstellungen den Zugriff auf Benachrichtigungen und starte OpenGameBar nicht als Administrator",
-                );
-                row(ui, tr("Windows blocks this", "Windows blockiert das"), detail, |ui| {
-                    if primary(ui, tr("Open settings", "Einstellungen öffnen")).clicked() {
-                        platform::open_notification_settings();
-                    }
-                });
-            } else if s.live.messages_blocked {
-                hint(ui, tr("Not possible: the program dbus-monitor or the session bus is missing", "Nicht möglich: Das Programm dbus-monitor oder der Sitzungsbus fehlt"));
+            if let Some(detail) = detail.filter(|_| detail != before) {
+                c.set_detail(detail);
             }
-            hint(
-                ui,
-                tr(
-                    "Messages stay on this computer and are not saved. Others can see them when you share your screen or record.",
-                    "Nachrichten bleiben auf diesem Computer und werden nicht gespeichert. Andere sehen sie, wenn du deinen Bildschirm teilst oder aufnimmst.",
-                ),
-            );
         });
+        self.overlay_place(ui, s);
+        Self::reminders(ui, &mut s.config);
+        self.messages(ui, s);
+    }
+
+    /// Where the overlay is, how it looks, and a preview
+    fn overlay_place(&mut self, ui: &mut Ui, s: &mut Shared) {
+        let c = &mut s.config;
         group(ui, tr("Position and look", "Position und Aussehen"), |ui| {
             if self.overlay_of.as_ref().is_some_and(|g| !c.games.contains(g)) {
                 self.overlay_of = None;
@@ -1838,6 +1814,7 @@ impl App {
                                 ui.set_width(105.0);
                                 ui.label(name);
                             });
+                            ui.spacing_mut().interact_size.x = VALUE;
                             ui.spacing_mut().slider_width = (ui.available_width() - 70.0).clamp(60.0, 190.0);
                             add(ui);
                         });
@@ -1854,7 +1831,7 @@ impl App {
                 });
             });
             if let Some(game) = self.overlay_of.clone() {
-                row(ui, tr("Detail", "Umfang"), tr("For all parts over this game", "Für alle Teile über diesem Spiel"), |ui| {
+                row(ui, tr("Detail over this game", "Umfang über diesem Spiel"), "", |ui| {
                     let mut options = vec![(None, tr("As set above", "Wie oben"))];
                     options.extend(Detail::ALL.map(|d| (Some(d), d.name())));
                     choice(ui, &mut look.detail, &options);
@@ -1893,6 +1870,86 @@ impl App {
                 "Stelle dein Spiel auf randlos oder „Vollbild im Fenster“. Exklusives Vollbild blendet Overlays aus.",
             ),
         );
+    }
+
+    /// Breaks and batteries
+    fn reminders(ui: &mut Ui, c: &mut Config) {
+        group(ui, tr("Reminders", "Erinnerungen"), |ui| {
+            let off = tr("Off", "Aus");
+            let detail = tr("Says how long you have been playing, after a round if possible", "Sagt, wie lange du schon spielst, möglichst nach einer Runde");
+            row(ui, tr("Time for a break", "Zeit für eine Pause"), detail, |ui| {
+                choice(ui, &mut c.break_after, &[(0, off), (60, "1 h"), (120, "2 h"), (180, "3 h")]);
+            });
+            line(ui);
+            let detail = if cfg!(windows) {
+                tr("Of a laptop or an Xbox controller", "Bei Laptop und Xbox-Controller")
+            } else {
+                tr("Of a laptop or a wireless device", "Bei Laptop und kabellosen Geräten")
+            };
+            row(ui, tr("Weak battery", "Schwacher Akku"), detail, |ui| {
+                choice(ui, &mut c.battery_warning, &[(0, off), (10, "10 %"), (15, "15 %"), (25, "25 %")]);
+            });
+        });
+    }
+
+    /// Which messengers the overlay shows
+    fn messages(&mut self, ui: &mut Ui, s: &mut Shared) {
+        let c = &mut s.config;
+        group(ui, tr("Messages over the game", "Nachrichten über dem Spiel"), |ui| {
+            let mut apps: Vec<String> = messages::KNOWN.iter().map(|(app, _)| app.to_string()).collect();
+            apps.extend(c.message_apps.iter().filter(|a| !messages::KNOWN.iter().any(|(k, _)| k == a)).cloned());
+            hint(
+                ui,
+                tr(
+                    "From these programs. Messages stay on this computer and are not saved.",
+                    "Von diesen Programmen. Nachrichten bleiben auf diesem Computer und werden nicht gespeichert.",
+                ),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for app in apps {
+                    let on = c.message_apps.contains(&app);
+                    if chip(ui, on, &messages::label(&app)).clicked() {
+                        c.set_messages(&app, !on);
+                    }
+                }
+            });
+            row(ui, tr("Another program", "Anderes Programm"), tr("The name its notifications show", "Der Name, den seine Benachrichtigungen zeigen"), |ui| {
+                let add = ui.button(tr("Add", "Hinzufügen")).clicked();
+                let field = ui.add(egui::TextEdit::singleline(&mut self.message_app).desired_width(160.0));
+                if add || field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    c.set_messages(&std::mem::take(&mut self.message_app), true);
+                }
+            });
+            if c.message_apps.is_empty() {
+                return;
+            }
+            line(ui);
+            let text = tr("Show the text", "Text anzeigen");
+            row(ui, text, tr("Off: only who writes", "Aus: nur, wer schreibt"), |ui| {
+                switch(ui, &mut c.message_text, text);
+            });
+            let detail = tr(
+                "With OpenGameBar, OBS and similar programs. A screen shared in Discord is not noticed",
+                "Mit OpenGameBar, OBS und ähnlichen Programmen. Bildschirmteilen in Discord wird nicht erkannt",
+            );
+            let text = tr("Hide while recording and streaming", "Bei Aufnahme und Stream verbergen");
+            row(ui, text, detail, |ui| {
+                switch(ui, &mut c.message_private, text);
+            });
+            if s.live.messages_blocked && cfg!(windows) {
+                let detail = tr(
+                    "Allow desktop apps to access notifications in the Windows settings, and do not run OpenGameBar as administrator",
+                    "Erlaube Desktop-Apps in den Windows-Einstellungen den Zugriff auf Benachrichtigungen und starte OpenGameBar nicht als Administrator",
+                );
+                row(ui, tr("Windows blocks this", "Windows blockiert das"), detail, |ui| {
+                    if primary(ui, tr("Open settings", "Einstellungen öffnen")).clicked() {
+                        platform::open_notification_settings();
+                    }
+                });
+            } else if s.live.messages_blocked {
+                hint(ui, tr("Not possible: the program dbus-monitor or the session bus is missing", "Nicht möglich: Das Programm dbus-monitor oder der Sitzungsbus fehlt"));
+            }
+        });
     }
 
     fn xbox_row(&mut self, ui: &mut Ui, c: &mut Config) {

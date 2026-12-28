@@ -32,9 +32,58 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, h, w};
 pub const SUPPORTED: bool = true;
 pub const TRAY: bool = true;
 
-/// Hour of the local time
-pub fn hour() -> u8 {
-    unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as u8
+/// Local time, hour and minute
+pub fn clock() -> (u8, u8) {
+    let time = unsafe { GetLocalTime() };
+    (time.wHour as u8, time.wMinute as u8)
+}
+
+/// Is one of these programs running? Goes by the list of names only, no program is opened.
+pub fn running(names: &[&str]) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let Ok(list) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return false };
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut found = false;
+    let mut more = unsafe { Process32FirstW(list, &mut entry) }.is_ok();
+    while more && !found {
+        let end = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+        let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+        found = names.contains(&name.trim_end_matches(".exe"));
+        more = unsafe { Process32NextW(list, &mut entry) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(list) };
+    found
+}
+
+/// The laptop, and Xbox controllers, which only tell a rough level
+pub fn batteries() -> Vec<crate::reminders::Battery> {
+    use crate::reminders::Battery;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut all = Vec::new();
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // 128: no battery, 255: unknown
+    if unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.BatteryFlag & 128 == 0 && power.BatteryLifePercent <= 100 {
+        all.push(Battery { name: "Laptop".into(), percent: Some(power.BatteryLifePercent), weak: false, charging: power.ACLineStatus == 1 });
+    }
+    // loaded here, because the program must start on a Windows without it too
+    type Read = unsafe extern "system" fn(u32, u8, *mut [u8; 2]) -> u32;
+    static READ: OnceLock<Option<Read>> = OnceLock::new();
+    let read = READ.get_or_init(|| unsafe {
+        let library = LoadLibraryW(w!("xinput1_4.dll")).ok()?;
+        GetProcAddress(library, windows::core::s!("XInputGetBatteryInformation")).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Read>(f))
+    });
+    if let Some(read) = read {
+        for player in 0..4 {
+            let mut state = [0; 2];
+            let known = unsafe { read(player, 0, &mut state) } == 0;
+            // kind: 2 and 3 are batteries, 0 not connected, 1 a cable. level: 0 empty, 1 low
+            if known && matches!(state[0], 2 | 3) {
+                all.push(Battery { name: format!("Controller {}", player + 1), percent: None, weak: state[1] <= 1, charging: false });
+            }
+        }
+    }
+    all
 }
 
 /// Runs a program that needs administrator rights, without a window, and waits for it. Windows
@@ -597,6 +646,13 @@ pub fn open_folder(video: bool) {
     }
 }
 
+/// Bytes that are still free where this folder is
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let mut free = 0;
+    unsafe { windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
 /// Opens a file with the program the user chose for it
 pub fn open_file(path: &Path) {
     open_with_shell(&HSTRING::from(path), h!(""), None);
@@ -1121,6 +1177,20 @@ mod tests {
             there()
         });
         assert!(opened, "no window called Sound");
+    }
+
+    #[test]
+    fn a_running_program_is_found_by_its_name() {
+        let own = std::env::current_exe().unwrap().file_stem().unwrap().to_str().unwrap().to_lowercase();
+        assert!(running(&["not there", &own]));
+        assert!(!running(&["not there"]));
+        batteries(); // whatever is connected, it must not fail
+    }
+
+    #[test]
+    fn the_free_space_is_known() {
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|free| free > 0));
+        assert_eq!(free_space(Path::new("Q:\\not there")), None);
     }
 
     #[test]

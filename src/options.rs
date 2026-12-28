@@ -34,6 +34,7 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Switch,
         "Keep the game as audible as before while the user or someone in voice chat talks: raises the game by up to 6 dB, or lowers voice chat and music if the game is already at 100 %.",
     ),
+    opt("chat_mix", Kind::Whole(-100, 100), "Game against voice chat. 0: both as loud as the user set them. 40: the game 40 % quieter. -40: the voice chat 40 % quieter."),
     opt(
         "music_watching",
         Kind::Switch,
@@ -126,7 +127,27 @@ pub const OPTIONS: &[Opt] = &[
         Kind::Special("Use `gallery folders add <path>` and `gallery folders remove <path>`."),
         "More folders with screenshots and videos for the gallery. One folder per game inside is recognised.",
     ),
+    opt(
+        "break_after",
+        Kind::Whole(0, 600),
+        "Minutes of playing after which the overlay says how long it has been, again after each further such time. 0 = never. Waits for the end of the round where the game reports it.",
+    ),
+    opt(
+        "battery_warning",
+        Kind::Whole(0, 50),
+        "Percent from which on the overlay warns once about a weak battery. 0 = never. Windows: laptop and Xbox controllers. Linux: every battery the system knows.",
+    ),
+    opt(
+        "message_private",
+        Kind::Switch,
+        "While OpenGameBar records or a streaming program such as OBS is open, the overlay shows only which program has a message, not who writes or what. Screen sharing in Discord cannot be noticed.",
+    ),
     opt("clip_size", Kind::Whole(0, 2000), "Largest size of a new clip in MB, so that it fits into a chat; picture size and quality follow from it. 0 = best quality."),
+    opt(
+        "record_voice",
+        Kind::Switch,
+        "Put the user's microphone into recordings too, cleaned if the noise filter runs. It is recorded even while voice chats are muted, so ask before switching it on.",
+    ),
     opt(
         "share_with",
         Kind::Choice(&["youtube", "streamable", "litterbox"]),

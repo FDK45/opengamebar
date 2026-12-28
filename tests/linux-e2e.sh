@@ -69,6 +69,14 @@ if [ $2 = party ] || [ $2 = music ]; then # a music player registered with the s
   # the window of the same game: a report only counts for the game in front
   mkdir "$T/window"; cp "$(which xterm)" "$T/window/dota2"; ogb game add dota2 >/dev/null
 fi
+if [ $2 = talking ]; then # the disk can be told to be almost full
+  mkdir "$T/tools"; export PATH=$T/tools:$PATH
+  printf '#!/bin/sh\n[ -f "%s" ] || exec /usr/bin/df "$@"\necho header; echo "disk 9 9 $(cat "%s") 99%% /"\n' "$T/free" "$T/free" >"$T/tools/df"; chmod +x "$T/tools/df"
+fi
+if [ $2 = voice ]; then # recording the microphone can be made impossible
+  mkdir "$T/tools"; export PATH=$T/tools:$PATH
+  printf '#!/bin/sh\ncase "$*" in *amix*) [ -f "%s" ] && { echo no microphone >&2; exit 1; };; esac\nexec /usr/bin/ffmpeg "$@"\n' "$T/nomic" >"$T/tools/ffmpeg"; chmod +x "$T/tools/ffmpeg"
+fi
 if [ $2 = messages ]; then # notifications travel over the session bus
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 & sleep 0.5
@@ -125,6 +133,15 @@ pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 100%; og
 ogb game report dota2 watching >/dev/null; sleep 2; press_until ctrl+F8 100 volume spotify
 check "turned down even with full normal volume" 70 volume spotify; sleep 2.5; check "and that stays too" 70 volume spotify
 ogb game report dota2 idle >/dev/null; check "the normal volume is unchanged" 100 volume spotify
+# one slider for the game against the voice chat
+"$T/discord" --playback /dev/zero 2>/dev/null &
+sides() { echo "$(volume dota2) $(volume discord)"; }
+check "game and voice chat as they are" "100 100" sides
+ogb set chat_mix 40 >/dev/null; check "more voice chat: the game steps back" "60 100" sides
+ogb set chat_mix -50 >/dev/null; check "more game: the voice chat steps back" "100 50" sides
+ogb bind add Ctrl+F5 MoreChat --step 20 >/dev/null; sleep 1; press_until ctrl+F5 "100 50" sides; check "with a key" "100 70" sides
+sleep 1; pactl set-sink-input-volume "$(field sink-inputs discord "s['index']")" 90%; sleep 2.5; check "turned up by hand: it stays" "100 90" sides
+ogb set chat_mix 0 >/dev/null; check "in the middle again: both as before" "100 100" sides
 kill $GAME
 ;;
 music)
@@ -171,6 +188,16 @@ pactl set-source-output-mute "$(field source-outputs discord "s['index']")" 0
 press ctrl+F9; check "screenshot in the folder of the game" 1 sh -c "ls '$HOME'/Pictures/OpenGameBar/Fakegame/*.png 2>/dev/null | wc -l"
 press ctrl+F10; check "recording starts" 1 sh -c "ls '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4 2>/dev/null | wc -l"; sleep 2; press ctrl+F10; sleep 1
 check "recording has video and audio" "audio video" sh -c "ffprobe -v error -show_entries stream=codec_type -of csv=p=0 '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4 | sort | xargs"
+videos() { ls "$HOME"/Videos/OpenGameBar/Fakegame/*.mp4 2>/dev/null | wc -l; }
+encoders() { pgrep -c -P $APP ffmpeg; }
+press ctrl+F10; check "second recording" 2 videos; echo 500000 >"$T/free"; check "disk almost full: it ends by itself" 0 encoders
+check "and the file is complete" 2 sh -c "for f in '$HOME'/Videos/OpenGameBar/Fakegame/*.mp4; do ffprobe -v error \"\$f\" && echo; done | wc -l"
+press ctrl+F10; sleep 1; check "no new one without space" 2 videos; rm "$T/free"
+for p in Loud MicMuted Volume Status Music VoiceChat Recording; do ogb overlay set $p off >/dev/null; done; check "no notice" 0 windows Overlay
+pactl load-module module-null-sink sink_name=headset sink_properties=device.description=Headset >/dev/null; pactl set-default-sink headset; check "another output device: a notice" 1 windows Overlay
+pactl set-default-sink out; sleep 4; check "read and gone" 0 windows Overlay
+pactl set-default-source headset.monitor; check "another microphone: a notice" 1 windows Overlay; pactl set-default-source mic; sleep 4
+check "gone again" 0 windows Overlay; ogb overlay set Clock always >/dev/null; check "the clock shows" 1 windows Overlay
 ;;
 crash)
 "$T/fakegame" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front; sleep 0.5
@@ -205,7 +232,9 @@ measure() { # description, required attenuation in dB (min max), ffmpeg source
   if [ $drop -ge "$2" ] && [ $drop -le "$3" ]; then echo "ok    $1: $drop dB quieter"; else echo "FAILED $1: $drop dB quieter, expected $2 to $3"; FAILED=1; fi
 }
 measure "whistling" 30 200 -f lavfi -i "sine=1500:duration=4.5"
-sleep 0.5; measure "fan" 20 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=4.5"
+# what the filter achieves is measured in filter.rs; here it only has to work on the way through the system
+sleep 0.5; measure "fan" 5 200 -f lavfi -i "anoisesrc=amplitude=0.05:duration=4.5:seed=1"
+sleep 0.5; measure "deeper fan" 10 200 -f lavfi -i "anoisesrc=color=pink:amplitude=0.2:duration=4.5:seed=1"
 [ -f "${SPEECH:-}" ] && sleep 0.5 && measure "voice stays" -3 3 -i "$SPEECH" -t 4.5
 # the microphone in voice chat only opens when talking
 ogb mute remove discord >/dev/null; ogb set voice_gate on >/dev/null; check "silent: microphone closed, even with nothing selected" True muted discord
@@ -231,6 +260,11 @@ stays_closed() { # description, runs meanwhile
   local open=0; "${@:2}" & local p=$!; while kill -0 $p 2>/dev/null; do [ "$(muted discord)" = True ] || open=$((open + 1)); sleep 0.05; done
   if [ $open = 0 ]; then echo "ok    $1"; else echo "FAILED $1: open $open times"; FAILED=1; fi
 }
+loudness() { ffmpeg -v info -i "$(ls "$HOME"/Videos/OpenGameBar/*/*.mp4 "$HOME"/Videos/OpenGameBar/*.mp4 2>/dev/null | tail -1)" -vn -af volumedetect -f null - 2>&1 | grep -a -o 'max_volume: -*[0-9]*' | cut -d' ' -f2; }
+film() { press ctrl+F10; sleep 1; talk 2; press ctrl+F10; sleep 1.5; local db; db=$(loudness); if [ "${db:--99}" -gt -40 ]; then echo heard; else echo silent; fi; }
+check "recording: the own voice stays out" silent film; ogb set record_voice on >/dev/null; sleep 1; check "wanted: the own voice is in it" heard film
+touch "$T/nomic"; ffmpeg -v error -f lavfi -i "sine=440:duration=8" -f s16le -ar 48000 -ac 1 - | pacat --playback --raw --rate=48000 --channels=1 --device=out --client-name=Tone & P=$!; sleep 0.5
+check "microphone not available: the other sound is recorded all the same" heard film; wait $P; rm "$T/nomic"
 ogb mute remove discord >/dev/null; sleep 1; check "switched off: microphone always open" False muted discord
 ogb set voice_gate on >/dev/null; check "silent: microphone closed" True muted discord; check "silent: music normal" 80 volume spotify
 talk 5 & P=$!; check "I talk: microphone open" False muted discord; check "I talk: music quieter" 16 volume spotify; wait $P

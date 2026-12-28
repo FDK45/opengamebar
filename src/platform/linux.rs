@@ -6,6 +6,7 @@ use crate::config::{ALT, CTRL, SHIFT, VOLUME_DOWN, VOLUME_UP, WIN};
 use crate::engine::Track;
 use crate::i18n::tr;
 use crate::messages::Incoming;
+use crate::reminders::Battery;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -34,9 +35,54 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-/// Hour of the local time
-pub fn hour() -> u8 {
-    output("date", &["+%H"]).and_then(|t| t.trim().parse().ok()).unwrap_or(12)
+/// Local time, hour and minute
+pub fn clock() -> (u8, u8) {
+    let read = || {
+        let text = output("date", &["+%H:%M"])?;
+        let (hour, minute) = text.trim().split_once(':')?;
+        Some((hour.parse().ok()?, minute.parse().ok()?))
+    };
+    read().unwrap_or((12, 0))
+}
+
+/// Is one of these programs running? Only the names in /proc are read.
+pub fn running(names: &[&str]) -> bool {
+    let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    processes.filter_map(|p| std::fs::read_to_string(p.path().join("comm")).ok()).any(|name| names.contains(&name.trim().to_lowercase().as_str()))
+}
+
+pub fn batteries() -> Vec<Battery> {
+    batteries_in(std::path::Path::new("/sys/class/power_supply"))
+}
+
+fn batteries_in(folder: &std::path::Path) -> Vec<Battery> {
+    let mut all: Vec<Battery> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|supply| {
+            let read = |name: &str| std::fs::read_to_string(supply.path().join(name)).ok().map(|t| t.trim().to_string());
+            let own = read("scope").as_deref() != Some("Device");
+            (read("type")? == "Battery").then(|| Battery {
+                name: if own { "Laptop".into() } else { read("model_name").filter(|n| !n.is_empty()).unwrap_or_else(|| supply.file_name().to_string_lossy().into_owned()) },
+                percent: read("capacity").and_then(|p| p.parse().ok()),
+                weak: matches!(read("capacity_level").as_deref(), Some("Low" | "Critical")),
+                charging: matches!(read("status").as_deref(), Some("Charging" | "Full")),
+            })
+        })
+        .collect();
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    all
+}
+
+/// Name of the device for the sound of all programs, or of the microphone
+pub fn default_device(sound: bool) -> Option<String> {
+    let (which, list) = if sound { ("get-default-sink", "sinks") } else { ("get-default-source", "sources") };
+    let id = output("pactl", &[which])?.trim().to_string();
+    let all: Value = serde_json::from_str(&output("pactl", &["-f", "json", "list", list])?).ok()?;
+    let device = all.as_array()?.iter().find(|d| d["name"] == id.as_str())?;
+    let name = device["description"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id);
+    (id != crate::filter::SOURCE).then(|| name.to_string())
 }
 
 pub fn run_as_admin(_program: &std::path::Path, _arguments: &str) -> bool {
@@ -803,6 +849,12 @@ fn file_name(extension: &str) -> String {
     format!("{}.{extension}", time.trim())
 }
 
+/// Bytes that are still free where this folder is
+pub fn free_space(folder: &std::path::Path) -> Option<u64> {
+    let text = output("df", &["-Pk", folder.to_str()?])?;
+    text.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|kilobytes| kilobytes * 1024)
+}
+
 fn ffmpeg(rate: &str) -> Result<Command, String> {
     let [x, y, w, h] = game_screen().ok_or(tr("needs an X11 session", "braucht eine X11-Sitzung"))?;
     let display = std::env::var("DISPLAY").unwrap_or_default();
@@ -838,6 +890,8 @@ pub fn screenshot(game: Option<&str>) -> Result<PathBuf, String> {
 pub struct Recorder {
     child: Child,
     path: PathBuf,
+    /// whether sound and voice are part of it at all
+    heard: (bool, bool),
 }
 
 impl Recorder {
@@ -846,20 +900,36 @@ impl Recorder {
         &self.path
     }
 
-    pub fn start(game: Option<&str>) -> Result<Self, String> {
+    /// Only whether it was possible to include them. ffmpeg does not tell more while it is running.
+    pub fn heard(&self) -> (bool, bool) {
+        self.heard
+    }
+
+    pub fn has_voice(&self) -> bool {
+        self.heard.1
+    }
+
+    pub fn start(game: Option<&str>, voice: Option<crate::filter::Voice>) -> Result<Self, String> {
         let path = target_folder(true, game)?.join(file_name("mp4"));
         let mut error = String::new();
-        // without a reachable sound server, record at least the picture
-        for sound in [true, false] {
+        // whatever cannot be recorded is left out: first the voice, then all sound
+        let mut attempts = vec![(true, voice.as_ref()), (true, None), (false, None)];
+        attempts.dedup_by_key(|(sound, voice)| (*sound, voice.is_some()));
+        for (sound, voice) in attempts {
             let mut command = ffmpeg("60")?;
             if sound {
-                command.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@", "-c:a", "aac", "-b:a", "160k"]);
+                command.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@"]);
+                if let Some(voice) = voice {
+                    let source = if voice.cleaned { crate::filter::SOURCE } else { "@DEFAULT_SOURCE@" };
+                    command.args(["-f", "pulse", "-i", source, "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]", "-map", "0:v", "-map", "[a]"]);
+                }
+                command.args(["-c:a", "aac", "-b:a", "160k"]);
             }
             command.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]).arg(&path).stdin(Stdio::piped());
             let mut child = start(&mut command)?;
             std::thread::sleep(Duration::from_millis(500));
             if let Ok(None) = child.try_wait() {
-                return Ok(Recorder { child, path });
+                return Ok(Recorder { child, path, heard: (sound, voice.is_some()) });
             }
             error = complaint(&mut child);
         }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/FDK45/opengamebar/compare/v0.14.0...v0.15.0) (2026-12-28)
+
+
+### Features
+
+* stronger noise filter, and a loudness warning for thin walls ([#54](https://github.com/FDK45/opengamebar/issues/54)) ([0c39903](https://github.com/FDK45/opengamebar/commit/0c399030a85725a9c1b96fe63fa5c7d179456fb9))
+
 ## [0.14.0](https://github.com/FDK45/opengamebar/compare/v0.13.0...v0.14.0) (2026-12-28)
 
 

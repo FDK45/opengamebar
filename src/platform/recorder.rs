@@ -360,6 +360,30 @@ mod tests {
         assert!(game.is_empty() && voice.is_empty());
     }
 
+    /// Records the screen, so only for the test machine: there a tone comes back through the virtual microphone.
+    #[test]
+    #[ignore = "records the screen"]
+    fn a_recording_has_picture_sound_and_voice() {
+        let device = cpal::default_host().default_output_device().unwrap();
+        let config = device.default_output_config().unwrap().config();
+        let (channels, rate, mut at) = (config.channels as usize, config.sample_rate as f32, 0.0_f32);
+        let tone = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            for frame in data.chunks_mut(channels) {
+                at = (at + 440.0 / rate).fract();
+                frame.fill(0.2 * (at * std::f32::consts::TAU).sin());
+            }
+        };
+        let stream = device.build_output_stream(config, tone, |_| {}, None).unwrap();
+        stream.play().unwrap();
+        let recorder = Recorder::start(Some("Test"), Some(Voice { microphone: String::new(), cleaned: true })).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+        assert_eq!(recorder.heard(), (true, true));
+        let path = recorder.stop().unwrap();
+        let look = crate::platform::video_look(&path).unwrap();
+        assert!(look.width > 0 && look.fps > 1.0, "{look:?}");
+        println!("{look:?}, {} bytes", std::fs::metadata(&path).unwrap().len());
+    }
+
     #[test]
     fn silence_is_noticed() {
         let flag = AtomicBool::new(false);

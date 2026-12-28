@@ -376,11 +376,12 @@ fn full_music(config: &Config, now: &Situation, party: bool) -> bool {
 const START_WITH: u64 = 2_000_000_000;
 const STOP_AT: u64 = 700_000_000;
 
-/// What to say about a recording in which nothing was heard yet: (sound, voice)
-fn silent_recording(heard: (bool, bool), voice_wanted: bool) -> Option<&'static str> {
+/// What to say about a recording in which nothing was heard yet: (sound, voice),
+/// after this time. A microphone with its own noise gate is silent until one talks, so it gets longer.
+fn silent_recording(heard: (bool, bool), voice_wanted: bool, since: Duration) -> Option<&'static str> {
     match heard {
-        (false, _) => Some(tr("The recording has no sound so far", "Die Aufnahme hat bisher keinen Ton")),
-        (true, false) if voice_wanted => Some(tr("The recording does not hear your microphone", "Die Aufnahme hört dein Mikrofon nicht")),
+        (false, _) if since > Duration::from_secs(10) => Some(tr("The recording has no sound so far", "Die Aufnahme hat bisher keinen Ton")),
+        (true, false) if voice_wanted && since > Duration::from_secs(60) => Some(tr("The recording does not hear your microphone", "Die Aufnahme hört dein Mikrofon nicht")),
         _ => None,
     }
 }
@@ -590,10 +591,9 @@ impl Engine {
             return;
         }
         let mut s = lock(&self.state);
-        let long = s.live.recording.is_some_and(|since| since.elapsed() > Duration::from_secs(10));
-        if long
-            && !self.told_silent
-            && let Some(text) = silent_recording(recorder.heard(), s.config.record_voice)
+        if !self.told_silent
+            && let Some(since) = s.live.recording
+            && let Some(text) = silent_recording(recorder.heard(), s.config.record_voice, since.elapsed())
         {
             self.told_silent = true;
             s.toast(text);
@@ -1689,10 +1689,12 @@ mod undo_tests {
     #[test]
     fn a_silent_recording_is_reported_once_it_matters() {
         crate::i18n::set("en");
-        assert_eq!(silent_recording((true, true), true), None);
-        assert_eq!(silent_recording((true, false), false), None, "nobody wanted the microphone");
-        assert!(silent_recording((true, false), true).unwrap().contains("microphone"));
-        assert!(silent_recording((false, false), true).unwrap().contains("no sound"));
+        let after = |heard, wanted, seconds| silent_recording(heard, wanted, Duration::from_secs(seconds));
+        assert_eq!(after((true, true), true, 99), None);
+        assert_eq!(after((true, false), false, 99), None, "nobody wanted the microphone");
+        assert_eq!(after((true, false), true, 30), None, "not talking yet");
+        assert!(after((true, false), true, 99).unwrap().contains("microphone"));
+        assert!(after((false, false), true, 11).unwrap().contains("no sound"));
     }
 
     #[test]

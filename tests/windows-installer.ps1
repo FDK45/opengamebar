@@ -95,6 +95,9 @@ Test-That 'the filter finds it' { ((& "$app\ogb.exe" check) -join '') -match 'ch
 $switch = cargo test --locked --lib windows_takes_the_default_device -- --ignored 2>&1 | Out-String
 Test-That 'Windows lets the app hide its spare device and put back the default' { $switch -match '1 passed' }
 if ($switch -notmatch '1 passed') { $switch }
+$recording = cargo test --locked --lib a_recording_has -- --ignored --nocapture 2>&1 | Out-String
+Test-That 'a recording has picture, sound and the voice' { $recording -match '1 passed' }
+if ($recording -notmatch '1 passed') { $recording } else { "        $(($recording -split "`n") -match 'bytes')" }
 Invoke-Quiet "$app\unins000.exe"
 Test-That 'removing the app removes the driver it set up' { -not (Get-Devices) }
 "        left: $((Get-Devices) + (Get-ChildItem 'C:\Program Files\VB\CABLE' -ErrorAction SilentlyContinue).Name -join ', ')"

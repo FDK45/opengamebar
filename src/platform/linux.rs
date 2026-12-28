@@ -844,7 +844,7 @@ pub fn cut_video(path: &std::path::Path, start: Duration, end: Duration, target:
     run(command.arg(target)).map(|_| ())
 }
 
-fn file_name(extension: &str) -> String {
+pub fn file_name(extension: &str) -> String {
     let time = output("date", &["+%Y-%m-%d %H-%M-%S"]).unwrap_or_default();
     format!("{}.{extension}", time.trim())
 }
@@ -911,29 +911,10 @@ impl Recorder {
 
     pub fn start(game: Option<&str>, voice: Option<crate::filter::Voice>) -> Result<Self, String> {
         let path = target_folder(true, game)?.join(file_name("mp4"));
-        let mut error = String::new();
-        // whatever cannot be recorded is left out: first the voice, then all sound
-        let mut attempts = vec![(true, voice.as_ref()), (true, None), (false, None)];
-        attempts.dedup_by_key(|(sound, voice)| (*sound, voice.is_some()));
-        for (sound, voice) in attempts {
-            let mut command = ffmpeg("60")?;
-            if sound {
-                command.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@"]);
-                if let Some(voice) = voice {
-                    let source = if voice.cleaned { crate::filter::SOURCE } else { "@DEFAULT_SOURCE@" };
-                    command.args(["-f", "pulse", "-i", source, "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]", "-map", "0:v", "-map", "[a]"]);
-                }
-                command.args(["-c:a", "aac", "-b:a", "160k"]);
-            }
-            command.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]).arg(&path).stdin(Stdio::piped());
-            let mut child = start(&mut command)?;
-            std::thread::sleep(Duration::from_millis(500));
-            if let Ok(None) = child.try_wait() {
-                return Ok(Recorder { child, path, heard: (sound, voice.is_some()) });
-            }
-            error = complaint(&mut child);
-        }
-        Err(error)
+        let (child, heard) = record(voice.as_ref(), |command| {
+            command.args(["-preset", "veryfast", "-crf", "21"]).arg(&path);
+        })?;
+        Ok(Recorder { child, path, heard })
     }
 
     pub fn stop(mut self) -> Result<PathBuf, String> {
@@ -945,6 +926,86 @@ impl Recorder {
             Ok(status) if status.success() => Ok(self.path),
             _ => Err(complaint(&mut self.child)),
         }
+    }
+}
+
+/// Starts ffmpeg with the screen, all sound and the voice. `target` adds quality and destination.
+/// Returns also whether sound and voice are part of it.
+fn record(voice: Option<&crate::filter::Voice>, target: impl Fn(&mut Command)) -> Result<(Child, (bool, bool)), String> {
+    let mut error = String::new();
+    // whatever cannot be recorded is left out: first the voice, then all sound
+    let mut attempts = vec![(true, voice), (true, None), (false, None)];
+    attempts.dedup_by_key(|(sound, voice)| (*sound, voice.is_some()));
+    for (sound, voice) in attempts {
+        let mut command = ffmpeg("60")?;
+        if sound {
+            command.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@"]);
+            if let Some(voice) = voice {
+                let source = if voice.cleaned { crate::filter::SOURCE } else { "@DEFAULT_SOURCE@" };
+                command.args(["-f", "pulse", "-i", source, "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]", "-map", "0:v", "-map", "[a]"]);
+            }
+            command.args(["-c:a", "aac", "-b:a", "160k"]);
+        }
+        command.args(["-c:v", "libx264", "-pix_fmt", "yuv420p"]).stdin(Stdio::piped());
+        target(&mut command);
+        let mut child = start(&mut command)?;
+        std::thread::sleep(Duration::from_millis(500));
+        if let Ok(None) = child.try_wait() {
+            return Ok((child, (sound, voice.is_some())));
+        }
+        error = complaint(&mut child);
+    }
+    Err(error)
+}
+
+/// The last seconds of the screen, in memory only
+pub struct Replay {
+    buffer: crate::replay::Buffer,
+    child: Child,
+    screen: Option<[f32; 4]>,
+}
+
+impl Replay {
+    pub fn start(seconds: u32, voice: Option<crate::filter::Voice>) -> Result<Self, String> {
+        let buffer = crate::replay::Buffer::new(seconds);
+        let screen = game_screen();
+        let (mut child, _) = record(voice.as_ref(), |command| {
+            // the processor has to do this all the time, so rather a larger clip than a slower game
+            command.args(["-preset", "superfast", "-crf", "23", "-maxrate", "30M", "-bufsize", "30M", "-g", "60"]);
+            command.args(["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1"]).stdout(Stdio::piped());
+        })?;
+        if let Some(mut stream) = child.stdout.take() {
+            let target = buffer.clone();
+            std::thread::spawn(move || {
+                let mut bytes = vec![0; 1 << 16];
+                while let Ok(count @ 1..) = stream.read(&mut bytes) {
+                    if !target.push(&bytes[..count]) {
+                        break;
+                    }
+                }
+                target.close();
+            });
+        }
+        Ok(Replay { buffer, child, screen })
+    }
+
+    pub fn buffer(&self) -> &crate::replay::Buffer {
+        &self.buffer
+    }
+
+    /// Some = it has ended by itself: with an error, or because the screen has changed
+    pub fn ended(&mut self) -> Option<Result<(), String>> {
+        match self.child.try_wait() {
+            Ok(None) => (game_screen() != self.screen).then_some(Ok(())),
+            _ => Some(Err(complaint(&mut self.child))),
+        }
+    }
+}
+
+impl Drop for Replay {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

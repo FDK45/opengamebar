@@ -85,6 +85,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `dictation_apps` | `ogb dictation list`, `add`, `remove` | Programs the user dictates to. The chosen voice chats are muted while one of them listens, and it is never muted itself |
 | `gallery_folders` | `ogb gallery folders list`, `add <path>`, `remove <path>` | More folders with screenshots and videos for the gallery; one folder per game inside is recognised |
 | `clip_size` | 0 to 2000 | Largest size of a new clip in MB, 0 (default) = best quality. Picture size, frame rate and quality follow from it. Discord takes 20 MB per file without Nitro (December 2026) |
+| `replay` | on, off | Keep the last seconds in memory while a game is in front; the action `SaveReplay` saves them as a video. Records screen and sound all the time, so ask first. Nothing reaches the disk before the user saves |
+| `replay_seconds` | 10 to 300 | How many seconds that are, 30 by default. About 1.5 to 4 MB of memory each |
 | `record_voice` | on, off | The user's microphone in recordings too, cleaned if the noise filter runs. Recorded even while voice chats are muted, so ask first |
 | `share_with` | youtube, streamable, litterbox | Service offered first when the user shares a clip. The first two open their upload page in the browser, for the user's own account; Litterbox makes a link without one |
 | `game_voice` | `ogb game voice <process> <key\|general>` | Games in which the user holds another key to talk |
@@ -119,7 +121,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `bindings` | `ogb bind` | Shortcuts |
 | `voice_profile`, `cs2_kits_saved`, `xbox_bar_saved`, `tray_explained`, `cable_by_us`, `gsi_token`, `version` | read only | `voice_profile` is made by the user in the app |
 
-Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `MoreGame`, `MoreChat` (move `chat_mix` by the step), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`.
+Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app`; `--app ""` means the program in front), `MoreGame`, `MoreChat` (move `chat_mix` by the step), `PlayPause`, `Next`, `Previous`, `AutoMix`, `Party`, `LoudWarning`, `NoiseFilter`, `Overlay`, `Arrange` (move and resize the overlay over the game with the mouse), `Menu` (quick menu over the game: music, volumes, switches), `Panel` (open or hide the window), `Screenshot`, `Record`, `SaveReplay` (the last seconds of the game, with `replay` on).
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (one line while the rules turn the music down or Party Mode is on: what and why; only symbols with `detail icon`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from TeamSpeak), `Recording`, `Clock` (time and how long the user has been playing), `Performance`, `Notices`, `Messages`. `Clock` and `Performance` know only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
@@ -187,6 +189,8 @@ Rules never mention a particular game. They only know "a game is in front" and "
 | `src/scene.rs` | Who talks, is the round on, is the game in front: the decision, with whole evenings as tests |
 | `src/gallery.rs`, `src/gallery_ui.rs` | Screenshots, recordings and clips per game: finding, cutting, the page. Files of other programs are only read |
 | `src/share.rs` | How small a clip has to be written to fit a size; uploading for a link |
+| `src/replay.rs` | The last seconds in memory: takes the MP4 pieces of a recorder, writes a clip without encoding again |
+| `src/mp4.rs` | Reading MP4 pieces and writing one ordinary file, for `replay.rs` and `steam_clip.rs` |
 | `src/steam.rs`, `src/steam_clip.rs` | Libraries and game names of Steam; a clip of Steam as one MP4 |
 | `src/games.rs`, `src/gsi.rs`, `src/cs2_music.rs` | Game adapters, CS2 reporting, CS2 music kits |
 | `src/xbox_bar.rs` | Turns the Xbox Game Bar off and on again |

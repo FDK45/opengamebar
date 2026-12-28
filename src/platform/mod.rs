@@ -2,11 +2,17 @@
 #[cfg(windows)]
 mod clip;
 #[cfg(windows)]
+mod encoder;
+#[cfg(windows)]
 mod recorder;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use self::{clip::*, recorder::Recorder, windows::*};
+pub use self::{
+    clip::*,
+    recorder::{Recorder, Replay},
+    windows::*,
+};
 
 #[cfg(target_os = "linux")]
 mod linux;

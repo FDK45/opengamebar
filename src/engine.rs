@@ -149,6 +149,8 @@ pub struct Live {
     pub capture: Capture,
     pub perf: platform::Usage,
     pub recording: Option<Instant>,
+    /// The last seconds are being kept: how many are there, and bytes in memory
+    pub replay: Option<(f64, u64)>,
     /// The screen is recorded or streamed, by this app or by a program known for it
     pub watched: bool,
     /// Local time, hour and minute
@@ -355,7 +357,8 @@ struct Engine {
     told_silent: bool,
     /// Program and name of the last game in front, for the folder of its screenshots
     title: Option<(String, String)>,
-    saving: Option<std::thread::JoinHandle<()>>,
+    saving: Vec<std::thread::JoinHandle<()>>,
+    replay: Replay,
     /// running filter with the microphone it was started for
     filter: Option<(Filter, String)>,
     filter_at: Option<Instant>,
@@ -370,6 +373,29 @@ fn full_music(config: &Config, now: &Situation, party: bool) -> bool {
     let music = [MUSIC, &config.music_player].iter().filter_map(|name| rules.get(*name).copied()).min();
     rules::full_music(music, now)
 }
+
+/// How the last seconds are kept: seconds and voice
+type How = (u32, Option<filter::Voice>);
+
+/// The last seconds of the game
+#[derive(Default)]
+struct Replay {
+    running: Option<(platform::Replay, How)>,
+    starting: Option<(std::thread::JoinHandle<Result<platform::Replay, String>>, How)>,
+    /// what was there when the game was left
+    before: Option<(crate::replay::Buffer, Instant)>,
+    retry: Option<Instant>,
+    /// the user knows that it does not work
+    told: bool,
+    saved: Option<Instant>,
+    /// since when the quick menu is open, and when it was last seen
+    menu: Option<(Instant, Instant)>,
+}
+
+/// After closing the quick menu, its buttons still take this long to act
+const MENU_GONE: Duration = Duration::from_secs(1);
+/// So long after leaving the game its last seconds can still be saved
+const KEEP_BEFORE: Duration = Duration::from_secs(300);
 
 /// A recording needs this much space to begin, and ends when only that much is left. The rest is for
 /// finishing the file, and for the system.
@@ -508,6 +534,7 @@ impl Engine {
                 lock(&self.state).toast(text);
             }
             Action::Record => self.record(),
+            Action::SaveReplay => self.save_replay(),
             Action::MoreGame | Action::MoreChat => {
                 let mut s = lock(&self.state);
                 let step = i32::from(b.step) * if b.action == Action::MoreChat { 1 } else { -1 };
@@ -542,7 +569,8 @@ impl Engine {
         let (since, text) = if let Some(recorder) = self.recorder.take() {
             // Finalising the file can take a while; keys and muting keep working
             let state = self.state.clone();
-            self.saving = Some(std::thread::spawn(move || {
+            self.saving.retain(|t| !t.is_finished());
+            self.saving.push(std::thread::spawn(move || {
                 let text = match recorder.stop() {
                     Ok(path) => format!("{}: {}", tr("Recording saved", "Aufnahme gespeichert"), path.display()),
                     Err(e) => format!("{}: {e}", tr("Recording failed", "Aufnahme fehlgeschlagen")),
@@ -554,11 +582,7 @@ impl Engine {
             (None, tr("Saving recording …", "Aufnahme wird gespeichert …").to_string())
         } else {
             let title = self.game_title();
-            let voice = {
-                let s = lock(&self.state);
-                let cleaned = s.live.filter == filter::Status::Running;
-                s.config.record_voice.then(|| filter::Voice { microphone: s.config.microphone.clone(), cleaned })
-            };
+            let voice = self.my_voice();
             let space = platform::target_folder(true, title.as_deref()).map(|folder| platform::free_space(&folder));
             let wanted = voice.is_some();
             let started = match space {
@@ -584,6 +608,102 @@ impl Engine {
         let mut s = lock(&self.state);
         s.live.recording = since;
         s.toast(text);
+    }
+
+    /// The user's microphone, if it belongs into videos
+    fn my_voice(&self) -> Option<filter::Voice> {
+        let s = lock(&self.state);
+        let cleaned = s.live.filter == filter::Status::Running;
+        s.config.record_voice.then(|| filter::Voice { microphone: s.config.microphone.clone(), cleaned })
+    }
+
+    /// Keeps the last seconds while a game is in front. On the desktop nothing is recorded, but what
+    /// was there before can still be saved for a while.
+    fn watch_replay(&mut self, config: &Config) {
+        let wanted = (config.replay && lock(&self.state).live.situation.in_game).then(|| (config.replay_seconds, self.my_voice()));
+        let replay = &mut self.replay;
+        let mut failed = None;
+        if let Some((starting, how)) = replay.starting.take_if(|(t, _)| t.is_finished()) {
+            match starting.join().unwrap_or_else(|_| Err("replay".into())) {
+                Ok(running) => replay.running = Some((running, how)),
+                Err(e) => failed = Some(e),
+            }
+        }
+        let ended = replay.running.as_mut().and_then(|(running, _)| running.ended());
+        if ended.is_some() || replay.running.as_ref().is_some_and(|(_, how)| wanted.as_ref() != Some(how)) {
+            let before = replay.running.take().map(|(running, _)| running.buffer().clone());
+            replay.before = before.map(|buffer| (buffer, Instant::now()));
+        }
+        if let Some(Err(e)) = ended {
+            failed = Some(e);
+        }
+        if let Some(e) = failed {
+            replay.retry = Some(Instant::now());
+            if !std::mem::replace(&mut replay.told, true) {
+                lock(&self.state).toast(format!("{}: {e}", tr("The last seconds cannot be kept", "Die letzten Sekunden lassen sich nicht festhalten")));
+            }
+        }
+        if replay.before.as_ref().is_some_and(|(_, since)| !config.replay || since.elapsed() > KEEP_BEFORE) {
+            replay.before = None;
+        }
+        if replay.running.is_none()
+            && replay.starting.is_none()
+            && replay.retry.is_none_or(|at| at.elapsed() > Duration::from_secs(30))
+            && let Some(how) = wanted
+        {
+            replay.retry = None;
+            let (seconds, voice) = how.clone();
+            replay.starting = Some((std::thread::spawn(move || platform::Replay::start(seconds, voice)), how));
+        }
+        let state = replay.running.as_ref().map(|(running, _)| (running.buffer().seconds(), running.buffer().size()));
+        replay.told &= state.is_none_or(|(seconds, _)| seconds < 1.0);
+        lock(&self.state).live.replay = state;
+    }
+
+    fn save_replay(&mut self) {
+        let now = Instant::now();
+        let replay = &mut self.replay;
+        // from the quick menu: the moment before it was opened
+        let pressed = replay.menu.filter(|(_, last)| last.elapsed() < MENU_GONE).map_or(now, |(since, _)| since);
+        let running = replay.running.as_ref().map(|(running, _)| running.buffer()).filter(|buffer| buffer.seconds() >= 5.0 || replay.before.is_none());
+        let Some(buffer) = running.or(replay.before.as_ref().map(|(buffer, _)| buffer)).cloned() else {
+            let mut s = lock(&self.state);
+            let text = if s.config.replay {
+                tr("Nothing to save yet, it begins with the game", "Noch nichts zum Sichern da, es beginnt mit dem Spiel")
+            } else {
+                tr("Keeping the last seconds is off. You can switch it on under Recording", "Das Festhalten der letzten Sekunden ist aus. Einschalten kannst du es unter Aufnahme")
+            };
+            s.toast(text);
+            return;
+        };
+        // a key that bounces, or an impatient user
+        if replay.saved.replace(now).is_some_and(|before| now - before < Duration::from_secs(2)) {
+            return;
+        }
+        let title = self.title.as_ref().map(|(_, title)| title.clone());
+        let state = self.state.clone();
+        self.saving.retain(|t| !t.is_finished());
+        self.saving.push(std::thread::spawn(move || {
+            let save = || {
+                let folder = platform::target_folder(true, title.as_deref())?;
+                if platform::free_space(&folder).is_some_and(|free| free < STOP_AT + buffer.size()) {
+                    return Err(tr("the disk is almost full", "die Festplatte ist fast voll").to_string());
+                }
+                let path = folder.join(platform::file_name("mp4"));
+                let length = buffer.save(&path, pressed).map_err(|e| {
+                    let _ = std::fs::remove_file(&path);
+                    e.to_string()
+                })?;
+                Ok((path, length))
+            };
+            let text = match save() {
+                Ok((path, length)) => format!("{} ({length:.0} s): {}", tr("Clip saved", "Clip gespeichert"), path.display()),
+                Err(e) => format!("{}: {e}", tr("Clip not saved", "Clip nicht gespeichert")),
+            };
+            let mut s = lock(&state);
+            s.live.captures += 1;
+            s.toast(text);
+        }));
     }
 
     /// Things that would otherwise only be noticed when the moment is gone: a full disk ends the
@@ -637,7 +757,7 @@ impl Engine {
         let mut s = lock(&self.state);
         s.live.clock = self.clock.0;
         s.live.played = self.play_time.played;
-        s.live.watched = s.live.recording.is_some() || matters && self.streaming.0;
+        s.live.watched = s.live.recording.is_some() || self.replay.running.is_some() || matters && self.streaming.0;
         if let Some(all) = batteries {
             s.live.batteries = all;
         }
@@ -1142,9 +1262,10 @@ impl Engine {
             self.media.set_playing(&self.player, true);
             self.music.paused_by_us = false;
         }
-        if let Some(saving) = self.saving.take() {
+        for saving in self.saving.drain(..) {
             let _ = saving.join();
         }
+        self.replay = Replay::default();
         if let Some(recorder) = self.recorder.take() {
             let _ = recorder.stop();
         }
@@ -1326,7 +1447,8 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         recorder_at: now,
         told_silent: false,
         title: None,
-        saving: None,
+        saving: Vec::new(),
+        replay: Replay::default(),
         filter: None,
         filter_at: None,
     };
@@ -1448,6 +1570,7 @@ impl Engine {
             let over = |live: &Live| live.menu || live.arranging.is_some();
             if over(&lock(&state).live) {
                 ours = Instant::now();
+                self.replay.menu = Some((self.replay.menu.filter(|(_, last)| last.elapsed() < MENU_GONE).map_or(ours, |(since, _)| since), ours));
             }
             // our menu over the game does not end the game's mix, nor does the moment until the game is back in front
             let closing = front.is_empty() || front == own;
@@ -1550,6 +1673,7 @@ impl Engine {
                 slow = Instant::now();
                 self.filter(&config);
                 self.watch_recording();
+                self.watch_replay(&config);
                 self.remind(&config);
                 if output_at.elapsed() > Duration::from_secs(3) {
                     output_at = Instant::now();

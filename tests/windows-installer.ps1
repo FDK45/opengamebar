@@ -106,7 +106,7 @@ foreach ($root in 'HKLM:', 'HKCU:') {
 }
 $recording = cargo test --locked --lib a_recording_has -- --ignored --nocapture 2>&1 | Out-String
 Test-That 'a recording has picture, sound and the voice' { $recording -match '1 passed' }
-if ($recording -notmatch '1 passed') { $recording } else { "        $(($recording -split "`n") -match 'bytes')" }
+if ($recording -notmatch '1 passed') { $recording } else { "        $((($recording -split "`n") -match 'bytes') -join "`n        ")" }
 Invoke-Quiet "$app\unins000.exe"
 Test-That 'removing the app removes the driver it set up' { -not (Get-Devices) }
 "        left: $((Get-Devices) + (Get-ChildItem 'C:\Program Files\VB\CABLE' -ErrorAction SilentlyContinue).Name -join ', ')"

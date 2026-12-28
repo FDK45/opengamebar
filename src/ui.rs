@@ -1617,7 +1617,7 @@ impl App {
 
     fn capture(&mut self, ui: &mut Ui, s: &mut Shared) {
         let keys = |action| s.config.bindings.iter().find(|b| b.enabled && b.action == action).map(|b| chord_parts(b.mods, b.key));
-        let (shot, record) = (keys(Action::Screenshot), keys(Action::Record));
+        let (shot, record, last) = (keys(Action::Screenshot), keys(Action::Record), keys(Action::SaveReplay));
         let running = s.live.recording.is_some();
         group(ui, "", |ui| {
             for (video, name, button, action, chord, detail) in [
@@ -1654,6 +1654,27 @@ impl App {
                     if let (true, Some(since)) = (video, s.live.recording) {
                         let t = since.elapsed().as_secs();
                         ui.label(RichText::new(format!("{:02}:{:02}", t / 60, t % 60)).strong().color(colors(ui).danger));
+                    }
+                });
+            }
+            line(ui);
+            let name = tr("Last seconds", "Letzte Sekunden");
+            let detail =
+                tr("Save a moment after it happened. Until then it is only in memory", "Einen Moment sichern, nachdem er passiert ist. Bis dahin liegt er nur im Arbeitsspeicher");
+            row(ui, name, detail, |ui| {
+                switch(ui, &mut s.config.replay, name);
+            });
+            if s.config.replay {
+                line(ui);
+                let state = match s.live.replay {
+                    Some((seconds, size)) => format!("{seconds:.0} s, {} MB", size / 1_000_000),
+                    None => tr("Begins as soon as a game is in front", "Beginnt, sobald ein Spiel vorne ist").into(),
+                };
+                row(ui, tr("How much to keep", "Wie viel bleibt"), &state, |ui| {
+                    let options = [(15, "15 s"), (30, "30 s"), (60, "1 min"), (120, "2 min"), (300, "5 min")];
+                    choice(ui, &mut s.config.replay_seconds, &options);
+                    if let Some(chord) = &last {
+                        keycaps(ui, chord);
                     }
                 });
             }

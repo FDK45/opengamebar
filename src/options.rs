@@ -144,6 +144,12 @@ pub const OPTIONS: &[Opt] = &[
     ),
     opt("clip_size", Kind::Whole(0, 2000), "Largest size of a new clip in MB, so that it fits into a chat; picture size and quality follow from it. 0 = best quality."),
     opt(
+        "replay",
+        Kind::Switch,
+        "Keep the last seconds in memory while a game is in front, so that the action `SaveReplay` can save them as a video afterwards. Records the screen and all sound the whole time, but writes nothing to the disk until the user saves. Off by default; ask before switching it on.",
+    ),
+    opt("replay_seconds", Kind::Whole(10, 300), "How many seconds are kept for `replay`. Needs about 1.5 to 4 MB of memory per second, depending on the resolution."),
+    opt(
         "record_voice",
         Kind::Switch,
         "Put the user's microphone into recordings too, cleaned if the noise filter runs. It is recorded even while voice chats are muted, so ask before switching it on.",

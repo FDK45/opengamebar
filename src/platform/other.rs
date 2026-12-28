@@ -66,6 +66,19 @@ impl Perf {
     }
 }
 
+pub struct Replay(crate::replay::Buffer);
+impl Replay {
+    pub fn start(_: u32, _: Option<crate::filter::Voice>) -> Result<Self, String> {
+        Err("not supported on this system yet".into())
+    }
+    pub fn buffer(&self) -> &crate::replay::Buffer {
+        &self.0
+    }
+    pub fn ended(&mut self) -> Option<Result<(), String>> {
+        None
+    }
+}
+
 pub struct Recorder;
 impl Recorder {
     pub fn path(&self) -> &std::path::Path {
@@ -85,6 +98,9 @@ impl Recorder {
     }
 }
 
+pub fn file_name(extension: &str) -> String {
+    format!("clip.{extension}")
+}
 pub fn free_space(_: &std::path::Path) -> Option<u64> {
     None
 }

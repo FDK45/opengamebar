@@ -32,12 +32,13 @@ pub enum Action {
     Panel,
     Screenshot,
     Record,
+    SaveReplay,
     MoreGame,
     MoreChat,
 }
 
 impl Action {
-    pub const ALL: [Action; 18] = [
+    pub const ALL: [Action; 19] = [
         Action::VolumeUp,
         Action::VolumeDown,
         Action::Mute,
@@ -56,6 +57,7 @@ impl Action {
         Action::Panel,
         Action::Screenshot,
         Action::Record,
+        Action::SaveReplay,
     ];
 
     pub fn name(self) -> &'static str {
@@ -78,6 +80,7 @@ impl Action {
             Action::Panel => tr("Open/hide OpenGameBar", "OpenGameBar öffnen/ausblenden"),
             Action::Screenshot => "Screenshot",
             Action::Record => tr("Start/stop recording", "Aufnahme starten/stoppen"),
+            Action::SaveReplay => tr("Save the last seconds", "Letzte Sekunden sichern"),
         }
     }
 
@@ -609,6 +612,9 @@ pub struct Config {
     pub clip_size: u32,
     /// The user's own voice in recordings too
     pub record_voice: bool,
+    /// Keep the last seconds of the game in memory, so that they can be saved afterwards
+    pub replay: bool,
+    pub replay_seconds: u32,
     /// Service chosen last, a key of `share::SERVICES`
     pub share_with: String,
     /// The microphone is only open in voice chat while you are talking
@@ -672,12 +678,17 @@ pub struct Config {
     pub gsi_token: String,
 }
 
+/// Next to the ones for a screenshot and a recording
+fn replay_key() -> Binding {
+    Binding::new(CTRL, 0x77, Action::SaveReplay, "", 5, true)
+}
+
 impl Default for Config {
     fn default() -> Self {
         // The volume wheel needs a keyboard hook. It should not run without being asked for.
         let wheel = |key, action| Binding { enabled: false, ..Binding::new(CTRL, key, action, MUSIC, 5, false) };
         Config {
-            version: 5,
+            version: 6,
             bindings: vec![
                 wheel(VOLUME_UP, Action::VolumeUp),
                 wheel(VOLUME_DOWN, Action::VolumeDown),
@@ -689,6 +700,7 @@ impl Default for Config {
                 // free in the overlays of NVIDIA (Alt+F9, Alt+F10), AMD (Ctrl+Shift+...) and Steam (Ctrl+F11, Ctrl+F12)
                 Binding::new(CTRL, 0x78, Action::Screenshot, "", 5, false),
                 Binding::new(CTRL, 0x79, Action::Record, "", 5, false),
+                replay_key(),
             ],
             // every game and every player has another one; a wrong guess would lower the music at random
             voice: 0,
@@ -725,6 +737,8 @@ impl Default for Config {
             clip_size: 0,
             share_with: "youtube".into(),
             record_voice: false,
+            replay: false,
+            replay_seconds: 30,
             voice_gate: false,
             noise_filter: false,
             microphone: String::new(),
@@ -843,7 +857,14 @@ impl Config {
             // bare symbols turned out to be hard to read
             config.overlay_items.iter_mut().filter(|i| i.part == Part::Status && i.detail == Detail::Icon).for_each(|i| i.detail = Detail::Short);
         }
-        config.version = 5;
+        if config.version < 6 {
+            // a key of the user's own on the same place wins
+            let key = replay_key();
+            if !config.bindings.iter().any(|b| b.key == key.key && b.mods == key.mods) {
+                config.bindings.push(key);
+            }
+        }
+        config.version = 6;
         Some(config)
     }
 
@@ -931,6 +952,7 @@ impl Config {
         self.message_apps = self.message_apps.iter().map(|a| crate::messages::plain_name(a)).filter(|a| !a.is_empty() && seen.insert(a.clone())).collect();
         self.chat_mix = self.chat_mix.clamp(-100, 100);
         self.break_after = self.break_after.min(600);
+        self.replay_seconds = self.replay_seconds.clamp(10, 300);
         self.battery_warning = self.battery_warning.min(50);
         self.loud_growth = self.loud_growth.clamp(2.0, 30.0);
         self.restore_seconds = self.restore_seconds.clamp(0.3, 5.0);
@@ -1494,6 +1516,16 @@ mod tests {
         assert!(Config::from_json(r#"{"version": 1}"#).unwrap().voice_from_game);
         assert_eq!((config.voice, config.loud_limit, config.mute_apps.len()), (66, 1.0, 1));
         assert!(Config::from_json("{cut off").is_none());
+    }
+
+    #[test]
+    fn the_key_for_the_last_seconds_never_takes_the_place_of_another() {
+        let load = |bindings: &str| Config::from_json(&format!(r#"{{"version": 5, "bindings": {bindings}}}"#)).unwrap().bindings;
+        assert_eq!(load("[]"), [replay_key()]);
+        let own = Binding::new(CTRL, 0x77, Action::Mute, "discord", 5, false);
+        assert_eq!(load(&serde_json::to_string(&[own.clone()]).unwrap()), [own]);
+        // removed by the user, it stays away
+        assert!(Config::from_json(r#"{"version": 6, "bindings": []}"#).unwrap().bindings.is_empty());
     }
 
     #[test]

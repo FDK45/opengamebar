@@ -132,6 +132,13 @@ fn content(ui: &mut egui::Ui, state: &State, controls: &Controls) -> bool {
         (Icon::Settings, "OpenGameBar", tr("All settings", "Alle Einstellungen"), false, Action::Panel, true),
     ];
     ui.spacing_mut().item_spacing = vec2(gap, gap);
+    if live.replay.is_some() {
+        let text = format!("{} s", c.replay_seconds);
+        if tile(ui, ui.available_width(), Icon::Clip, tr("Save the last seconds", "Letzte Sekunden sichern"), &text, false).clicked() {
+            controls.act(Action::SaveReplay);
+            close = true;
+        }
+    }
     for line in tiles.chunks(3) {
         ui.horizontal(|ui| {
             for (icon, name, text, on, action, closes) in line {

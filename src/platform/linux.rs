@@ -890,6 +890,8 @@ pub fn screenshot(game: Option<&str>) -> Result<PathBuf, String> {
 pub struct Recorder {
     child: Child,
     path: PathBuf,
+    /// whether sound and voice are part of it at all
+    heard: (bool, bool),
 }
 
 impl Recorder {
@@ -898,20 +900,22 @@ impl Recorder {
         &self.path
     }
 
-    /// ffmpeg does not tell while it is running
+    /// Only whether it was possible to include them. ffmpeg does not tell more while it is running.
     pub fn heard(&self) -> (bool, bool) {
-        (true, true)
+        self.heard
     }
 
     pub fn start(game: Option<&str>, voice: Option<crate::filter::Voice>) -> Result<Self, String> {
         let path = target_folder(true, game)?.join(file_name("mp4"));
         let mut error = String::new();
-        // without a reachable sound server, record at least the picture
-        for sound in [true, false] {
+        // whatever cannot be recorded is left out: first the voice, then all sound
+        let mut attempts = vec![(true, voice.as_ref()), (true, None), (false, None)];
+        attempts.dedup_by_key(|(sound, voice)| (*sound, voice.is_some()));
+        for (sound, voice) in attempts {
             let mut command = ffmpeg("60")?;
             if sound {
                 command.args(["-f", "pulse", "-i", "@DEFAULT_MONITOR@"]);
-                if let Some(voice) = &voice {
+                if let Some(voice) = voice {
                     let source = if voice.cleaned { crate::filter::SOURCE } else { "@DEFAULT_SOURCE@" };
                     command.args(["-f", "pulse", "-i", source, "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]", "-map", "0:v", "-map", "[a]"]);
                 }
@@ -921,7 +925,7 @@ impl Recorder {
             let mut child = start(&mut command)?;
             std::thread::sleep(Duration::from_millis(500));
             if let Ok(None) = child.try_wait() {
-                return Ok(Recorder { child, path });
+                return Ok(Recorder { child, path, heard: (sound, voice.is_some()) });
             }
             error = complaint(&mut child);
         }

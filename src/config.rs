@@ -440,7 +440,7 @@ impl Part {
     pub fn name(self) -> &'static str {
         match self {
             Part::Loud => tr("Too loud", "Zu laut"),
-            Part::MicMuted => tr("Mic muted and why", "Mikro stumm und warum"),
+            Part::MicMuted => tr("Mic muted", "Mikro stumm"),
             Part::Volume => tr("Volume", "Lautstärke"),
             Part::Music => tr("Music", "Musik"),
             Part::VoiceChat => tr("Voice chat", "Voice-Chat"),
@@ -456,25 +456,16 @@ impl Part {
     pub fn detail(self) -> &'static str {
         match self {
             Part::Loud => tr("Text next to the glow", "Text zum Leuchten am Rand"),
-            Part::MicMuted => tr("Shows every change when you mute or unmute, and why", "Zeigt jeden Wechsel beim Stummschalten und warum"),
-            Part::Volume => tr(
-                "On events: which app gets quieter or louder, and why. Always: your music player",
-                "Bei Ereignissen: welches Programm leiser oder lauter wird und warum. Immer: dein Musik-Player",
-            ),
+            Part::MicMuted => tr("Every change, and why", "Jeder Wechsel und warum"),
+            Part::Volume => tr("What gets quieter or louder, and why", "Was leiser oder lauter wird und warum"),
             Part::Music => tr("Title and artist", "Titel und Künstler"),
-            Part::VoiceChat => tr(
-                "On events: who is talking. Always: your mic too, in the program you are talking in right now",
-                "Bei Ereignissen: wer spricht. Immer: auch dein Mikro, jeweils in dem Programm, in dem du gerade sprichst",
-            ),
+            Part::VoiceChat => tr("Who is talking, and whether your mic is off", "Wer spricht und ob dein Mikro aus ist"),
             Part::Recording => tr("Running time", "Laufende Zeit"),
             Part::Clock => tr("The time, and how long you have been playing", "Die Uhrzeit, und wie lange du schon spielst"),
             Part::Performance => tr("GPU, CPU and memory", "GPU, CPU und Arbeitsspeicher"),
             Part::Notices => tr("For example: screenshot saved", "Zum Beispiel: Screenshot gespeichert"),
-            Part::Messages => tr("From the messengers you choose below", "Von den Messengern, die du unten auswählst"),
-            Part::Status => tr(
-                "Whether the music is turned down right now, why, and whether Party Mode is on. Always: also when it is normal",
-                "Ob die Musik gerade leiser ist, warum, und ob der Party-Modus an ist. Immer: auch wenn sie normal läuft",
-            ),
+            Part::Messages => tr("From the programs chosen below", "Von den unten gewählten Programmen"),
+            Part::Status => tr("Whether it is turned down, and why", "Ob sie leiser gestellt ist und warum"),
         }
     }
 
@@ -1009,6 +1000,20 @@ impl Config {
             }
         }
         self
+    }
+
+    /// How much the parts of the overlay say, if that is the same for all
+    pub fn common_detail(&self) -> Option<Detail> {
+        let mut all = self.overlay_items.iter().filter(|i| i.part.has_detail() && i.part != Part::Status).map(|i| i.detail);
+        let first = all.next()?;
+        all.all(|d| d == first).then_some(first)
+    }
+
+    pub fn set_detail(&mut self, detail: Detail) {
+        for item in self.overlay_items.iter_mut().filter(|i| i.part.has_detail()) {
+            // the status stays on screen for a whole round, so it is never longer than one line
+            item.detail = if item.part == Part::Status && detail == Detail::Full { Detail::Short } else { detail };
+        }
     }
 
     /// The general place, as a start for a game's own

@@ -497,16 +497,7 @@ impl Engine {
             }
             Action::Panel => lock(&self.state).live.toggle_panel = true,
             Action::Screenshot => {
-                {
-                    // a message on the screen would be in the picture
-                    let mut s = lock(&self.state);
-                    let shown = s.config.message_private && s.live.messages.iter().any(|(_, at)| at.elapsed() < crate::messages::STAYS);
-                    s.live.watched |= shown;
-                    drop(s);
-                    if shown {
-                        std::thread::sleep(Duration::from_millis(150));
-                    }
-                }
+                self.hide_messages();
                 let text = match platform::screenshot(self.game_title().as_deref()) {
                     Ok(path) => {
                         lock(&self.state).live.captures += 1;
@@ -524,6 +515,19 @@ impl Engine {
                 let (game, chat) = rules::fader(s.config.chat_mix);
                 s.toast(format!("{} {:.0} % · {} {:.0} %", tr("Game", "Spiel"), game * 100.0, tr("Voice chat", "Voice-Chat"), chat * 100.0));
             }
+        }
+    }
+
+    /// A message on the screen would be in the picture
+    fn hide_messages(&self) {
+        let shown = {
+            let mut s = lock(&self.state);
+            let shown = s.config.message_private && s.live.messages.iter().any(|(_, at)| at.elapsed() < crate::messages::STAYS);
+            s.live.watched |= shown;
+            shown
+        };
+        if shown {
+            std::thread::sleep(Duration::from_millis(150)); // until the overlay is drawn again
         }
     }
 
@@ -1335,6 +1339,66 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
 }
 
 impl Engine {
+    /// Something came in: a key, a report of a game, or an order of the window
+    fn take(&mut self, event: Event, scene: &mut Scene) {
+        match event {
+            Event::Key { key, mods, repeat } => {
+                let found = {
+                    let mut s = lock(&self.state);
+                    if matches!(s.live.capture, Capture::Waiting(_)) {
+                        s.live.capture = Capture::Done(mods, key);
+                        None
+                    } else {
+                        let in_game = s.live.situation.in_game;
+                        config::find(&s.config.bindings, key, mods, in_game).filter(|b| !repeat || wants_repeat(b)).cloned()
+                    }
+                };
+                if let Some(binding) = found {
+                    self.run(&binding);
+                }
+            }
+            Event::Captured { key, mods } => {
+                let mut s = lock(&self.state);
+                if matches!(s.live.capture, Capture::Waiting(_)) {
+                    s.live.capture = if key == 0x1B { Capture::Off } else { Capture::Done(mods, key) };
+                }
+            }
+            Event::Game(new) => {
+                let (casual, between) = {
+                    let config = &lock(&self.state).config;
+                    (config.casual_rounds, config.music_between_rounds)
+                };
+                scene.report(new.settle(casual, between), Instant::now());
+            }
+            Event::Run(binding) => self.run(&binding),
+            Event::SetVolume(app, volume) => {
+                for s in platform::sessions(false).iter().filter(|s| s.app == app) {
+                    s.set_volume(volume);
+                }
+                self.user_set(&app, volume);
+            }
+            Event::SetMute(app, muted) => {
+                for s in platform::sessions(false).iter().filter(|s| s.app == app) {
+                    s.set_mute(muted);
+                }
+            }
+            Event::SetupCs2 => {
+                let mut s = lock(&self.state);
+                let result = gsi::install(&s.config.gsi_token);
+                s.live.cs2_ready = result.is_ok();
+                s.toast(match result {
+                    Ok(_) => tr("Connected. Restart CS2 once.", "Verbunden. Starte CS2 einmal neu.").to_string(),
+                    Err(e) => e,
+                });
+            }
+            Event::Calibrate => {
+                self.lesson = Lesson::default();
+                lock(&self.state).live.calibration = Some(Instant::now());
+            }
+            Event::CancelCalibration => lock(&self.state).live.calibration = None,
+        }
+    }
+
     fn work(&mut self, events: &Receiver<Event>) {
         let state = self.state.clone();
         let mut perf = platform::Perf::new();
@@ -1361,62 +1425,7 @@ impl Engine {
         loop {
             let first = events.recv_timeout(Duration::from_millis(15)).ok();
             for event in first.into_iter().chain(events.try_iter()) {
-                match event {
-                    Event::Key { key, mods, repeat } => {
-                        let found = {
-                            let mut s = lock(&state);
-                            if matches!(s.live.capture, Capture::Waiting(_)) {
-                                s.live.capture = Capture::Done(mods, key);
-                                None
-                            } else {
-                                let in_game = s.live.situation.in_game;
-                                config::find(&s.config.bindings, key, mods, in_game).filter(|b| !repeat || wants_repeat(b)).cloned()
-                            }
-                        };
-                        if let Some(binding) = found {
-                            self.run(&binding);
-                        }
-                    }
-                    Event::Captured { key, mods } => {
-                        let mut s = lock(&state);
-                        if matches!(s.live.capture, Capture::Waiting(_)) {
-                            s.live.capture = if key == 0x1B { Capture::Off } else { Capture::Done(mods, key) };
-                        }
-                    }
-                    Event::Game(new) => {
-                        let (casual, between) = {
-                            let config = &lock(&state).config;
-                            (config.casual_rounds, config.music_between_rounds)
-                        };
-                        scene.report(new.settle(casual, between), Instant::now());
-                    }
-                    Event::Run(binding) => self.run(&binding),
-                    Event::SetVolume(app, volume) => {
-                        for s in platform::sessions(false).iter().filter(|s| s.app == app) {
-                            s.set_volume(volume);
-                        }
-                        self.user_set(&app, volume);
-                    }
-                    Event::SetMute(app, muted) => {
-                        for s in platform::sessions(false).iter().filter(|s| s.app == app) {
-                            s.set_mute(muted);
-                        }
-                    }
-                    Event::SetupCs2 => {
-                        let mut s = lock(&state);
-                        let result = gsi::install(&s.config.gsi_token);
-                        s.live.cs2_ready = result.is_ok();
-                        s.toast(match result {
-                            Ok(_) => tr("Connected. Restart CS2 once.", "Verbunden. Starte CS2 einmal neu.").to_string(),
-                            Err(e) => e,
-                        });
-                    }
-                    Event::Calibrate => {
-                        self.lesson = Lesson::default();
-                        lock(&state).live.calibration = Some(Instant::now());
-                    }
-                    Event::CancelCalibration => lock(&state).live.calibration = None,
-                }
+                self.take(event, &mut scene);
             }
 
             let (config, capturing, quit) = {

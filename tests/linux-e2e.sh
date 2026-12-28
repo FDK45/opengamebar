@@ -73,6 +73,10 @@ if [ $2 = talking ]; then # the disk can be told to be almost full
   mkdir "$T/tools"; export PATH=$T/tools:$PATH
   printf '#!/bin/sh\n[ -f "%s" ] || exec /usr/bin/df "$@"\necho header; echo "disk 9 9 $(cat "%s") 99%% /"\n' "$T/free" "$T/free" >"$T/tools/df"; chmod +x "$T/tools/df"
 fi
+if [ $2 = voice ]; then # recording the microphone can be made impossible
+  mkdir "$T/tools"; export PATH=$T/tools:$PATH
+  printf '#!/bin/sh\ncase "$*" in *amix*) [ -f "%s" ] && { echo no microphone >&2; exit 1; };; esac\nexec /usr/bin/ffmpeg "$@"\n' "$T/nomic" >"$T/tools/ffmpeg"; chmod +x "$T/tools/ffmpeg"
+fi
 if [ $2 = messages ]; then # notifications travel over the session bus
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 & sleep 0.5
@@ -257,6 +261,8 @@ stays_closed() { # description, runs meanwhile
 loudness() { ffmpeg -v info -i "$(ls "$HOME"/Videos/OpenGameBar/*/*.mp4 "$HOME"/Videos/OpenGameBar/*.mp4 2>/dev/null | tail -1)" -vn -af volumedetect -f null - 2>&1 | grep -a -o 'max_volume: -*[0-9]*' | cut -d' ' -f2; }
 film() { press ctrl+F10; sleep 1; talk 2; press ctrl+F10; sleep 1.5; local db; db=$(loudness); if [ "${db:--99}" -gt -40 ]; then echo heard; else echo silent; fi; }
 check "recording: the own voice stays out" silent film; ogb set record_voice on >/dev/null; sleep 1; check "wanted: the own voice is in it" heard film
+touch "$T/nomic"; ffmpeg -v error -f lavfi -i "sine=440:duration=8" -f s16le -ar 48000 -ac 1 - | pacat --playback --raw --rate=48000 --channels=1 --device=out --client-name=Tone & P=$!; sleep 0.5
+check "microphone not available: the other sound is recorded all the same" heard film; wait $P; rm "$T/nomic"
 ogb mute remove discord >/dev/null; sleep 1; check "switched off: microphone always open" False muted discord
 ogb set voice_gate on >/dev/null; check "silent: microphone closed" True muted discord; check "silent: music normal" 80 volume spotify
 talk 5 & P=$!; check "I talk: microphone open" False muted discord; check "I talk: music quieter" 16 volume spotify; wait $P

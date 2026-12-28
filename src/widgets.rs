@@ -481,6 +481,15 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &s
     });
 }
 
+/// One of several things that can each be on or off, in a line that wraps
+pub fn chip(ui: &mut Ui, on: bool, name: &str) -> Response {
+    let p = colors(ui);
+    let text = if on { bold(name, 13.5).color(p.back) } else { RichText::new(name).size(13.5) };
+    let response = ui.add(egui::Button::new(text).fill(if on { p.text } else { p.raised }));
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
+    response
+}
+
 pub fn primary(ui: &mut Ui, text: &str) -> Response {
     let p = colors(ui);
     ui.add(egui::Button::new(bold(text, 14.0).color(p.back)).fill(p.text))
@@ -528,7 +537,11 @@ pub fn keycaps(ui: &mut Ui, parts: &[String]) {
     let p = colors(ui);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        for part in parts {
+        let mut order: Vec<_> = parts.iter().collect();
+        if ui.layout().prefer_right_to_left() {
+            order.reverse();
+        }
+        for part in order {
             Frame::new().fill(p.raised).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(8, 3)).show(ui, |ui| {
                 ui.label(RichText::new(part).size(13.0));
             });

@@ -406,6 +406,7 @@ impl Content {
             }
             Row::Line(icon, color, text, detail) => {
                 icon.show(ui, 17.0 * scale, *color);
+                ui.add_space(3.0 * scale); // same column as below the larger icons
                 title(ui, text);
                 if !detail.is_empty() {
                     ui.add(egui::Label::new(small(detail)).truncate());

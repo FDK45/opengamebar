@@ -457,7 +457,6 @@ impl Gallery {
                 ui.spinner();
                 hint(ui, tr("One moment …", "Einen Moment …"));
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| hint(ui, &shown.len().to_string()));
         });
         if shown.is_empty() {
             ui.add_space(18.0);

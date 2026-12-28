@@ -170,8 +170,6 @@ pub fn reason(rules: &[Rule], now: &Situation, app: &str) -> Option<When> {
     })
 }
 
-/// Keeps the game as audible as before while someone talks.
-///
 /// What the slider between game and voice chat leaves of each: (game, voice chat). One side always
 /// stays as it is, and neither falls silent.
 pub fn fader(chat_mix: i32) -> (f32, f32) {
@@ -179,6 +177,8 @@ pub fn fader(chat_mix: i32) -> (f32, f32) {
     (less(chat_mix), less(-chat_mix))
 }
 
+/// Keeps the game as audible as before while someone talks.
+///
 /// Voices mask the game the more, the louder they are compared to it. The balance raises the game
 /// by exactly this masking: equally loud = 3 dB, at most 6 dB, so that shots do not
 /// startle. Whatever would go above 100 % is instead taken away from the others.

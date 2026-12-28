@@ -410,8 +410,11 @@ check "a click on a video opens a window for it" 1 look; sleep 1; check "it play
 xdotool key space; sleep 0.5; check "the space bar stops it" "" field sink-inputs ffmpeg "s['index']"
 place 'Some Game – OpenGameBar'; at 255 793; sleep 1.5; for key in shift+Left shift+Left shift+Left shift+Left shift+Left shift+Right i shift+Right shift+Right o; do xdotool key $key; sleep 0.3; done
 sleep 0.5; shot cut; at 80 793; check "a clip from the first to the third second" 2.0 newest
-sleep 1; at 255 793; sleep 1; xdotool mousemove $((X + 1158)) $((Y + 645)) mousedown 1; for x in 1100 1000 900 800 700 650 610 592; do xdotool mousemove $((X + x)) $((Y + 645)); sleep 0.05; done; sleep 0.2; xdotool mouseup 1
-sleep 0.5; shot dragged; at 80 793; check "or by dragging its end to the middle" 2.5 newest
+drag() { local x; xdotool mousemove $((X + $1)) $((Y + 609)) mousedown 1; for i in 1 2 3 4 5 6 7 8; do x=$(($1 + ($2 - $1) * i / 8)); xdotool mousemove $((X + x)) $((Y + 609)); sleep 0.05; done; sleep 0.2; xdotool mouseup 1; sleep 0.5; }
+sleep 1; at 255 793; sleep 1; drag 1158 592; shot dragged; at 80 793; check "or by dragging its end to the middle" 2.5 newest
+# Ctrl and the wheel at the left edge: two of five seconds are left, the wheel alone goes to the last two
+sleep 1; at 255 793; sleep 1; xdotool mousemove $((X + 30)) $((Y + 609)) keydown ctrl; for i in 1 2 3 4 5 6 7 8; do xdotool click 4; sleep 0.05; done; xdotool keyup ctrl; sleep 1; shot closer
+drag 22 590; for i in $(seq 25); do xdotool click 5; sleep 0.05; done; sleep 1; shot further; drag 1158 590; shot both; at 80 793; check "zoomed in and moved with the wheel: both ends where they were put" 3.0 newest
 sleep 0.5; xdotool key f; check "full screen" 1920x1080 sh -c "xwininfo -name 'Some Game – OpenGameBar' | awk '/Width|Height/ {print \$2}' | paste -sd x"; shot full
 xdotool key Escape; sleep 0.5; xdotool key Escape; check "Escape leaves it and then closes the window" 0 look
 ;;

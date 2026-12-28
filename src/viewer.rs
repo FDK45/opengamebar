@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Small pictures in the timeline
-const CELLS: usize = 14;
+pub(crate) const CELLS: usize = 14;
 const WHOLE: Rect = Rect { min: Pos2::ZERO, max: Pos2 { x: 1.0, y: 1.0 } };
 /// How long a message or the controls over a full screen stay
 const STAY: Duration = Duration::from_millis(2500);
@@ -30,6 +30,8 @@ enum Grip {
     Start,
     End,
     Head,
+    /// an arrow to an end outside of the timeline; the click has done its work
+    Arrow,
 }
 
 pub(crate) struct Cut {
@@ -40,20 +42,40 @@ pub(crate) struct Cut {
     /// the part of the video that the timeline shows, and since when
     view: [Duration; 2],
     moved: Instant,
-    pub cells: Vec<Option<TextureHandle>>,
+    /// small pictures and the part of the video each stands for: first those of the whole video,
+    /// then closer ones that lie on top
+    cells: Vec<([Duration; 2], TextureHandle)>,
     /// the part that the small pictures belong to, and their number
     asked: Option<([Duration; 2], u32)>,
     grip: Option<Grip>,
+    /// the moment that was shown last
+    head: Duration,
 }
 
 impl Cut {
     pub fn new(length: Duration) -> Cut {
         let all = [Duration::ZERO, length];
-        Cut { range: all, text: [None, None], ask: false, view: all, moved: Instant::now(), cells: vec![None; CELLS], asked: None, grip: None }
+        Cut { range: all, text: [None, None], ask: false, view: all, moved: Instant::now(), cells: Vec::new(), asked: None, grip: None, head: Duration::ZERO }
     }
 
     pub fn takes(&self, number: u32) -> bool {
         self.asked.is_some_and(|(_, n)| n == number)
+    }
+
+    /// Small picture number `i` of the part that was asked for last
+    pub fn add(&mut self, i: usize, picture: TextureHandle) {
+        let ([from, to], i) = (self.asked.map_or(self.view, |(view, _)| view), i as u32);
+        let one = (to - from) / CELLS as u32;
+        self.cells.push(([from + one * i, from + one * (i + 1)], picture));
+        if self.cells.len() > 5 * CELLS {
+            drop(self.cells.remove(CELLS));
+        }
+    }
+
+    fn show(&mut self, view: [Duration; 2]) {
+        if self.view != view {
+            (self.view, self.moved) = (view, Instant::now());
+        }
     }
 }
 
@@ -276,7 +298,6 @@ impl Gallery {
             return None;
         }
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
-        let shift = ctx.input(|i| i.modifiers.shift);
         if pressed(Key::F) || pressed(Key::F11) {
             self.fill(ctx, open);
         }
@@ -293,17 +314,9 @@ impl Gallery {
             if pressed(Key::Space) {
                 open.toggle();
             }
-            let by = match (open.cut.is_some(), shift) {
-                (true, false) => open.picture_length(),
-                (_, true) => 1.0,
-                (false, false) => 5.0,
-            };
-            for (key, sign) in [(Key::ArrowLeft, -1.0), (Key::ArrowRight, 1.0)] {
-                // a quick finger presses more than once between two pictures
-                let times = ctx.input(|i| i.num_presses(key));
-                if times > 0 {
-                    open.step(sign * by * times as f64);
-                }
+            let by = ctx.input(|i| steps(&i.events, if open.cut.is_some() { open.picture_length() } else { 5.0 }));
+            if by != 0.0 {
+                open.step(by);
             }
             for (key, side) in [(Key::I, 0), (Key::O, 1)] {
                 if pressed(key) {
@@ -375,9 +388,9 @@ impl Gallery {
         let whole = fit(shape, area);
         if !video {
             // the wheel enlarges what is under the pointer
-            let wheel = if response.hovered() { ui.input(|i| i.smooth_scroll_delta().y) } else { 0.0 };
+            let (wheel, closer) = if response.hovered() { ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta())) } else { (0.0, 1.0) };
             let before = open.zoom;
-            open.zoom = (open.zoom * (wheel / 300.0).exp()).clamp(1.0, 12.0);
+            open.zoom = (open.zoom * closer * (wheel / 300.0).exp()).clamp(1.0, 12.0);
             if let Some(at) = ui.input(|i| i.pointer.hover_pos()).filter(|_| open.zoom != before) {
                 let from = at - area.center() - open.shift;
                 open.shift -= from * (open.zoom / before - 1.0);
@@ -527,7 +540,14 @@ impl Gallery {
         let head = open.position();
         let Some(cut) = &mut open.cut else { return };
         self.fill_cells(ui.ctx(), &open.item, cut);
-        if let Some(to) = timeline(ui, cut, head, length) {
+        // the line stays in sight while it plays or moves by keys, unless the user looks somewhere else
+        if cut.head != head && cut.grip.is_none() && (cut.view[0]..=cut.view[1]).contains(&cut.head) {
+            cut.show(following(cut.view, head, length));
+        }
+        cut.head = head;
+        let to = timeline(ui, cut, head, length);
+        overview(ui, cut, head, length);
+        if let Some(to) = to {
             open.drag(to);
             open.resume = false;
         }
@@ -678,6 +698,19 @@ fn sharing(ui: &mut Ui, cut: &mut Cut, config: &mut crate::config::Config, possi
     save
 }
 
+/// How many seconds the arrow keys go: `one` each, or a second with Shift. A quick finger presses more
+/// than once between two pictures, and may have let go of Shift already.
+fn steps(events: &[egui::Event], one: f64) -> f64 {
+    let step = |event: &egui::Event| match event {
+        egui::Event::Key { key: key @ (Key::ArrowLeft | Key::ArrowRight), pressed: true, modifiers, .. } => {
+            let by = if modifiers.shift { 1.0 } else { one };
+            if *key == Key::ArrowLeft { -by } else { by }
+        }
+        _ => 0.0,
+    };
+    events.iter().map(step).sum()
+}
+
 /// Moves one end; the other one is never crossed.
 fn set(cut: &mut Cut, side: usize, time: Duration, length: Duration) {
     cut.range[side] = if side == 0 { time.min(cut.range[1].saturating_sub(SHORTEST)) } else { time.clamp((cut.range[0] + SHORTEST).min(length), length) };
@@ -690,7 +723,93 @@ fn zoomed(view: [Duration; 2], at: Duration, by: f64, length: Duration) -> [Dura
     let wide = ((to - from) * by).clamp(2f64.min(length), length);
     let share = if to > from { (at - from) / (to - from) } else { 0.5 };
     let from = (at - share * wide).clamp(0.0, length - wide);
+    // nobody hits the very edge with the pointer
+    let near = wide * 0.02;
+    let from = if from < near {
+        0.0
+    } else if from + wide > length - near {
+        length - wide
+    } else {
+        from
+    };
     [from, from + wide].map(Duration::from_secs_f64)
+}
+
+/// Goes `by` seconds further, but not beyond the video.
+fn moved(view: [Duration; 2], by: f64, length: Duration) -> [Duration; 2] {
+    let [from, to] = view.map(|t| t.as_secs_f64());
+    let from = (from + by).clamp(0.0, (length.as_secs_f64() - (to - from)).max(0.0));
+    let from = Duration::from_secs_f64(from);
+    [from, (from + (view[1] - view[0])).min(length)]
+}
+
+/// Goes to where `at` lies in the middle.
+fn centered(view: [Duration; 2], at: Duration, length: Duration) -> [Duration; 2] {
+    moved(view, at.as_secs_f64() - (view[0].as_secs_f64() + view[1].as_secs_f64()) / 2.0, length)
+}
+
+/// Turns the page if `at` is no longer in sight.
+fn following(view: [Duration; 2], at: Duration, length: Duration) -> [Duration; 2] {
+    let wide = (view[1] - view[0]).as_secs_f64();
+    if at < view[0] {
+        moved(view, at.as_secs_f64() - view[0].as_secs_f64() - wide * 0.9, length)
+    } else if at > view[1] {
+        moved(view, at.as_secs_f64() - view[0].as_secs_f64() - wide * 0.1, length)
+    } else {
+        view
+    }
+}
+
+/// The whole video as a bar with the part that the timeline shows, and buttons to see more or less of it
+fn overview(ui: &mut Ui, cut: &mut Cut, head: Duration, length: Duration) {
+    let p = colors(ui);
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
+        let whole = cut.view == [Duration::ZERO, length];
+        let middle = if (cut.view[0]..=cut.view[1]).contains(&head) { head } else { (cut.view[0] + cut.view[1]) / 2 };
+        if ui.add_enabled(!whole, egui::Button::new(tr("Show all", "Alles zeigen"))).clicked() {
+            cut.show([Duration::ZERO, length]);
+        }
+        let closest = cut.view[1] - cut.view[0] <= Duration::from_millis(2001).min(length);
+        for (icon, name, by, possible) in [(Icon::Closer, tr("Zoom in", "Vergrößern"), 0.5, !closest), (Icon::Further, tr("Zoom out", "Verkleinern"), 2.0, !whole)] {
+            if ui.add_enabled_ui(possible, |ui| icon_button(ui, icon, name, 28.0)).inner.clicked() {
+                cut.show(zoomed(cut.view, middle, by, length));
+            }
+        }
+        let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click_and_drag());
+        let bar = Rect::from_center_size(outer.center(), vec2(outer.width() - 24.0, 8.0));
+        let total = length.as_secs_f64().max(0.001);
+        let x = |t: Duration| bar.left() + bar.width() * (t.as_secs_f64() / total) as f32;
+        if let Some(at) = response.interact_pointer_pos().filter(|_| response.is_pointer_button_down_on()) {
+            let there = Duration::from_secs_f64(f64::from(((at.x - bar.left()) / bar.width()).clamp(0.0, 1.0)) * total);
+            // a click beside the visible part goes there, everything else pushes it
+            if ui.input(|i| i.pointer.any_pressed()) && !(cut.view[0]..=cut.view[1]).contains(&there) {
+                cut.show(centered(cut.view, there, length));
+            }
+            cut.show(moved(cut.view, f64::from(response.drag_delta().x / bar.width()) * total, length));
+        }
+        let painter = ui.painter();
+        painter.rect_filled(bar, 3.0, p.raised);
+        painter.rect_filled(Rect::from_x_y_ranges(x(cut.range[0])..=x(cut.range[1]).max(x(cut.range[0]) + 2.0), bar.y_range()), 3.0, p.accent.gamma_multiply(0.75));
+        painter.vline(x(head), bar.y_range(), egui::Stroke::new(2.0, Color32::WHITE));
+        let mut seen = Rect::from_x_y_ranges(x(cut.view[0])..=x(cut.view[1]), outer.y_range()).shrink2(vec2(0.0, 1.0));
+        if seen.width() < 10.0 {
+            seen = Rect::from_center_size(seen.center(), vec2(10.0, seen.height()));
+        }
+        if !whole {
+            let bright = response.hovered() || response.dragged();
+            painter.rect(
+                seen,
+                4.0,
+                Color32::from_white_alpha(if bright { 45 } else { 25 }),
+                egui::Stroke::new(1.5, if bright { p.text } else { p.weak }),
+                egui::StrokeKind::Inside,
+            );
+        }
+        response.widget_info(|| egui::WidgetInfo::slider(true, cut.view[0].as_secs_f64(), tr("Visible part of the video", "Sichtbarer Teil des Videos")));
+        if !whole {
+            response.on_hover_cursor(egui::CursorIcon::Grab);
+        }
+    });
 }
 
 /// Where the user is in the video. Returns where they want to go.
@@ -709,27 +828,29 @@ fn scrubber(ui: &mut Ui, at: Duration, length: Duration) -> Option<Duration> {
     to.map(|to| Duration::from_secs_f64(f64::from(((to.x - rect.left()) / rect.width()).clamp(0.0, 1.0)) * total))
 }
 
+/// The nearest end of the clip that lies before (0) or after (1) the visible part, if there is one
+fn arrow(cut: &Cut, side: usize) -> Option<Duration> {
+    let [start, end] = cut.range;
+    // the handle of an end right at the edge is still there
+    let a_bit = (cut.view[1] - cut.view[0]) / 500;
+    if side == 0 { [end, start].into_iter().find(|t| *t + a_bit < cut.view[0]) } else { [start, end].into_iter().find(|t| *t > cut.view[1] + a_bit) }
+}
+
 /// The video as a strip of pictures with a handle at each end of the clip. Returns the moment to show.
 fn timeline(ui: &mut Ui, cut: &mut Cut, head: Duration, length: Duration) -> Option<Duration> {
     const EDGE: f32 = 12.0;
     let p = colors(ui);
     let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 74.0), Sense::click_and_drag());
     let rect = Rect::from_min_max(outer.min + vec2(EDGE, 0.0), outer.max - vec2(EDGE, 16.0));
-    // the wheel shows a smaller part, sideways moves it
-    if response.hovered() {
-        let wheel = ui.input(|i| i.smooth_scroll_delta());
+    // the wheel moves along the video, with Ctrl it shows less or more of it
+    if let Some(at) = response.hover_pos() {
+        let (wheel, closer) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
         let [from, to] = cut.view.map(|t| t.as_secs_f64());
-        let time = |x: f32| Duration::from_secs_f64((from + f64::from((x - rect.left()) / rect.width()).clamp(0.0, 1.0) * (to - from)).max(0.0));
-        let before = cut.view;
-        if let Some(at) = response.hover_pos().filter(|_| wheel.y != 0.0) {
-            cut.view = zoomed(cut.view, time(at.x), f64::from(-wheel.y / 250.0).exp(), length);
-        }
-        if wheel.x != 0.0 {
-            let by = (f64::from(-wheel.x / rect.width()) * (to - from)).clamp(-from, length.as_secs_f64() - to);
-            cut.view = [from + by, to + by].map(|t| Duration::from_secs_f64(t.max(0.0)));
-        }
-        if cut.view != before {
-            cut.moved = Instant::now();
+        if closer != 1.0 {
+            let under = from + f64::from((at.x - rect.left()) / rect.width()).clamp(0.0, 1.0) * (to - from);
+            cut.show(zoomed(cut.view, Duration::from_secs_f64(under.max(0.0)), 1.0 / f64::from(closer), length));
+        } else if wheel != Vec2::ZERO {
+            cut.show(moved(cut.view, f64::from(-2.0 * (wheel.x + wheel.y) / rect.width()) * (to - from), length));
         }
     }
     let [from, to] = cut.view.map(|t| t.as_secs_f64());
@@ -739,10 +860,12 @@ fn timeline(ui: &mut Ui, cut: &mut Cut, head: Duration, length: Duration) -> Opt
     if let Some(at) = response.interact_pointer_pos().filter(|_| response.is_pointer_button_down_on() || response.dragged()) {
         // where the button went down: a quick hand is already further
         let at_first = ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
-        let grip = *cut.grip.get_or_insert_with(|| {
+        let grip = cut.grip.unwrap_or_else(|| {
             let (start, end) = (x(cut.range[0]), x(cut.range[1]));
             // the handles lie outside of the chosen part, so both can be grabbed however short it is
-            if (start - EDGE - 4.0..start + 4.0).contains(&at_first.x) {
+            if arrow(cut, 0).is_some() && at_first.x < rect.left() || arrow(cut, 1).is_some() && at_first.x > rect.right() {
+                Grip::Arrow
+            } else if (start - EDGE - 4.0..start + 4.0).contains(&at_first.x) {
                 Grip::Start
             } else if (end - 4.0..end + EDGE + 4.0).contains(&at_first.x) {
                 Grip::End
@@ -750,8 +873,23 @@ fn timeline(ui: &mut Ui, cut: &mut Cut, head: Duration, length: Duration) -> Opt
                 Grip::Head
             }
         });
+        if grip == Grip::Arrow
+            && cut.grip.is_none()
+            && let Some(there) = arrow(cut, usize::from(at_first.x > rect.right()))
+        {
+            cut.show(centered(cut.view, there, length));
+        }
+        cut.grip = Some(grip);
+        // held beyond the edge, the video moves along
+        let beyond = if at.x < rect.left() { at.x - rect.left() + EDGE + 2.0 } else { at.x - rect.right() - EDGE - 2.0 };
+        if grip != Grip::Arrow && (at.x < rect.left() && beyond < 0.0 || at.x > rect.right() && beyond > 0.0) {
+            let speed = f64::from((beyond / 40.0).clamp(-1.5, 1.5)) + f64::from(beyond.signum()) * 0.2;
+            cut.show(moved(cut.view, speed * wide * f64::from(ui.input(|i| i.stable_dt).min(0.1)), length));
+            ui.ctx().request_repaint();
+        }
         let time = Duration::from_secs_f64((from + f64::from((at.x - rect.left()) / rect.width()).clamp(0.0, 1.0) * wide).max(0.0));
         match grip {
+            Grip::Arrow => {}
             Grip::Head => show = Some(time),
             Grip::Start | Grip::End => {
                 let side = usize::from(grip == Grip::End);
@@ -764,15 +902,14 @@ fn timeline(ui: &mut Ui, cut: &mut Cut, head: Duration, length: Duration) -> Opt
     }
     let painter = ui.painter().with_clip_rect(outer);
     painter.rect_filled(rect, 4.0, p.surface);
-    let cell = rect.width() / cut.cells.len().max(1) as f32;
-    for (i, texture) in cut.cells.iter().enumerate() {
-        if let Some(texture) = texture {
-            let place = Rect::from_min_size(rect.min + vec2(cell * i as f32, 0.0), vec2(cell, rect.height()));
-            painter.image(texture.id(), place, filling(texture, place), Color32::WHITE);
+    let inner = painter.with_clip_rect(rect);
+    for ([start, end], texture) in &cut.cells {
+        let place = Rect::from_x_y_ranges(x(*start)..=x(*end), rect.y_range());
+        if place.intersects(rect) {
+            inner.image(texture.id(), place, filling(texture, place), Color32::WHITE);
         }
     }
     let (start, end) = (x(cut.range[0]), x(cut.range[1]));
-    let inner = painter.with_clip_rect(rect);
     for dark in [rect.with_max_x(start.clamp(rect.left(), rect.right())), rect.with_min_x(end.clamp(rect.left(), rect.right()))] {
         inner.rect_filled(dark, 0.0, Color32::from_black_alpha(170));
     }
@@ -787,6 +924,14 @@ fn timeline(ui: &mut Ui, cut: &mut Cut, head: Duration, length: Duration) -> Opt
         painter.rect_filled(handle, 3.0, p.accent);
         painter.vline(handle.center().x, rect.center().y - 9.0..=rect.center().y + 9.0, egui::Stroke::new(2.0, p.back));
     }
+    // an end that is out of sight: where it is
+    for side in 0..2 {
+        if arrow(cut, side).is_some() {
+            let (edge, tip) = if side == 0 { (rect.left() - 2.0, -8.0) } else { (rect.right() + 2.0, 8.0) };
+            let y = rect.center().y;
+            painter.add(egui::Shape::convex_polygon(vec![pos2(edge, y - 9.0), pos2(edge + tip, y), pos2(edge, y + 9.0)], p.accent, egui::Stroke::NONE));
+        }
+    }
     let line = x(head);
     if rect.x_range().contains(line) {
         painter.vline(line, rect.y_range(), egui::Stroke::new(4.0, Color32::from_black_alpha(150)));
@@ -794,9 +939,14 @@ fn timeline(ui: &mut Ui, cut: &mut Cut, head: Duration, length: Duration) -> Opt
     }
     let small = egui::FontId::proportional(11.5);
     let below = rect.bottom() + 2.0;
+    let help = if cut.view == [Duration::ZERO, length] {
+        tr("Drag the ends. Ctrl + mouse wheel zooms in", "Zieh an den Enden. Strg + Mausrad vergrößert")
+    } else {
+        tr("The mouse wheel moves, with Ctrl it zooms", "Das Mausrad verschiebt, mit Strg vergrößert es")
+    };
     painter.text(pos2(rect.left(), below), egui::Align2::LEFT_TOP, show_time(cut.view[0]), small.clone(), p.weak);
     painter.text(pos2(rect.right(), below), egui::Align2::RIGHT_TOP, show_time(cut.view[1]), small.clone(), p.weak);
-    painter.text(pos2(rect.center().x, below), egui::Align2::CENTER_TOP, tr("Drag the ends. The mouse wheel zooms in", "Zieh an den Enden. Das Mausrad vergrößert"), small, p.weak);
+    painter.text(pos2(rect.center().x, below), egui::Align2::CENTER_TOP, help, small, p.weak);
     let near = response.hover_pos().is_some_and(|at| (start - EDGE..start + 4.0).contains(&at.x) || (end - 4.0..end + EDGE).contains(&at.x));
     response.widget_info(|| egui::WidgetInfo::slider(true, head.as_secs_f64(), tr("Place in the video", "Stelle im Video")));
     response.on_hover_cursor(if near || matches!(cut.grip, Some(Grip::Start | Grip::End)) { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::PointingHand });
@@ -831,9 +981,51 @@ mod tests {
         assert_eq!(zoomed([s(0), s(100)], s(50), 0.5, s(100)), [s(25), s(75)]);
         assert_eq!(zoomed([s(0), s(100)], s(0), 0.5, s(100)), [s(0), s(50)]);
         assert_eq!(zoomed([s(25), s(75)], s(50), 10.0, s(100)), [s(0), s(100)], "never more than there is");
+        assert_eq!(zoomed([s(0), s(100)], Duration::from_millis(200), 0.5, s(100)), [s(0), s(50)], "the beginning stays in sight");
         assert_eq!(zoomed([s(80), s(100)], s(100), 2.0, s(100)), [s(60), s(100)]);
         let close = zoomed([s(0), s(100)], s(30), 0.0001, s(100));
         assert!(((close[1] - close[0]).as_secs_f64() - 2.0).abs() < 1e-6 && close[0] < s(30) && close[1] > s(30));
         assert_eq!(zoomed([s(0), s(1)], s(0), 0.1, s(1)), [s(0), s(1)], "shorter than the smallest part");
+    }
+
+    #[test]
+    fn quick_arrow_keys_all_count() {
+        let key = |key, shift, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers { shift, ..Default::default() } };
+        assert_eq!(steps(&[key(Key::ArrowRight, true, true), key(Key::ArrowRight, false, false)], 0.25), 1.0, "Shift is up again");
+        assert_eq!(steps(&[key(Key::ArrowRight, false, true), key(Key::ArrowRight, false, true), key(Key::ArrowLeft, true, true)], 0.25), -0.5);
+        assert_eq!(steps(&[key(Key::Space, false, true)], 5.0), 0.0);
+    }
+
+    #[test]
+    fn moving_along_stops_at_the_ends() {
+        let s = Duration::from_secs;
+        assert_eq!(moved([s(10), s(20)], 5.0, s(100)), [s(15), s(25)]);
+        assert_eq!(moved([s(10), s(20)], -50.0, s(100)), [s(0), s(10)]);
+        assert_eq!(moved([s(10), s(20)], 500.0, s(100)), [s(90), s(100)]);
+        assert_eq!(moved([s(0), s(100)], 5.0, s(100)), [s(0), s(100)], "there is nothing more to see");
+        assert_eq!(centered([s(0), s(10)], s(50), s(100)), [s(45), s(55)]);
+    }
+
+    #[test]
+    fn the_line_never_leaves_the_visible_part() {
+        let s = Duration::from_secs;
+        assert_eq!(following([s(10), s(20)], s(15), s(100)), [s(10), s(20)]);
+        assert_eq!(following([s(10), s(20)], s(21), s(100)), [s(20), s(30)]);
+        assert_eq!(following([s(10), s(20)], s(5), s(100)), [s(0), s(10)]);
+        assert_eq!(following([s(10), s(20)], s(100), s(100)), [s(90), s(100)]);
+    }
+
+    #[test]
+    fn an_end_out_of_sight_is_pointed_at() {
+        let s = Duration::from_secs;
+        let at = |view: [u64; 2], range: [u64; 2]| {
+            let cut = Cut { range: range.map(s), view: view.map(s), ..Cut::new(s(100)) };
+            [0, 1].map(|side| arrow(&cut, side).map(|t| t.as_secs()))
+        };
+        assert_eq!(at([0, 100], [0, 100]), [None, None]);
+        assert_eq!(at([40, 60], [0, 100]), [Some(0), Some(100)]);
+        assert_eq!(at([40, 60], [45, 100]), [None, Some(100)]);
+        assert_eq!(at([40, 60], [10, 20]), [Some(20), None], "the nearer one");
+        assert_eq!(at([40, 60], [70, 80]), [None, Some(70)]);
     }
 }

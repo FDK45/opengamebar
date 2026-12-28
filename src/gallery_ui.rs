@@ -379,8 +379,8 @@ impl Gallery {
                 }
                 Done::Cell(path, number, i, picture) => {
                     let cut = viewer::of(&mut self.open, &path).and_then(|o| o.cut.as_mut()).filter(|c| c.takes(number));
-                    if let Some(cell) = cut.and_then(|c| c.cells.get_mut(i)) {
-                        *cell = load(Some(picture));
+                    if let (Some(cut), Some(cell)) = (cut, load(Some(picture))) {
+                        cut.add(i, cell);
                     }
                 }
                 Done::Said(text) => {
@@ -476,8 +476,9 @@ impl Gallery {
             open.cut = (viewer > 1).then(|| {
                 let mut cut = viewer::Cut::new(Duration::from_secs(31));
                 (cut.range, cut.ask) = ([Duration::from_secs(4), Duration::from_secs(19)], ask);
-                let cells = cut.cells.len();
-                cut.cells = (0..cells).map(|i| Some(ctx.load_texture("demo", paint(3 + i / 3 * 3), TextureOptions::LINEAR))).collect();
+                for i in 0..viewer::CELLS {
+                    cut.add(i, ctx.load_texture("demo", paint(3 + i / 3 * 3), TextureOptions::LINEAR));
+                }
                 cut
             });
             open

@@ -58,9 +58,7 @@ You choose the entries, how detailed they are, and the corner and size for each 
 
 It can also show messages from WhatsApp, Signal, Telegram and others. This is off until you pick the programs. OpenGameBar then reads their notifications on your computer and does not save or send them. While OpenGameBar records or a program like OBS is open, only the name of the messenger appears. It cannot tell when you share your screen in Discord.
 
-![The overlay at the edge of the screen: muted microphone, music volume and why it changed, the song, who is talking](docs/overlay.png)
-
-*Several entries at once, for the picture. In a game you usually see one.*
+![The overlay in the corner of the screen: Spotify went down to 16 % because someone is talking, and it is Alex](docs/overlay.png)
 
 ### Voice
 

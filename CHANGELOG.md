@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/FDK45/opengamebar/compare/v0.15.0...v0.15.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* connect TeamSpeak with one click, without showing its key ([#56](https://github.com/FDK45/opengamebar/issues/56)) ([f5b31ed](https://github.com/FDK45/opengamebar/commit/f5b31ed69d5356e80b9a8265d586a441c25008c4))
+
 ## [0.15.0](https://github.com/FDK45/opengamebar/compare/v0.14.0...v0.15.0) (2026-12-28)
 
 

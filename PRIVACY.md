@@ -1,6 +1,6 @@
 # Privacy policy
 
-As of 28 December 2026. This applies to the OpenGameBar app for Windows and Linux.
+As of 29 December 2026. This applies to the OpenGameBar app for Windows and Linux.
 
 OpenGameBar works on your computer. There is no server that belongs to it, no account, no advertising and no usage statistics. The developer receives nothing from the app.
 
@@ -11,7 +11,7 @@ OpenGameBar works on your computer. There is no server that belongs to it, no ac
 - **Recordings, screenshots and clips** are only made by you and are saved in your folders for videos and pictures. *Last seconds* keeps the newest part of the game in memory until you save it. It is off by default.
 - **Notifications** of messengers are only read after you pick a messenger. They stay in memory for a few seconds and are not saved.
 - **The sound of your voice chat** is measured on Windows to notice that someone talks, for example to turn the music down. It is not saved, except in recordings, which contain everything you hear.
-- **Other programs**: OpenGameBar looks at which programs run, how loud they are and whether they use the microphone. Games and TeamSpeak report to it on your computer only.
+- **Other programs**: OpenGameBar looks at which programs run, how loud they are and whether they use the microphone. Games and TeamSpeak report to it on your computer only. Rocket League, if you switch that on, also names the players of the match; OpenGameBar ignores the names and keeps nothing of it.
 
 ## Discord
 

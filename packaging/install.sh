@@ -16,6 +16,7 @@ if [ "${1:-}" = --remove ]; then
   if [ -x "$app/ogb" ]; then
     "$app/ogb" restore > /dev/null 2>&1 || true
     "$app/ogb" disconnect-cs2 > /dev/null 2>&1 || true
+    "$app/ogb" disconnect-rocket-league > /dev/null 2>&1 || true
   fi
   for name in $files; do
     for end in "" .old .old1 .old2 .old3; do rm -f "${app:?}/${name:?}$end"; done

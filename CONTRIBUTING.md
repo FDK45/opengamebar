@@ -49,7 +49,7 @@ The app should look calm and be understood at a glance.
 Rules, overlay and window never mention a particular game. They only ask: is a game in front, and is the player active? Please keep it that way.
 
 - Without code: `ogb game add <process>`, or report the state from a script with `ogb game report <process> playing`.
-- With code: add an entry to `ALL` in `src/games.rs`. If the game reports its state itself, add a `parse` function and tests with real sample messages. `src/gsi.rs` shows it for CS2.
+- With code: add an entry to `ALL` in `src/games.rs`. If the game reports its state itself, add a `parse` function and tests with real sample messages. `src/gsi.rs` shows it for CS2, `src/rocket_league.rs` for a game with a socket of its own.
 
 Only use interfaces the game offers officially. We do not accept anything that injects into a game, reads its memory or sends input to it.
 

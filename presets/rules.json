@@ -32,5 +32,39 @@
       { "enabled": true, "when": "Playing", "app": "music", "percent": 15, "only": "Anytime" },
       { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 10, "only": "Anytime" }
     ]
+  },
+  {
+    "name": "Goals with music",
+    "name_de": "Tore mit Musik",
+    "about": "For Rocket League. The music plays along and gets quieter in overtime and close final seconds. Once the game is connected, it gets loud for goals and replays",
+    "about_de": "Für Rocket League. Die Musik läuft mit und wird in der Verlängerung und in knappen Schlusssekunden leiser. Ist das Spiel verbunden, wird sie bei Toren und Wiederholungen laut",
+    "games": ["rocketleague"],
+    "rules": [
+      { "enabled": true, "when": "Playing", "app": "music", "percent": 65, "only": "Anytime" },
+      { "enabled": true, "when": "Tight", "app": "music", "percent": 30, "only": "Anytime" },
+      { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 20, "only": "Anytime" }
+    ]
+  },
+  {
+    "name": "Hear the team",
+    "name_de": "Das Team hören",
+    "about": "For team games with a lot of talking. The music stays in the background and almost disappears when anyone talks",
+    "about_de": "Für Teamspiele, in denen viel geredet wird. Die Musik bleibt im Hintergrund und verschwindet fast, wenn jemand spricht",
+    "games": ["dota2", "league of legends", "helldivers2", "fsd-win64-shipping", "lethal company", "repo"],
+    "rules": [
+      { "enabled": true, "when": "Playing", "app": "music", "percent": 35, "only": "Anytime" },
+      { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 10, "only": "Anytime" }
+    ]
+  },
+  {
+    "name": "Build in peace",
+    "name_de": "In Ruhe bauen",
+    "about": "For building and farming. The music stays as it is and makes way for talking and for videos",
+    "about_de": "Fürs Bauen und Wirtschaften. Die Musik bleibt, wie sie ist, und macht Platz fürs Reden und für Videos",
+    "games": ["factorygamesteam-win64-shipping", "factorygameegs-win64-shipping", "factorio", "stardew valley", "terraria", "valheim"],
+    "rules": [
+      { "enabled": true, "when": "AnyoneTalks", "app": "music", "percent": 30, "only": "Anytime" },
+      { "enabled": true, "when": "Video", "app": "music", "percent": 0, "only": "Anytime" }
+    ]
   }
 ]

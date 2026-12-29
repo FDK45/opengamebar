@@ -487,7 +487,7 @@ impl App {
                 hint(ui, tr("Programs appear here as soon as they play sound.", "Programme erscheinen hier, sobald sie Ton ausgeben."));
             }
             s.live.mixer_seen = Some(Instant::now());
-            let why = crate::rules::why(&s.live.situation);
+            let why = crate::rules::why(&s.live.situation, s.live.music_reason);
             let Live { apps, levels, mixed, .. } = &mut s.live;
             for app in apps {
                 self.controls.volume_row(ui, app, 150.0);
@@ -1134,12 +1134,11 @@ impl App {
                         ui.label(tr("When", "Wenn"));
                         let before = r.when;
                         pick(ui, "when", &mut r.when, &When::ALL.map(|w| (w, w.name().to_string())));
-                        if r.when != before && !r.when.is_talk() {
-                            r.only = Only::Anytime; // the condition is no longer visible from now on
+                        let possible = r.when.restrictions();
+                        if r.when != before && !possible.contains(&r.only) {
+                            r.only = Only::Anytime;
                         }
-                        if r.when.is_talk() {
-                            pick(ui, "only", &mut r.only, &Only::ALL.map(|o| (o, o.name().to_string())));
-                        }
+                        pick(ui, "only", &mut r.only, &possible.iter().map(|o| (*o, o.name().to_string())).collect::<Vec<_>>());
                     });
                     ui.horizontal(|ui| {
                         ui.label(tr("then", "dann"));
@@ -1216,6 +1215,29 @@ impl App {
                 },
             );
         });
+        let night = s.config.rules.iter().chain(s.config.game_rules.values().flatten()).chain(&s.config.party_rules).any(|r| r.enabled && r.only == Only::AtNight);
+        let pauses = s.config.pause_without_rounds > 0 && s.config.rules.iter().any(|r| r.enabled && r.pauses_the_round());
+        if night || pauses {
+            group(ui, "", |ui| {
+                if pauses {
+                    let detail = tr(
+                        "Music volume there instead of the pause, which would last as long as the game is open",
+                        "So laut ist die Musik dort statt der Pause, die sonst dauern würde, solange das Spiel offen ist",
+                    );
+                    row(ui, tr("Games that do not report rounds", "Spiele, die keine Runden melden"), detail, |ui| {
+                        slider(ui, |ui| {
+                            ui.add(egui::Slider::new(&mut s.config.pause_without_rounds, 5..=100).suffix(" %"));
+                        });
+                    });
+                }
+                if night && pauses {
+                    line(ui);
+                }
+                if night {
+                    night_hours(ui, &mut s.config);
+                }
+            });
+        }
         let mut apps: Vec<String> = [MUSIC, GAME].map(String::from).into();
         apps.extend(chats(&s.config, &s.live));
         apps.extend(
@@ -1358,9 +1380,22 @@ impl App {
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr("Add rule", "Regel hinzufügen")).clicked() {
-                        rules.push(Rule { enabled: true, ..Rule::new(When::AnyoneTalks, MUSIC, 40, Only::Anytime) });
-                    }
+                    ui.menu_button(tr("Add rule", "Regel hinzufügen"), |ui| {
+                        for (name, when, app, percent, only) in [
+                            (tr("Pause for videos", "Pause bei Videos"), When::Video, MUSIC, 0, Only::Anytime),
+                            (tr("Pause while recording or streaming", "Pause bei Aufnahme und Stream"), When::Recording, MUSIC, 0, Only::Anytime),
+                            (tr("Music quieter at night", "Musik nachts leiser"), When::Always, MUSIC, 50, Only::AtNight),
+                            (tr("Game quieter at night", "Spiel nachts leiser"), When::Always, GAME, 60, Only::AtNight),
+                            (tr("Music quieter outside games", "Musik außerhalb von Spielen leiser"), When::Desktop, MUSIC, 60, Only::Anytime),
+                            (tr("Music quieter while watching", "Musik beim Zuschauen leiser"), When::Watching, MUSIC, 60, Only::Anytime),
+                            (tr("Something else", "Etwas anderes"), When::AnyoneTalks, MUSIC, 40, Only::Anytime),
+                        ] {
+                            let there = when != When::AnyoneTalks && rules.iter().any(|r| (r.when, r.app.as_str(), r.only) == (when, app, only));
+                            if ui.add_enabled(!there, egui::Button::new(name)).clicked() {
+                                rules.push(Rule { enabled: true, ..Rule::new(when, app, percent, only) });
+                            }
+                        }
+                    });
                     if self.own_mix.as_ref().is_some_and(|(of, _)| *of == game) && ui.button(tr("Restore my mix", "Meine Mischung zurückholen")).clicked() {
                         *rules = self.own_mix.take().map(|(_, own)| own).unwrap_or_default();
                     }
@@ -1380,6 +1415,11 @@ impl App {
                 (tr("You are talking", "Du sprichst"), now.i_talk),
             ] {
                 lamp(ui, on, name);
+            }
+            for (when, on) in [(When::Video, now.video), (When::Recording, now.recording)] {
+                if let Some(name) = crate::rules::around(when).filter(|_| s.config.needs(when)) {
+                    lamp(ui, on, name);
+                }
             }
             hint(
                 ui,
@@ -1426,7 +1466,8 @@ impl App {
             line(ui);
             let (mut open, mut remove) = (None, None);
             for game in &s.config.games {
-                let reports = s.live.cs2_ready && crate::games::ALL.iter().any(|g| g.process == game && g.parse.is_some());
+                let reports =
+                    s.config.rocket_league && game == crate::rocket_league::PROCESS || s.live.cs2_ready && crate::games::ALL.iter().any(|g| g.process == game && g.parse.is_some());
                 let detail = if reports {
                     tr("Reports your rounds itself", "Meldet deine Runden selbst")
                 } else {
@@ -1510,6 +1551,27 @@ impl App {
                     tr(
                         "“It gets tight” means here: the bomb is planted or you have 25 health or less.",
                         "„Es wird eng“ heißt hier: Die Bombe liegt oder du hast höchstens 25 Leben.",
+                    ),
+                );
+            } else if game == crate::rocket_league::PROCESS {
+                let detail = if s.live.rocket_league {
+                    tr("Connected", "Verbunden")
+                } else if s.config.rocket_league {
+                    tr("Switched on. If nothing arrives, restart Rocket League once", "Eingeschaltet. Kommt nichts an, starte Rocket League einmal neu")
+                } else {
+                    tr(
+                        "Music comes back for goals, replays and the menu. Uses the game's official Stats API; changes one line in its settings",
+                        "Bei Toren, Wiederholungen und im Menü kommt die Musik zurück. Nutzt die offizielle Stats API des Spiels und ändert dafür eine Zeile in dessen Einstellungen",
+                    )
+                };
+                row(ui, tr("Know when a match is on", "Erkennen, wann gespielt wird"), detail, |ui| {
+                    switch(ui, &mut s.config.rocket_league, "Rocket League");
+                });
+                hint(
+                    ui,
+                    tr(
+                        "“It gets tight” means here: overtime, or the last 30 seconds with at most one goal between the teams.",
+                        "„Es wird eng“ heißt hier: Verlängerung oder die letzten 30 Sekunden bei höchstens einem Tor Unterschied.",
                     ),
                 );
             } else {

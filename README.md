@@ -73,7 +73,7 @@ It can also show messages from WhatsApp, Signal, Telegram and others. This is of
 
 ### Rules
 
-The volume follows rules you can read and change. You can save your own set as a preset or add one for your game to [`presets/rules.json`](presets/rules.json).
+The volume follows rules you can read and change. They react to playing, watching, talking, videos in the browser, recording, and can be limited to the night. You can save your own set as a preset or add one for your game to [`presets/rules.json`](presets/rules.json).
 
 ![Mix rules](docs/rules.png)
 
@@ -81,7 +81,11 @@ The volume follows rules you can read and change. You can save your own set as a
 
 Any game, from any launcher. Most are recognised automatically, and you can add the others by hand.
 
-**Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. The music then fades down during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Games > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays. For other games, a small script can [report the same](AGENTS.md#other-games).
+**Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. The music then fades down during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Games > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays.
+
+**Rocket League** reports its matches through its official Stats API. The music stays down while the ball is in play and comes back for goals, replays and the menu. Switch it on once under Games > Rocket League and restart the game.
+
+For other games, a small script can [report the same](AGENTS.md#other-games).
 
 **Anti-cheat:** OpenGameBar does not inject anything into the game, read its memory or send it input. It has no macros and no snap tap. The overlay is an ordinary window, so run the game borderless. How a particular anti-cheat judges it is up to its maker, so there is no guarantee.
 

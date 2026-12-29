@@ -19,7 +19,7 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   rule [--game <process>] list      general rules, or those of one game
   rule preset <Standard|Focus|Relaxed|Friends>
   rule --party preset <MusicFirst|FiftyFifty>  rules of the Party Mode; list, add, remove work too
-  rule add <Playing|Tight|Out|AnyoneTalks|SomeoneTalks|ITalk> <app> <percent|pause> [--only InGame|WhilePlaying]
+  rule add <Playing|Tight|Out|Watching|Desktop|AnyoneTalks|SomeoneTalks|ITalk|Video|Recording|Always> <app> <percent|pause> [--only InGame|WhilePlaying|AtNight]
   rule remove|enable|disable <number from rule list>
   rule save <name>                  keep the current mix as a preset; rule forget <name> deletes it
   rule --game <process> reset       use the general rules for this game again
@@ -50,6 +50,8 @@ const HELP: &str = "ogb <command>. Output is JSON; errors go to stderr with exit
   connect-cs2                       write the official Game State Integration file for CS2
   connect-teamspeak                 take over the ClientQuery key of TeamSpeak 3, to show who is talking; never prints it
   disconnect-cs2                    remove that file again
+  connect-rocket-league             switch on the official Stats API of Rocket League, so that it reports its matches
+  disconnect-rocket-league          switch it off again, if OpenGameBar switched it on
   restore                           put volumes and microphones back if the app was killed
   check                             what is ready, what is missing and what to do next
 A running OpenGameBar picks up changes within a second. See AGENTS.md.";
@@ -270,7 +272,7 @@ fn change_rules(rules: &mut Vec<Rule>, player: &str, arguments: &[&str]) -> Resu
             let only = match rest {
                 [] => Only::Anytime,
                 ["--only", only] => pick(only, &Only::ALL)?,
-                _ => return Err("use --only InGame or --only WhilePlaying".into()),
+                _ => return Err("use --only InGame, --only WhilePlaying or --only AtNight".into()),
             };
             let app = if voice_app(app) == player { MUSIC.into() } else { voice_app(app) };
             let percent = match percent.trim_end_matches('%') {
@@ -281,7 +283,11 @@ fn change_rules(rules: &mut Vec<Rule>, player: &str, arguments: &[&str]) -> Resu
             if app.is_empty() {
                 return Err("name a program, for example music, discord or game (the game that is running)".into());
             }
-            rules.push(Rule { enabled: true, ..Rule::new(pick(when, &When::ALL)?, &app, percent, only) });
+            let when = pick(when, &When::ALL)?;
+            if !when.restrictions().contains(&only) {
+                return Err(format!("{when:?} already says whether a game is on; it can only be combined with --only AtNight"));
+            }
+            rules.push(Rule { enabled: true, ..Rule::new(when, &app, percent, only) });
         }
         [verb @ ("remove" | "enable" | "disable"), number] => {
             let count = rules.len();
@@ -420,6 +426,7 @@ fn check(config: &Config, has_teamspeak: bool) -> Value {
         "cs2_music_kits_muted": crate::cs2_music::Watch::default().check(false, &config.cs2_kits_saved) == crate::cs2_music::Proof::Muted,
         "platform_supported": platform::SUPPORTED,
         "cs2_connected": cs2,
+        "rocket_league_connected": config.rocket_league,
         "voice_calibrated": config.voice_profile.is_some(),
         "volume_wheel_hook": hook,
         "todo": todo,
@@ -562,6 +569,15 @@ fn execute(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
             Ok(json!({ "connected": true }))
         }
         ["connect-cs2"] => gsi::install(&config.gsi_token).map(|path| json!({ "written": path, "next": "ask the user to restart CS2 once" })),
+        ["connect-rocket-league"] => {
+            let changed = crate::rocket_league::connect()?;
+            config.rocket_league = true;
+            Ok(json!({ "connected": true, "next": if changed { "ask the user to restart Rocket League once" } else { "nothing, it was switched on already" } }))
+        }
+        ["disconnect-rocket-league"] => {
+            config.rocket_league = false;
+            crate::rocket_league::disconnect().map(|removed| json!({ "removed": removed }))
+        }
         ["disconnect-cs2"] => gsi::uninstall(&config.gsi_token).map(|removed| json!({ "removed": removed })),
         ["restore"] => {
             if platform::is_running() {

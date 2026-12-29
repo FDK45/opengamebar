@@ -146,7 +146,7 @@ const NEVER: [&str; 47] = [
 /// The same for everything whose name begins like this
 const NEVER_BEGINS: [&str; 5] = ["leagueclient", "riotclient", "wallpaper", "mpc-", "epicgames"];
 /// Helpers that come with games
-const HELPERS: [&str; 6] = ["launcher", "setup", "crashhandler", "crashreport", "crashpad", "crashsender"];
+const HELPERS: [&str; 8] = ["_eac", "start_protected_game", "launcher", "setup", "crashhandler", "crashreport", "crashpad", "crashsender"];
 
 /// Is this a game? `busy`: the graphics card has been working noticeably for a few seconds.
 pub fn detect(front: &Front, busy: bool) -> bool {
@@ -270,6 +270,7 @@ mod tests {
             ("heroic", "/opt/Heroic/heroic"),
             ("hyp", r"C:\Program Files\HoYoPlay\HYP.exe"),
             ("unitycrashhandler64", r"D:\SteamLibrary\steamapps\common\Indie\x.exe"),
+            ("rocketleague_eac", r"D:\SteamLibrary\steamapps\common\rocketleague\Binaries\Win64\RocketLeague_EAC.exe"),
             ("blender", r"D:\SteamLibrary\steamapps\common\Blender\blender.exe"),
             ("epicgameslauncher", r"C:\Program Files\Epic Games\Launcher\x.exe"),
             ("code", r"C:\Programs\VS Code\code.exe"),

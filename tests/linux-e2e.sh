@@ -3,7 +3,7 @@
 # renamed helper programs. Usage: tests/linux-e2e.sh <folder with opengamebar and ogb> [part]
 # Without a part, all parts run at once, each with its own screen, audio and port.
 set -u
-PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages gallery replay)
+PARTS=(rules party music shortcuts talking crash filter voice cs2music arrange menu messages gallery replay matches)
 if [ $# -lt 2 ]; then
   LOGS=$(mktemp -d); PIDS=(); FAILED=0
   # each part renders in software, so run fewer at once on small machines
@@ -61,7 +61,7 @@ cp "$(realpath "$(which pacat)")" "$T/spotify"; cp "$T/spotify" "$T/discord"; cp
 "$T/spotify" --playback /dev/zero 2>/dev/null & "$T/discord" --record >/dev/null 2>&1 &
 sleep 0.5; pactl set-sink-input-volume "$(field sink-inputs spotify "s['index']")" 80%
 
-if [ $2 = party ] || [ $2 = music ]; then # a music player registered with the system like any other, and a game with sound
+if [ $2 = party ] || [ $2 = music ] || [ $2 = matches ]; then # a music player registered with the system like any other, and a game with sound
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 &
   sleep 0.5; echo Playing >"$T/status"; /usr/bin/python3 "$(dirname "$0")/fake-player.py" "$T/status" &
@@ -80,6 +80,11 @@ fi
 if [ $2 = messages ]; then # notifications travel over the session bus
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
   dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork >/dev/null 2>&1 & sleep 0.5
+fi
+if [ $2 = matches ]; then # Rocket League as Steam installs it, with a port of its own for the tests
+  LEAGUE=$HOME/.local/share/Steam/steamapps/common/rocketleague/TAGame/Config; mkdir -p "$LEAGUE"
+  printf '[TAGame.MatchStatsExporter_TA]\r\nPort=%s\r\nWebPort=0\r\nPacketSendRate=0\r\n' $((49200 + NUMBER)) >"$LEAGUE/DefaultStatsAPI.ini"; cp "$LEAGUE/DefaultStatsAPI.ini" "$T/shipped.ini"
+  cp "$(which xterm)" "$T/window/rocketleague"; cp "$T/spotify" "$T/chrome"; ogb game add rocketleague >/dev/null
 fi
 if [ $2 = cs2music ]; then # fake Steam folder
   STEAM=$HOME/.local/share/Steam; KITS=$STEAM/steamapps/common/Counter-Strike\ Global\ Offensive/game/csgo/cfg/opengamebar_music.cfg; ACCOUNT=$STEAM/userdata/1
@@ -160,6 +165,28 @@ echo Playing >"$T/status"; sleep 1; ogb game report dota2 playing >/dev/null; ch
 echo Playing >"$T/status"; sleep 1.5; echo Paused >"$T/status"; sleep 1.5; ogb game report dota2 idle >/dev/null; stays "started and paused in the player: stays off" Paused
 ogb set party on >/dev/null; echo Playing >"$T/status"; sleep 1.5; ogb game report dota2 playing >/dev/null; stays "Party Mode: music keeps playing in the round" Playing
 kill $GAME
+;;
+matches)
+status() { cat "$T/status"; }
+stays() { sleep 2; check "$1" "$2" status; }
+ogb rule preset Focus >/dev/null
+"$T/window/rocketleague" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front
+check "it reports nothing: music at 40 % instead of a pause" 32 volume spotify; stays "and it keeps playing" Playing
+ogb set pause_without_rounds 0 >/dev/null; check "unless the user wants the pause" Paused status
+ogb set pause_without_rounds 40 >/dev/null; check "back again" Playing status
+ogb connect-rocket-league >/dev/null; check "the game is told to report" 1 grep -c '^PacketSendRate=5' "$LEAGUE/DefaultStatsAPI.ini"
+echo menu >"$T/match"; python3 "$(dirname "$0")/fake-rocket-league.py" $((49200 + NUMBER)) "$T/match" & LEAGUE_SERVER=$!
+check "in the menu: music as before" 80 volume spotify
+echo play >"$T/match"; check "the ball is in play: pause" Paused status
+echo replay >"$T/match"; check "goal and replay: music" Playing status; check "at full" 100 volume spotify
+echo play >"$T/match"; check "next kick-off: pause" Paused status
+echo end >"$T/match"; check "the match is over: music" Playing status
+ogb disconnect-rocket-league >/dev/null; check "the file is as before" "" cmp "$LEAGUE/DefaultStatsAPI.ini" "$T/shipped.ini"
+kill $LEAGUE_SERVER $GAME; sleep 1
+ogb rule add Video music pause >/dev/null; stays "no video: music plays" Playing
+"$T/chrome" --playback /dev/zero 2>/dev/null & VIDEO=$!; check "a video in the browser: pause" Paused status
+kill $VIDEO; check "the video is over: music" Playing status
+ogb rule add Desktop spotify 50 >/dev/null; check "no game in front: quieter" 40 volume spotify
 ;;
 shortcuts)
 press ctrl+alt+F9; ogb bind add Ctrl+F6 VolumeDown --app spotify --step 10 >/dev/null; sleep 1

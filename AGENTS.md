@@ -29,7 +29,7 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb rule [--game <process>] preset <Standard\|Focus\|Relaxed\|Friends>` | Replace the rules with a ready-made set |
 | `ogb rule save <name>`, `ogb rule forget <name>` | Keep the current mix as a preset of the user, or delete it. `preset <name>` applies it, for one game or all |
 | `ogb rule --party preset <MusicFirst\|FiftyFifty>` | The same for the Party Mode; `list`, `add` and `remove` work too |
-| `ogb rule [--game <process>] add <when> <app> <percent\|pause> [--only InGame\|WhilePlaying]` | New rule |
+| `ogb rule [--game <process>] add <when> <app> <percent\|pause> [--only InGame\|WhilePlaying\|AtNight]` | New rule |
 | `ogb rule [--game <process>] remove\|enable\|disable <number>` | Change a rule |
 | `ogb rule --game <process> reset` | Use the general rules for this game again |
 | `ogb game list`, `ogb game add\|remove <process>` | Programs that count as a game |
@@ -49,6 +49,8 @@ OpenGameBar is an open-source game bar for Windows and Linux: per-app volume, mu
 | `ogb connect-cs2` | Writes Valve's official Game State Integration file into the CS2 cfg folder |
 | `ogb restore` | Puts volumes, muted microphones and CS2 music kits back after the app was killed. Only while it is not running; the next start and uninstalling do the same. It also turns the Xbox Game Bar on again if OpenGameBar turned it off, which the next start does not do |
 | `ogb disconnect-cs2` | Removes that file again; uninstalling does this by itself |
+| `ogb connect-rocket-league` | Switches on the official Stats API of Rocket League (setting `rocket_league`): sets `PacketSendRate` in the game's `DefaultStatsAPI.ini`. The user has to restart the game once |
+| `ogb disconnect-rocket-league` | Sets it back to 0, but only if OpenGameBar had changed it; uninstalling does this by itself |
 
 ### Settings
 
@@ -130,9 +132,9 @@ Actions for shortcuts: `VolumeUp`, `VolumeDown`, `Mute` (these three need `--app
 
 Overlay parts: `Loud`, `MicMuted`, `Volume`, `Status` (one line while the rules turn the music down or Party Mode is on: what and why; only symbols with `detail icon`), `Music`, `VoiceChat` (whichever voice chat is in use; names only from a connected TeamSpeak 3 or Discord), `Recording`, `Clock` (time and how long the user has been playing), `Performance`, `Notices`, `Messages`. `Clock` and `Performance` know only off and always; `Loud`, `MicMuted`, `Recording`, `Notices` and `Messages` only off and events.
 
-Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu). The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
+Rule triggers: `Playing` (the player is alive or otherwise active; in CS2 not during half-time and after the match, and not in warmup, deathmatch and arms race unless `casual_rounds` is on), `AnyoneTalks` (the user or others, the default), `SomeoneTalks` (only others: sound from any voice chat; on Linux only TeamSpeak with an API key), `ITalk` (only the user), `Tight` (alive with the bomb planted or at most 25 health; CS2 does not tell players how many are left alive, so do not promise clutch detection), `Out` (in the game but dead, in warmup or in the menu), `Watching` (out of the round and looking at the others or at a replay), `Desktop` (no game in front), `Video` (a browser or video player makes sound; not the music player and not a call in the browser), `Recording` (OpenGameBar records, or a streaming program such as OBS is open), `Always`. In Rocket League, once connected, `Playing` means the ball is in play, `Watching` a goal or its replay, and `Tight` overtime or the last 30 seconds with at most one goal between the teams. `--only AtNight` is the time between `loud_night_from` and `loud_night_to`. The app `game` means whatever game is running. Talking counts only when it is heard: the user's voice does not lower the music while they are muted in every voice chat or alone there (TeamSpeak with an API key says so at once; for others on Windows, after five minutes without any sound from the app), and others do not lower it while the user has the voice chat's sound off or muted that person in TeamSpeak. Mutes inside TeamSpeak are known with an API key; mutes inside Discord are not visible to other programs, only those in the volume mixer. If several rules apply, the quietest wins, and volumes return to normal on their own. If the user changes the volume while a rule applies, that becomes the new strength of the rule. The app `music` means the player set in `music_player`; only that can be paused.
 
-Presets, from the player's view, with their name in the app: `Standard` (Quieter while playing) music at 40 % while playing and 20 % when someone talks (default). `Focus` (Paused while playing) music pauses while playing. `Relaxed` (Only a bit quieter) music at 65 % while playing. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks. Presets made for certain games live in `presets/rules.json`; `ogb rule list` names them with their games.
+Presets, from the player's view, with their name in the app: `Standard` (Quieter while playing) music at 40 % while playing and 20 % when someone talks (default). `Focus` (Paused while playing) music pauses while playing; in games that do not report their rounds it goes to `pause_without_rounds` (40 %) instead, or it would stay off for as long as the game is open. `Relaxed` (Only a bit quieter) music at 65 % while playing. `Friends` (Only when talking) music at 20 % whenever anyone talks. None of them touches the game's own volume, because footsteps matter; add a rule for `game` only when the user asks. Presets made for certain games live in `presets/rules.json`; `ogb rule list` names them with their games.
 
 Party Mode (`ogb set party on`) is a set of rules of its own for an evening with music. It applies only while music plays and replaces the others meanwhile. `MusicFirst` (Music over game, default) puts the music in front, `FiftyFifty` (Both equally loud) keeps both equally loud while playing; in both the music drops sharply when someone talks or it gets tight.
 
@@ -146,7 +148,7 @@ Key names: `V`, `F8`, `F13`, `Page Up`, `Num +`, `Mouse 4`, `Volume up key` (als
    - Which key do you hold to talk in the game? Which voice chat should not hear you then?
    - Would you like a warning when you get too loud for your room?
    - What should the overlay show, and in which corner?
-3. Say what you are about to change, then change it. Ask before `connect-cs2` (it writes a file into the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
+3. Say what you are about to change, then change it. Ask before `connect-cs2` and `connect-rocket-league` (they change a file in the game's folder), before replacing an existing shortcut, and before enabling a volume wheel shortcut (see below).
 4. Run `ogb check` again and give the user the steps marked `user`.
 
 Only the user can: calibrate their voice (app > Voice, a few seconds of talking), restart CS2, and turn on autostart (app > Settings). For TeamSpeak names, ask first and run `ogb connect-teamspeak`, or let them click "Connect" under Voice. Never ask for the key in the chat.
@@ -160,11 +162,11 @@ ogb mute add discord
 ogb check
 ```
 
-Only if they play Counter-Strike 2: `ogb connect-cs2`.
+Only if they play Counter-Strike 2: `ogb connect-cs2`. Only if they play Rocket League: `ogb connect-rocket-league`.
 
 ### Be honest about anti-cheat
 
-OpenGameBar does not inject into games, read game memory or send input to a game. It uses Game State Integration, ordinary windows and Windows' own audio and key-state functions. Shortcuts on the volume wheel additionally need a low-level keyboard hook, which is installed only while such a shortcut is enabled. Nobody but the anti-cheat vendors can promise how VAC, FACEIT or others judge a program, so do not promise it either.
+OpenGameBar does not inject into games, read game memory or send input to a game. It uses the official interfaces of the games (Game State Integration of CS2, the Stats API of Rocket League, which it only listens to), ordinary windows and Windows' own audio and key-state functions. Shortcuts on the volume wheel additionally need a low-level keyboard hook, which is installed only while such a shortcut is enabled. Nobody but the anti-cheat vendors can promise how VAC, FACEIT or others judge a program, so do not promise it either.
 
 Shortcuts only listen. They never press, change or combine a key for the game. Do not add macros, snap tap (SOCD), null binds, rapid fire or remapping of game keys: CS2 servers kick for such input. `tests/fair_play.rs` fails when code that creates input or opens another process appears. The hook swallows nothing but the volume keys.
 
@@ -174,7 +176,7 @@ Rules never mention a particular game. They only know "a game is in front" and "
 
 1. Nothing: most games are recognised by themselves. If not, `ogb game add <process>`. While the game is in front, it counts as playing.
 2. Report the state from a script, mod or companion app: `ogb game report dota2 playing`, or POST `{"token": "<gsi_token>", "game": "dota2", "playing": true}` to `http://127.0.0.1:3737`. A report is valid for 25 seconds, so repeat it. Add `"typing": true` while the player writes in a chat, so that the voice key counts as a letter, `"tight": true` when it gets tight, `"watching": true` while the player is out of the round and looks at the others, `"starting": true` before a round begins and `"over": true` once it is decided. `"playing": null` means "still here, no news". Prefer the command: it keeps the token out of your output.
-3. Teach the app the game's own format: add an entry to `ALL` in `src/games.rs` with a `parse` function that turns the game's JSON into "active or not", plus tests. CS2 (`src/gsi.rs`) is the example.
+3. Teach the app the game's own format: add an entry to `ALL` in `src/games.rs` with a `parse` function that turns the game's JSON into "active or not", plus tests. CS2 (`src/gsi.rs`) is the example. A game that does not send its reports over HTTP gets a module of its own that sends `Event::Game`, like `src/rocket_league.rs`.
 
 ## Change the code
 

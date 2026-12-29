@@ -133,6 +133,7 @@ Filename: "{app}\opengamebar.exe"; Parameters: "--tray"; Flags: nowait; Check: R
 [UninstallRun]
 Filename: "{app}\ogb.exe"; Parameters: "restore"; Flags: runhidden; RunOnceId: "restore"
 Filename: "{app}\ogb.exe"; Parameters: "disconnect-cs2"; Flags: runhidden; RunOnceId: "cs2"
+Filename: "{app}\ogb.exe"; Parameters: "disconnect-rocket-league"; Flags: runhidden; RunOnceId: "rocketleague"
 
 [UninstallDelete]
 ; left over from updates

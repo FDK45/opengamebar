@@ -7,7 +7,7 @@ use crate::links::{Link, Links, Status};
 use crate::messages::{self, Message};
 use crate::platform::{self, Usage};
 use crate::reminders;
-use crate::rules::Alarm;
+use crate::rules::{self, Alarm};
 use crate::voice::Grade;
 use crate::widgets::{DARK, Icon, bold};
 use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, Margin, Mesh, Rect, RichText, Stroke, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
@@ -111,7 +111,17 @@ fn status(config: &Config, live: &Live, always: bool, detail: Detail) -> Vec<Row
         When::Playing => (Icon::Round, tr("You are playing", "Du spielst")),
         When::Tight => (Icon::Tight, tr("It gets tight", "Es wird eng")),
         When::Out => (Icon::Watching, tr("Not playing right now", "Gerade nicht am Spielen")),
-        _ => (Icon::Person, tr("Someone is talking", "Jemand spricht")),
+        When::Watching => (Icon::Watching, tr("You are watching", "Du schaust zu")),
+        When::AnyoneTalks | When::SomeoneTalks => (Icon::Person, tr("Someone is talking", "Jemand spricht")),
+        when => {
+            let icon = match when {
+                When::Video => Icon::Play,
+                When::Recording => Icon::Record,
+                When::Desktop => Icon::Home,
+                _ => Icon::Rules,
+            };
+            (icon, rules::around(when).unwrap_or_default())
+        }
     });
     if why.is_none() && !live.party && !(always && there && live.music_heard) {
         return Vec::new();

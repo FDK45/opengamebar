@@ -38,12 +38,22 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "music_watching",
         Kind::Switch,
-        "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this: Counter-Strike 2, or any game through `game report`.",
+        "Turn the music up while the user is out of the round and watches the others. It fades in and out evenly and drops when anyone talks. Needs a game that reports this: Counter-Strike 2, Rocket League, or any game through `game report`.",
     ),
     opt(
         "music_between_rounds",
         Kind::Switch,
         "Before a round begins, if the game reports it, the music keeps playing and gets quieter slowly, over about 12 seconds; once the round is decided it is back up, even if the user is still alive. Off: the round rules count as long as the user is alive.",
+    ),
+    opt(
+        "pause_without_rounds",
+        Kind::Whole(0, 100),
+        "Music volume in percent where a general rule pauses the music while playing, but the game does not report its rounds. Such a game counts as playing for as long as it is in front, so the music would never come back. 0 = pause anyway. Rules made for a single game are not changed.",
+    ),
+    opt(
+        "rocket_league",
+        Kind::Switch,
+        "Rocket League reports its matches through its official Stats API: playing, goal, replay, overtime, menu. Changes `PacketSendRate` in the game's `DefaultStatsAPI.ini`; the game must be restarted once. Off takes that back. OpenGameBar only listens, on this computer.",
     ),
     opt("restore_seconds", Kind::Number(0.3, 5.0), "Seconds from the last word until everything is back at its normal volume. Also how long the fades between rounds take."),
     opt("music_watching_volume", Kind::Number(0.0, 1.0), "Volume of the music then, 1 = full. Volume shortcuts used while watching change this."),
@@ -91,7 +101,7 @@ pub const OPTIONS: &[Opt] = &[
     opt(
         "games",
         Kind::Special("Use `game list`, `game add <process>` and `game remove <process>`."),
-        "Programs that count as a game. Being in front counts as playing, unless the game (Counter-Strike 2, once connected) or a script (`game report`) reports its state.",
+        "Programs that count as a game. Being in front counts as playing, unless the game (Counter-Strike 2 and Rocket League, once connected) or a script (`game report`) reports its state.",
     ),
     opt("voice", Kind::Key, "The key the player holds to talk in games. It counts as talking for the mix rules and mutes the chosen voice chats. Not set until the user names it."),
     opt(

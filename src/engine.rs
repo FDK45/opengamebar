@@ -141,6 +141,8 @@ pub struct Live {
     /// The strong level is wanted, but the normal one runs
     pub filter_too_slow: bool,
     pub cs2_ready: bool,
+    /// Rocket League is running and reports its matches
+    pub rocket_league: bool,
     /// CS2 is installed on this PC
     pub cs2_found: bool,
     pub port_busy: bool,
@@ -346,6 +348,8 @@ struct Engine {
     batteries_at: Option<Instant>,
     /// a streaming program is running, and when that was checked
     streaming: (bool, Option<Instant>),
+    /// a browser or a video player makes sound
+    video: (Hold, bool),
     /// the slider between game and voice chat, and when it last moved
     chat_mix: (i32, Instant),
     stream: Option<cpal::Stream>,
@@ -375,7 +379,7 @@ fn full_music(config: &Config, now: &Situation, party: bool) -> bool {
     if !config.music_watching || !(config.auto_mix || party) {
         return false;
     }
-    let rules = mix(config.rules_for(rule_set(now, party)), now);
+    let rules = mix(&config.rules_now(rule_set(now, party), now), now);
     let music = [MUSIC, &config.music_player].iter().filter_map(|name| rules.get(*name).copied()).min();
     rules::full_music(music, now)
 }
@@ -758,7 +762,10 @@ impl Engine {
             news.extend(self.batteries.update(all, config.battery_warning));
         }
         let matters = config.message_private && !config.message_apps.is_empty();
-        if matters && self.streaming.1.is_none_or(|at| at.elapsed() > Duration::from_secs(5)) {
+        let rule = config.needs(When::Recording);
+        if !matters && !rule {
+            self.streaming.0 = false;
+        } else if self.streaming.1.is_none_or(|at| at.elapsed() > Duration::from_secs(5)) {
             self.streaming = (platform::running(&reminders::STREAMING), Some(now));
         }
         let mut s = lock(&self.state);
@@ -771,6 +778,16 @@ impl Engine {
         for text in news {
             s.toast(text);
         }
+    }
+
+    /// Does a video play somewhere? Not the music in a browser, and not a call there.
+    fn watch_videos(&mut self, config: &Config, sessions: &[platform::Session]) {
+        let shows = |app: &str| config::BROWSERS.contains(&app) || config::VIDEO_PLAYERS.contains(&app);
+        let video = |s: &&platform::Session| s.active && !s.muted && s.app != config.music_player && shows(&s.app) && !self.open_mics.contains(&s.app);
+        // Linux has no peak level
+        let sounds = config.needs(When::Video) && sessions.iter().filter(video).any(|s| cfg!(not(windows)) || s.peak() > 0.005);
+        // neither a notification sound nor a quiet scene counts
+        self.video.1 = self.video.0.update_after(Instant::now(), sounds, Duration::from_secs(3), Duration::from_secs(1));
     }
 
     /// Windows changes devices on its own when one is plugged in or its battery is empty. In the
@@ -841,7 +858,7 @@ impl Engine {
         let game = rule_set(now, live.party);
         let names: &[&str] = if app == config.music_player { &[&app, MUSIC] } else { &[&app] };
         let full = full_music(config, now, live.party);
-        let mixed = if config.auto_mix || live.party { mix(config.rules_for(game), now) } else { BTreeMap::new() };
+        let mixed = if config.auto_mix || live.party { mix(&config.rules_now(game, now), now) } else { BTreeMap::new() };
         let rule = mixed.iter().filter(|(a, percent)| **percent > 0 && names.contains(&a.as_str())).map(|(_, percent)| *percent as f32 / 100.0).reduce(f32::min);
         let goal = self.goals.get(&app).copied().unwrap_or(ducked.factor);
         let balanced = config.balance && !live.party && now.in_game && (now.someone_talks || now.i_talk);
@@ -859,7 +876,7 @@ impl Engine {
             ducked.factor = volume / ducked.normal;
             self.goals.insert(app, config.music_watching_volume / ducked.normal);
         } else if let Some(percent) = ducked.user_set(volume, goal, rule) {
-            rules::retune(config.rules_for_mut(game), now, names, percent);
+            config.retune(game, now, names, percent);
             self.goals.insert(app, percent as f32 / 100.0 * goal / rule.unwrap_or(goal).max(0.001));
         } else if faded < 1.0 && !balanced && volume > faded {
             // louder than the slider allows even at full volume: the slider gives way
@@ -939,7 +956,7 @@ impl Engine {
             }
             self.player = config.music_player.clone();
         }
-        let mut wanted = if config.auto_mix || party { mix(config.rules_for(rule_set(now, party)), now) } else { BTreeMap::new() };
+        let mut wanted = if config.auto_mix || party { mix(&config.rules_now(rule_set(now, party), now), now) } else { BTreeMap::new() };
         let music = wanted.remove(MUSIC).map(|percent| if now.starting { percent.max(rules::EASE_TO) } else { percent });
         let pause = music == Some(0);
         if let Some(percent) = music.filter(|_| !pause) {
@@ -1029,7 +1046,8 @@ impl Engine {
         let by_hand = self.chat_mix.1.elapsed() < Duration::from_secs(2);
         if !news.is_empty() && !by_hand && self.announce.allows(Instant::now(), now.someone_talks || now.i_talk) {
             news.sort_by_key(|v| v.app != self.player);
-            lock(&self.state).live.mix_event = Some(((news, rules::why(now)), Instant::now()));
+            let live = &mut lock(&self.state).live;
+            live.mix_event = Some(((news, rules::why(now, live.music_reason)), Instant::now()));
         }
         let new = wanted.keys().any(|app| !self.undo.volumes.contains_key(app));
         if elapsed < Duration::from_millis(40)
@@ -1450,6 +1468,12 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
             s.toast(tr("CS2 connection updated. Restart CS2 once", "CS2-Verbindung erneuert. Bitte CS2 einmal neu starten"));
         }
     }
+    let (query, matches) = (state.clone(), sender.clone());
+    std::thread::spawn(move || {
+        crate::rocket_league::watch(query, |report| {
+            let _ = matches.send(Event::Game(report));
+        })
+    });
     let native = sender.clone();
     platform::start_native(move |Native { key, mods }| {
         let _ = native.send(Event::Key { key, mods, repeat: false });
@@ -1506,6 +1530,7 @@ pub fn run(state: State, sender: Sender<Event>, events: Receiver<Event>) {
         batteries: Default::default(),
         batteries_at: None,
         streaming: (false, None),
+        video: Default::default(),
         chat_mix: (0, now),
         stream: None,
         heard: String::new(),
@@ -1690,7 +1715,10 @@ impl Engine {
                 pause: config.pause(),
                 connected: lock(&state).live.cs2_ready,
             };
-            let (situation, key_held) = scene.look(seen_now, Instant::now());
+            let (mut situation, key_held) = scene.look(seen_now, Instant::now());
+            situation.video = self.video.1;
+            situation.night = voice::is_night(self.clock.0.0, config.loud_night_from, config.loud_night_to);
+            situation.recording = lock(&state).live.recording.is_some() || self.streaming.0;
             let party;
             {
                 let mut s = lock(&state);
@@ -1700,7 +1728,7 @@ impl Engine {
                 party = self.music_on.update(Instant::now(), self.music.paused_by_us || s.live.music_playing) && config.party;
                 s.live.party = party;
                 s.live.music_held = self.music.paused_by_us;
-                s.live.music_reason = if config.auto_mix || party { rules::reason(config.rules_for(rule_set(&situation, party)), &situation, MUSIC) } else { None };
+                s.live.music_reason = if config.auto_mix || party { rules::reason(&config.rules_now(rule_set(&situation, party), &situation), &situation, MUSIC) } else { None };
                 s.live.situation = situation.clone();
                 if let Some(change) = self.hearing.update(&s.live) {
                     s.live.mute_event = Some((change, Instant::now()));
@@ -1757,6 +1785,7 @@ impl Engine {
                 let mut apps: Vec<AppVolume> = Vec::new();
                 let sessions = platform::sessions(false);
                 self.silence(&sessions);
+                self.watch_videos(&config, &sessions);
                 let sounds = sessions.iter().any(|s| s.app == config.music_player && s.active);
                 for s in sessions {
                     if !matches!(s.app.as_str(), "" | "opengamebar" | "parec") && !apps.iter().any(|a| a.app == s.app) {

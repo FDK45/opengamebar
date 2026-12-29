@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/FDK45/opengamebar/compare/v0.18.0...v0.18.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* a new installation no longer lowers the music just because a game starts ([#67](https://github.com/FDK45/opengamebar/issues/67)) ([1e750ea](https://github.com/FDK45/opengamebar/commit/1e750ea3a2f999dddb2fe2ef2b697b01895ca247))
+
 ## [0.18.0](https://github.com/FDK45/opengamebar/compare/v0.17.1...v0.18.0) (2026-12-29)
 
 

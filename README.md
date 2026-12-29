@@ -5,7 +5,7 @@
 # OpenGameBar
 
 An open-source game bar for Windows and Linux.<br>
-It balances game, music and voice chat, and puts the controls over the game.
+Volume for each app, voice chat, an overlay and a clip editor, over your game.
 
 [![Check](https://github.com/FDK45/opengamebar/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/FDK45/opengamebar/actions/workflows/check.yml)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-f27a35)](LICENSE)
@@ -14,19 +14,19 @@ It balances game, music and voice chat, and puts the controls over the game.
 
 </div>
 
-![The music gets quieter when a game starts and again when a friend talks, a message shows up, the quick menu opens, and after the game the music is as loud as before](docs/demo.gif)
+![The music gets quieter while a friend talks, keys change its volume, a message shows up, the quick menu opens, and a clip is cut and copied](docs/demo.gif)
 
 *The real app over a drawn example scene. The curve is the measured volume of the music. [As a video](docs/demo.mp4)*
 
-OpenGameBar is for people who play with music or voice chat running. It turns the music down when the game or a friend needs to be heard, and back up afterwards, so nobody has to leave the game for a volume slider. The same small app also has the rest of a game bar: a quick menu and an overlay on top of the game, screenshots, recording, and a noise filter for the microphone.
+OpenGameBar is for people who play with music or voice chat running. It turns the music down while a friend talks and back up afterwards, and nobody has to leave the game for a volume slider. The same small app also has the rest of a game bar: a quick menu and an overlay on top of the game, screenshots, recording, and a noise filter for the microphone.
 
 ## What it does
 
 ### Volume
 
-- Your music gets quieter when a game is in front, quieter again when someone talks in your voice chat, and goes back to where it was afterwards.
+- Your music gets quieter while someone talks in your voice chat and goes back to where it was afterwards. If you like, it also gets quieter or pauses while you play.
 - Any key, mouse button or volume wheel can control one app, so the wheel can turn the music down and leave the game alone. This works on the desktop too.
-- You decide how far and how fast the volume changes, for all games or for a single one. There are presets to start from.
+- You decide what lowers the music, how far and how fast, for all games or for a single one. There are presets to start from.
 - One slider shifts the balance between the game and the voice chat, also with keys.
 - Party Mode keeps the music in front of the game sound and still turns it down when someone talks.
 
@@ -47,6 +47,10 @@ Recordings contain everything you hear, and your own microphone if you want it t
 Did something great happen while nothing was recording? Switch on *Last seconds*, and <kbd>Ctrl</kbd>+<kbd>F8</kbd> saves it afterwards: the last 15 seconds to 5 minutes of the game, 30 seconds unless you choose otherwise. Until you press the key, they are only in memory, and on the desktop nothing is kept. This is off by default, because it records all the time while you play.
 
 One page shows them all, sorted by game: those of OpenGameBar and those that Steam, the Xbox Game Bar and other programs saved on the same computer. A click opens a picture or video in its own window, which can fill the screen. There you can copy it for a chat or cut a part out of a video as a new clip: drag both ends on a strip of small pictures and see at once where the clip starts and ends. Clips from Steam's own recorder work too and can be saved as an ordinary MP4. The original files are never changed.
+
+The mouse wheel moves along a long video, and <kbd>Ctrl</kbd> with the wheel zooms in.
+
+![The clip editor: a strip of small pictures with a start and an end to drag, sizes for chats and buttons to save and share](docs/clips.png)
 
 To send a clip to friends, choose how large it may be, for example 20 MB for Discord. OpenGameBar picks the resolution and quality that fit, and copies the file so that you can paste it into the chat. If your graphics card can write H.265, you can choose that for a better picture at the same size, but some browsers and older devices cannot play it. For a link there are three ways: OpenGameBar opens the upload page of YouTube or Streamable, where you use your own account, and shows you the file to drag in. Or it uploads the clip to [Litterbox](https://litterbox.catbox.moe), a free service without an account that deletes it after three days. It says so before it does that; nothing is uploaded otherwise.
 
@@ -81,9 +85,9 @@ The volume follows rules you can read and change. They react to playing, watchin
 
 Any game, from any launcher. Most are recognised automatically, and you can add the others by hand.
 
-**Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. The music then fades down during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Games > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays.
+**Counter-Strike 2** also reports whether you are alive, through Valve's Game State Integration. With music turned down while you play, it then fades during freeze time, stays low during the round, and returns when the round is decided or you are out. Click *Connect* once under Games > Counter-Strike 2 and restart the game. OpenGameBar can also silence the CS2 music kits while your own music plays.
 
-**Rocket League** reports its matches through its official Stats API. The music stays down while the ball is in play and comes back for goals, replays and the menu. Switch it on once under Games > Rocket League and restart the game.
+**Rocket League** reports its matches through its official Stats API. With music turned down while you play, it is down while the ball is in play and comes back for goals, replays and the menu. Switch it on once under Games > Rocket League and restart the game.
 
 For other games, a small script can [report the same](AGENTS.md#other-games).
 

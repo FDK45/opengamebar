@@ -237,7 +237,7 @@ fn rules(config: &mut Config, arguments: &[&str]) -> Result<Value, String> {
         (Some(game), ["reset"]) => {
             config.game_rules.remove(game);
         }
-        (None, ["reset"]) => config.rules = Preset::Standard.rules(),
+        (None, ["reset"]) => config.rules = Preset::Friends.rules(),
         // an exception starts as a copy of the general rules
         (Some(game), [verb, ..]) if *verb != "list" => {
             let mut own = config.rules_for(Some(game)).to_vec();
@@ -703,7 +703,7 @@ mod tests {
 
     #[test]
     fn mix_rules_and_games() {
-        let mut c = Config::default();
+        let mut c = Config { rules: Preset::Standard.rules(), ..Config::default() };
         go(&mut c, &["rule", "add", "someone-talks", "game", "60%", "--only", "WhilePlaying"]).unwrap();
         let r = c.rules.last().unwrap().clone();
         assert_eq!((r.enabled, r.when, r.app.as_str(), r.percent, r.only), (true, When::SomeoneTalks, "game", 60, Only::WhilePlaying));
@@ -757,8 +757,8 @@ mod tests {
 
     #[test]
     fn check_names_next_steps() {
-        let mut c = Config { gsi_token: "does-not-exist".into(), ..Config::default() };
-        c.rules[0].enabled = true;
+        // a rule that depends on the round
+        let mut c = Config { gsi_token: "does-not-exist".into(), rules: Preset::Standard.rules(), ..Config::default() };
         let text = check(&c, true).to_string();
         assert!(text.contains("connect-cs2") && text.contains("connect-teamspeak") && !text.contains("set voice"));
         c.mute_all = true;

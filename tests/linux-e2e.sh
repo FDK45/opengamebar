@@ -93,7 +93,7 @@ if [ $2 = cs2music ]; then # fake Steam folder
   launch() { printf '"UserLocalConfigStore"\n{\n"apps"\n{\n"730"\n{\n"LaunchOptions" "%s"\n}\n}\n}\n' "$1" >"$ACCOUNT/config/localconfig.vdf"; }
   volumes 0.16 0.2; launch -novid
 fi
-ogb game add fakegame >/dev/null; ogb set voice V >/dev/null; ogb mute add discord >/dev/null; ogb rule add Playing game 50 >/dev/null
+ogb game add fakegame >/dev/null; ogb set voice V >/dev/null; ogb mute add discord >/dev/null; ogb rule preset Standard >/dev/null; ogb rule add Playing game 50 >/dev/null
 "$BIN/opengamebar" 2>"$T/log" &
 APP=$!
 check "app is running" true sh -c "'$BIN/ogb' check | grep -c '\"app_running\": true' | sed 's/1/true/'"
@@ -169,7 +169,7 @@ kill $GAME
 matches)
 status() { cat "$T/status"; }
 stays() { sleep 2; check "$1" "$2" status; }
-ogb rule preset Focus >/dev/null
+ogb rule preset Focus >/dev/null; ogb set pause_without_rounds 40 >/dev/null
 "$T/window/rocketleague" 2>/dev/null & GAME=$!; check "game is in front" $GAME game_front
 check "it reports nothing: music at 40 % instead of a pause" 32 volume spotify; stays "and it keeps playing" Playing
 ogb set pause_without_rounds 0 >/dev/null; check "unless the user wants the pause" Paused status

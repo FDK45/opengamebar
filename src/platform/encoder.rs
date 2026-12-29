@@ -264,7 +264,11 @@ mod tests {
                     let tone: Vec<u8> = (0..800).flat_map(|i| [(((number * 800 + i) as f32 * 0.06).sin() * 8000.0) as i16; 2]).flat_map(i16::to_le_bytes).collect();
                     encoder.sound(&tone, number * 800)?;
                 }
-                std::thread::sleep(Duration::from_millis(300));
+                // the encoder works on its own; a busy computer needs longer than any fixed pause
+                let began = Instant::now();
+                while began.elapsed() < Duration::from_secs(20) && !matches!(buffer.ends()[..], [picture, sound] if picture > 4.5 && sound > 4.5) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 Ok(())
             };
             let result = run();

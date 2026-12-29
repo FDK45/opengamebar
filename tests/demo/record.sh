@@ -27,30 +27,43 @@ echo Playing >"$T/status"; : >"$T/talking"
 sed -e 's/"Song"/"Night Drive"/' -e 's/"Band"/"The Example Band"/' "$HERE/../fake-player.py" >"$T/player.py"; python3 "$T/player.py" "$T/status" & python3 "$HERE/teamspeak.py" "$T/talking" &
 cp "$(which ffplay)" "$T/example-game"
 ogb game add example-game; ogb set teamspeak_key DEMO overlay_anchor top-right overlay_scale 1.15 language en restore_seconds 1.5; ogb overlay set Music off
-ogb bind add Ctrl+F7 VolumeUp --app music --step 10; ogb bind add Ctrl+F8 Menu; ogb bind add Ctrl+F9 Screenshot; ogb messages add signal
+ogb bind add Ctrl+F7 VolumeUp --app music --step 10; ogb bind add Ctrl+F6 Menu; ogb bind add Ctrl+F9 Screenshot; ogb messages add signal
 notify() { quiet dbus-send --session --type=method_call --dest=org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications.Notify \
   string:Signal uint32:0 string: string:"$1" string:"$2" array:string: dict:string:string: int32:-1; }
 "$BIN/opengamebar" 2>"$T/log" & sleep 4
 pactl set-sink-input-volume 0 80%; quiet xdotool search --name '^OpenGameBar$' windowminimize; sleep 1.5
 while sleep 0.04; do echo "$(date +%s.%N) $(pactl list sink-inputs | awk '/binary/{b=$3} /Volume:/{v=$5} END{print v}')"; done >"$T/volume" &
 
-mark start
-ffmpeg -v error -f x11grab -framerate 30 -video_size 1280x720 -draw_mouse 0 -i $DISPLAY -t 47 -c:v libx264 -qp 0 -preset ultrafast "$T/raw.mkv" & GRAB=$!
-mark "Your music plays."; sleep 2.5
+# a recording of the example game, for the clip editor
+CLIPS="$HOME/Videos/OpenGameBar/Example-game"; mkdir -p "$CLIPS"
+ffmpeg -v error -loop 1 -framerate 30 -i "$T/scene.png" -t 24 -vf "crop=1280:720:80+80*sin(t/3):45+30*sin(t/2)" -c:v libx264 -preset veryfast -pix_fmt yuv420p "$T/clip.mp4"
 "$T/example-game" -v error -loop 0 -noborder -left 0 -top 0 -vf "crop=1280:720:80+80*sin(t/6):45+20*sin(t/4)" "$T/scene.png" >/dev/null 2>&1 & GAME=$!
-sleep 0.6; mark "You start a game. The music gets quieter."; sleep 4
-echo Alex >"$T/talking"; mark "A friend talks. It drops further."; sleep 4
-: >"$T/talking"; mark "Alex is done. It comes back up."; sleep 3.5
-notify "Anna" "Are you still playing? Pizza is here"; mark "Someone writes to you. You choose which messengers show up."; sleep 5
-mark "Your keys change the volume. Of one app only."; for i in 1 2; do press ctrl+F7; sleep 1.2; done; sleep 1.2
-press ctrl+F8; mark "The quick menu opens over the game. Alt+G, or a key you pick."; sleep 5; quiet xdotool key Escape; sleep 0.8
-press ctrl+F9; mark "Screenshots and recording. Also on a key."; sleep 3.5
-ogb game report example-game watching; mark "You are out of the round. Full volume while you wait."; sleep 4
-ogb game report example-game playing; mark "Next round. Quiet again."; sleep 3
-kill $GAME; ogb game report example-game idle; mark "You quit the game. Everything is as loud as before."; sleep 2
-quiet xdotool search --name '^OpenGameBar$' windowmap; sleep 0.3
-kill $MANAGER; sleep 0.2 # and with it the title bar; only the window itself is of interest
-quiet xdotool search --name '^OpenGameBar$' windowsize 960 680 windowmove 160 20 windowraise; mark "Settings for all of it. Each part can be turned off."; sleep 4
+sleep 1.5; game() { quiet xdotool search --pid $GAME windowactivate; }
+# places are counted from the top left corner of the named window
+place() { read -r X Y < <(xwininfo -name "$1" | awk '/Absolute/ {printf "%s ", $NF}'); }
+click() { quiet xdotool mousemove $((X + $1)) $((Y + $2)); sleep 0.25; quiet xdotool click 1; }
+drag() { quiet xdotool mousemove $((X + $1)) $((Y + $3)) mousedown 1; for i in $(seq 12); do quiet xdotool mousemove $((X + $1 + ($2 - $1) * i / 12)) $((Y + $3)); sleep 0.06; done; quiet xdotool mouseup 1; }
+
+mark start
+ffmpeg -v error -f x11grab -framerate 30 -video_size 1280x720 -draw_mouse 1 -i $DISPLAY -t 60 -c:v libx264 -qp 0 -preset ultrafast "$T/raw.mkv" & GRAB=$!
+quiet xdotool mousemove 1279 719
+mark "Your music plays while you play. Nothing changes until it has to."; sleep 3.5
+echo Alex >"$T/talking"; mark "A friend talks. The music makes room."; sleep 4
+: >"$T/talking"; mark "Alex is done. It comes back by itself."; sleep 3.5
+mark "Keys for one app. Turn the music, not the game."; for i in 1 2; do press ctrl+F7; sleep 1.1; done; sleep 1
+notify "Anna" "Are you still playing? Pizza is here"; mark "Messages over the game. Only from the apps you pick."; sleep 4.5
+press ctrl+F6; mark "Quick menu. Alt+G, or a key you pick."; sleep 4.5; quiet xdotool key Escape; sleep 0.8; game
+press ctrl+F9; mark "Screenshots and recordings. One key."; sleep 3
+# cut out of the video: the change to the window, and its note with the path of the temporary folder
+mark cut; kill $GAME; sleep 0.3
+mkdir -p "$CLIPS"; cp "$T/clip.mp4" "$CLIPS/Goal.mp4"
+quiet xdotool search --name '^OpenGameBar$' windowmap; sleep 0.3; quiet xdotool search --name '^OpenGameBar$' windowsize 940 660 windowmove 170 25 windowactivate; sleep 6
+mark uncut
+mark "Everything you captured. In one place, by game."; place OpenGameBar; click 90 352; sleep 2.5
+click 325 412; sleep 1.5; quiet xdotool search --onlyvisible --name '^Example-game' windowsize 1180 680 windowmove 50 14 windowactivate; sleep 1
+mark "Clip editor. Cut the good part out."; place 'Example-game – OpenGameBar'; sleep 1; click 255 653; sleep 2
+drag 22 400 469; sleep 0.8; drag 1158 800 469; sleep 1.5
+mark "Pick a size for the chat. It is copied, ready to paste."; sleep 1; click 168 617; sleep 1; click 168 653; sleep 3.5
 wait $GRAB; mark end
 cp "$T/raw.mkv" "$T/marks" "$T/volume" "$OUT"
 echo "recorded; now run: python3 tests/demo/compose.py $OUT docs"

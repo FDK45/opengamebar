@@ -69,8 +69,10 @@ impl Scene {
             // voice detection itself already trails for about half a second
             self.pause = if key { seen.pause } else { seen.pause.saturating_sub(Duration::from_millis(500)) };
         }
+        let playing = games::playing(seen.front, last, seen.connected);
         let situation = Situation {
-            playing: games::playing(seen.front, last, seen.connected),
+            playing,
+            guessed: playing && last.is_none(),
             out: last.is_some_and(|r| r.told.playing == Some(false)),
             tight: last.is_some_and(|r| r.told.tight),
             watching: last.is_some_and(|r| r.told.watching),
@@ -80,6 +82,8 @@ impl Scene {
             someone_talks: seen.others,
             // there at once, and held across pauses in speech
             i_talk: self.me.update(now, talking, self.pause) || talking,
+            // what has nothing to do with the game is added by the engine
+            ..Situation::default()
         };
         (situation, key)
     }
@@ -133,6 +137,7 @@ mod tests {
         assert_eq!(e.cs2("", "menu", "me", 0).music().0, 100, "main menu");
         assert_eq!(e.cs2("warmup", "playing", "me", 100).music().0, 100, "warmup");
         assert_eq!(e.cs2("live", "playing", "me", 100).music().0, 40, "alive");
+        assert!(!e.scene.look(e.seen, e.now).0.guessed, "the game says so");
         assert_eq!(e.cs2("live", "playing", "mate", 100).music().0, 100, "dead, watching a mate");
         assert_eq!(e.cs2("live", "playing", "me", 100).music().0, 40, "next round");
         assert_eq!(e.cs2("intermission", "playing", "me", 100).music().0, 100, "half-time");
@@ -357,6 +362,7 @@ mod tests {
         let mut e = Evening::new(Preset::Standard);
         e.seen.front = Some("valorant");
         assert_eq!(e.music().0, 40);
+        assert!(e.scene.look(e.seen, e.now).0.guessed);
         e.seen.front = None;
         assert_eq!(e.music().0, 100);
         e.seen.front = Some("cs2");

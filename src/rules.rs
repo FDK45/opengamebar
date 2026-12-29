@@ -43,6 +43,13 @@ pub struct Situation {
     pub starting: bool,
     pub someone_talks: bool,
     pub i_talk: bool,
+    /// Only the game in front says that you are playing; it does not report anything itself
+    pub guessed: bool,
+    /// A browser or a video player makes sound
+    pub video: bool,
+    /// The screen is recorded or streamed
+    pub recording: bool,
+    pub night: bool,
 }
 
 /// Program -> volume in percent of the normal one. With several rules the quietest wins.
@@ -56,11 +63,17 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
             When::AnyoneTalks => now.someone_talks || now.i_talk,
             When::Tight => now.playing && now.tight,
             When::Out => now.in_game && now.out,
+            When::Watching => now.in_game && now.watching,
+            When::Desktop => !now.in_game,
+            When::Video => now.video,
+            When::Recording => now.recording,
+            When::Always => true,
         };
         let allowed = match rule.only {
             Only::Anytime => true,
             Only::InGame => now.in_game,
             Only::WhilePlaying => now.playing,
+            Only::AtNight => now.night,
         };
         let app = if rule.app == GAME { now.game.clone() } else { Some(rule.app.clone()) };
         if let (true, true, Some(app)) = (active, allowed, app) {
@@ -71,10 +84,24 @@ pub fn mix(rules: &[Rule], now: &Situation) -> BTreeMap<String, u8> {
     result
 }
 
-/// Why the mix is the way it is right now, in a few words for the overlay
-pub fn why(now: &Situation) -> &'static str {
+/// The triggers that have nothing to do with the round or with talking, in a few words
+pub fn around(when: When) -> Option<&'static str> {
     use crate::i18n::tr;
-    if now.i_talk {
+    Some(match when {
+        When::Desktop => tr("No game in front", "Kein Spiel im Vordergrund"),
+        When::Video => tr("A video is playing", "Ein Video läuft"),
+        When::Recording => tr("You are recording or streaming", "Du nimmst auf oder streamst"),
+        When::Always => tr("As your rule says", "Wie in deiner Regel"),
+        _ => return None,
+    })
+}
+
+/// Why the mix is the way it is right now, in a few words for the overlay. `reason`: the rule that prevailed for the music.
+pub fn why(now: &Situation, reason: Option<When>) -> &'static str {
+    use crate::i18n::tr;
+    if let Some(text) = reason.and_then(around) {
+        text
+    } else if now.i_talk {
         tr("You are talking", "Du sprichst")
     } else if now.someone_talks {
         tr("Someone is talking", "Jemand spricht")
@@ -303,7 +330,11 @@ pub struct Hold {
 impl Hold {
     /// True as soon as it lasts 0.15 s (not a notification sound), until `keep` afterwards.
     pub fn update(&mut self, now: std::time::Instant, active: bool, keep: std::time::Duration) -> bool {
-        use std::time::Duration;
+        self.update_after(now, active, keep, std::time::Duration::from_millis(150))
+    }
+
+    /// The same, but it has to last for `least`
+    pub fn update_after(&mut self, now: std::time::Instant, active: bool, keep: std::time::Duration, least: std::time::Duration) -> bool {
         if self.last.is_some_and(|t| now.duration_since(t) > keep) {
             *self = Hold::default();
         }
@@ -311,7 +342,7 @@ impl Hold {
             self.since.get_or_insert(now);
             self.last = Some(now);
         }
-        matches!((self.since, self.last), (Some(a), Some(b)) if b.duration_since(a) >= Duration::from_millis(150))
+        matches!((self.since, self.last), (Some(a), Some(b)) if b.duration_since(a) >= least)
     }
 }
 
@@ -451,6 +482,33 @@ mod tests {
         assert!(mix(&rules, &Situation::default()).is_empty());
         // disabled does not count
         assert!(mix(&[Rule::new(When::ITalk, "spotify", 20, Only::Anytime)], &now).is_empty());
+    }
+
+    #[test]
+    fn rules_about_what_happens_around_the_game() {
+        let music = |when, only, now: &Situation| mix(&[on(when, "music", 30, only)], now).contains_key("music");
+        let desktop = Situation { game: Some("dota2".into()), ..Situation::default() };
+        let game = Situation { in_game: true, playing: true, ..desktop.clone() };
+        assert!(music(When::Desktop, Only::Anytime, &desktop) && !music(When::Desktop, Only::Anytime, &game));
+        assert!(!music(When::Video, Only::Anytime, &game) && music(When::Video, Only::Anytime, &Situation { video: true, ..desktop.clone() }));
+        assert!(!music(When::Recording, Only::Anytime, &game) && music(When::Recording, Only::InGame, &Situation { recording: true, ..game.clone() }));
+        assert!(music(When::Always, Only::Anytime, &desktop) && !music(When::Always, Only::InGame, &desktop) && music(When::Always, Only::InGame, &game));
+        assert!(!music(When::Playing, Only::AtNight, &game) && music(When::Playing, Only::AtNight, &Situation { night: true, ..game.clone() }));
+        // out of the round, and really watching it instead of the menu
+        let out = Situation { playing: false, out: true, ..game };
+        assert!(!music(When::Watching, Only::Anytime, &out) && music(When::Watching, Only::Anytime, &Situation { watching: true, ..out }));
+    }
+
+    #[test]
+    fn every_trigger_has_its_own_reason() {
+        let now = Situation { in_game: false, video: true, recording: true, ..Situation::default() };
+        let mut texts: Vec<_> = When::ALL.into_iter().filter_map(around).collect();
+        assert_eq!(texts.len(), 4);
+        texts.dedup();
+        assert_eq!(texts.len(), 4);
+        let rules = [on(When::Video, "music", 0, Only::Anytime), on(When::Desktop, "music", 60, Only::Anytime)];
+        assert_eq!(why(&now, reason(&rules, &now, "music")), "A video is playing");
+        assert_eq!(why(&now, None), "Back to normal");
     }
 
     #[test]

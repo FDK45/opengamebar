@@ -1,8 +1,10 @@
 //! Settings and keyboard shortcuts. Pure data, no Windows.
 use crate::effort::Sound;
 use crate::i18n::tr;
+use crate::rules::Situation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -163,6 +165,8 @@ pub const PLAYERS: [&str; 16] = [
 /// as soon as it uses the microphone.
 pub const VOICE_CHATS: [&str; 8] = ["discord", "vesktop", "legcord", "teamspeak", "mumble", "ventrilo", "guilded", "zoom"];
 /// Music, videos and calls come from the same program here, so nothing can be told from its sound
+/// They play videos, like the browsers
+pub const VIDEO_PLAYERS: [&str; 10] = ["vlc", "mpv", "mpc-hc64", "mpc-hc", "mpc-be64", "potplayermini64", "kodi", "plex", "netflix", "smplayer"];
 pub const BROWSERS: [&str; 12] = ["chrome", "chromium", "firefox", "msedge", "opera", "opera_gx", "brave", "vivaldi", "zen", "librewolf", "waterfox", "arc"];
 /// They use the microphone, but nobody listens there
 const NO_CHAT: [&str; 20] = [
@@ -205,14 +209,31 @@ pub enum When {
     Tight,
     /// In the game, but currently not in the round: dead, in warmup, in the menu
     Out,
+    /// Out of the round and looking at the others or at a replay, not in the menu
+    Watching,
+    /// No game is in front
+    Desktop,
+    /// A browser or a video player makes sound
+    Video,
+    /// The screen is recorded or streamed
+    Recording,
+    /// No trigger; for rules that only have a restriction
+    Always,
 }
 
 impl When {
-    pub const ALL: [When; 6] = [When::Playing, When::Tight, When::Out, When::AnyoneTalks, When::SomeoneTalks, When::ITalk];
+    pub const ALL: [When; 11] =
+        [When::Playing, When::Tight, When::Out, When::Watching, When::Desktop, When::AnyoneTalks, When::SomeoneTalks, When::ITalk, When::Video, When::Recording, When::Always];
 
     /// Depends only on talking, so it can be limited to the game or the round
     pub fn is_talk(self) -> bool {
         matches!(self, When::AnyoneTalks | When::SomeoneTalks | When::ITalk)
+    }
+
+    /// The restrictions that make sense for it. The others say themselves whether a game is on.
+    pub fn restrictions(self) -> &'static [Only] {
+        let anywhere = self.is_talk() || matches!(self, When::Video | When::Recording | When::Always);
+        if anywhere { &Only::ALL } else { &[Only::Anytime, Only::AtNight] }
     }
 
     pub fn name(self) -> &'static str {
@@ -223,6 +244,11 @@ impl When {
             When::ITalk => tr("I am talking", "ich spreche"),
             When::Tight => tr("it gets tight (if the game reports it)", "es eng wird (wenn das Spiel es meldet)"),
             When::Out => tr("I am out or waiting (if the game reports it)", "ich raus bin oder warte (wenn das Spiel es meldet)"),
+            When::Watching => tr("I am watching (if the game reports it)", "ich zuschaue (wenn das Spiel es meldet)"),
+            When::Desktop => tr("no game is in front", "kein Spiel im Vordergrund ist"),
+            When::Video => tr("a browser or video player makes sound", "ein Browser oder Videoplayer Ton abspielt"),
+            When::Recording => tr("I am recording or streaming", "ich aufnehme oder streame"),
+            When::Always => tr("always", "immer"),
         }
     }
 }
@@ -233,16 +259,19 @@ pub enum Only {
     Anytime,
     InGame,
     WhilePlaying,
+    /// Between `loud_night_from` and `loud_night_to`
+    AtNight,
 }
 
 impl Only {
-    pub const ALL: [Only; 3] = [Only::Anytime, Only::InGame, Only::WhilePlaying];
+    pub const ALL: [Only; 4] = [Only::Anytime, Only::InGame, Only::WhilePlaying, Only::AtNight];
 
     pub fn name(self) -> &'static str {
         match self {
             Only::Anytime => tr("at any time", "jederzeit"),
             Only::InGame => tr("only in a game", "nur im Spiel"),
             Only::WhilePlaying => tr("only while I am playing", "nur während ich spiele"),
+            Only::AtNight => tr("only at night", "nur nachts"),
         }
     }
 }
@@ -261,6 +290,11 @@ pub struct Rule {
 impl Rule {
     pub fn new(when: When, app: &str, percent: u8, only: Only) -> Self {
         Rule { enabled: false, when, app: app.into(), percent, only }
+    }
+
+    /// Pauses the music for as long as you play
+    pub fn pauses_the_round(&self) -> bool {
+        self.percent == 0 && self.when == When::Playing
     }
 }
 
@@ -570,6 +604,11 @@ pub struct Config {
     pub chat_mix: i32,
     /// Out of the round and watching: the music gets this volume instead of its normal one
     pub music_watching: bool,
+    /// Where a rule pauses the music while playing, but the game does not report its rounds, the music
+    /// gets this quiet instead: such a game counts as playing for as long as it is in front. 0 = pause anyway
+    pub pause_without_rounds: u8,
+    /// Rocket League may report its matches
+    pub rocket_league: bool,
     /// Before a round the music gets quieter slowly, and it is back as soon as the round is decided
     pub music_between_rounds: bool,
     pub music_watching_volume: f32,
@@ -724,6 +763,8 @@ impl Default for Config {
             balance: false,
             chat_mix: 0,
             music_watching: true,
+            pause_without_rounds: 40,
+            rocket_league: false,
             music_between_rounds: true,
             music_watching_volume: 1.0,
             restore_seconds: 1.0,
@@ -1006,6 +1047,7 @@ impl Config {
             look.scale = look.scale.clamp(0.7, 1.6);
             look.nudge = look.nudge.map(|n| n.clamp(-8000.0, 8000.0));
         }
+        self.pause_without_rounds = self.pause_without_rounds.min(100);
         self.loud_night = self.loud_night.clamp(0.0, 1.0);
         self.loud_night_from = self.loud_night_from.min(23);
         self.loud_night_to = self.loud_night_to.min(23);
@@ -1085,6 +1127,28 @@ impl Config {
             return &self.party_rules;
         }
         game.and_then(|g| self.game_rules.get(g)).unwrap_or(&self.rules)
+    }
+
+    /// The same, with what the moment makes of them. Nobody wants a pause that lasts as long as the game
+    /// is open. Rules made for this very game count to the letter.
+    pub fn rules_now(&self, game: Option<&str>, now: &Situation) -> Cow<'_, [Rule]> {
+        let rules = self.rules_for(game);
+        let own = game.is_some_and(|g| g != PARTY && self.game_rules.contains_key(g));
+        if !now.guessed || own || self.pause_without_rounds == 0 || !rules.iter().any(Rule::pauses_the_round) {
+            return Cow::Borrowed(rules);
+        }
+        Cow::Owned(rules.iter().map(|r| Rule { percent: if r.pauses_the_round() { self.pause_without_rounds } else { r.percent }, ..r.clone() }).collect())
+    }
+
+    /// The user wants another volume: changes whatever applies right now, see `rules::retune`.
+    pub fn retune(&mut self, game: Option<&str>, now: &Situation, apps: &[&str], percent: u8) {
+        let mut rules = self.rules_now(game, now).into_owned();
+        let before = rules.clone();
+        crate::rules::retune(&mut rules, now, apps, percent);
+        for (i, (new, old)) in rules.iter().zip(before).enumerate().filter(|(_, (new, old))| new.percent != old.percent) {
+            let rule = &mut self.rules_for_mut(game)[i];
+            if rule.percent == old.percent { rule.percent = new.percent } else { self.pause_without_rounds = new.percent }
+        }
     }
 
     pub fn rules_for_mut(&mut self, game: Option<&str>) -> &mut [Rule] {
@@ -1337,6 +1401,7 @@ pub fn app_label(app: &str) -> String {
         "applemusic" => "Apple Music".into(),
         "musicbee" => "MusicBee".into(),
         "vlc" => "VLC".into(),
+        crate::rocket_league::PROCESS => "Rocket League".into(),
         "youtube music" => "YouTube Music".into(),
         "amazon music" => "Amazon Music".into(),
         "itunes" => "iTunes".into(),
@@ -1466,6 +1531,26 @@ mod tests {
         let mut newer = file;
         newer["bindings"].as_array_mut().unwrap().push(serde_json::json!({ "mods": 1, "key": 67, "action": "Later" }));
         assert_eq!(Config::from_json(&newer.to_string()).unwrap().bindings, config.bindings);
+    }
+
+    /// Reported by a user: in Rocket League the music stopped for as long as the game was in front
+    #[test]
+    fn a_game_without_rounds_never_pauses_the_music_for_good() {
+        let mut c = Config { rules: Preset::Focus.rules(), ..Config::default() };
+        let guess = Situation { game: Some("rocketleague".into()), in_game: true, playing: true, guessed: true, ..Situation::default() };
+        let told = Situation { guessed: false, ..guess.clone() };
+        let music = |c: &Config, now: &Situation| crate::rules::mix(&c.rules_now(Some("rocketleague"), now), now).get(MUSIC).copied();
+        assert_eq!((music(&c, &guess), music(&c, &told)), (Some(40), Some(0)));
+        // whoever turns it up there changes this value, and the pause elsewhere stays
+        c.retune(Some("rocketleague"), &guess, &["spotify", MUSIC], 55);
+        assert_eq!((c.pause_without_rounds, music(&c, &guess), music(&c, &told)), (55, Some(55), Some(0)));
+        let talking = Situation { i_talk: true, ..guess.clone() };
+        c.retune(Some("rocketleague"), &talking, &["spotify", MUSIC], 10);
+        assert_eq!((c.pause_without_rounds, c.rules[1].percent, music(&c, &talking)), (55, 10, Some(10)));
+        // wanted that way: for all games, or made for this one
+        assert_eq!(music(&Config { pause_without_rounds: 0, ..c.clone() }, &guess), Some(0));
+        c.game_rules.insert("rocketleague".into(), Preset::Focus.rules());
+        assert_eq!(music(&c, &guess), Some(0));
     }
 
     #[test]

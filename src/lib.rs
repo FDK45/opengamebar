@@ -26,6 +26,7 @@ pub mod overlay;
 pub mod platform;
 pub mod reminders;
 pub mod replay;
+pub mod rocket_league;
 pub mod rules;
 pub mod scene;
 pub mod share;

@@ -16,7 +16,9 @@ pub fn music_status(live: &Live, player: &str) -> Option<String> {
         When::Playing => tr("you are playing", "du spielst").into(),
         When::Tight => tr("it gets tight", "es wird eng").into(),
         When::Out => tr("you are not playing right now", "du spielst gerade nicht").into(),
-        _ => talking,
+        When::Watching => tr("you are watching", "du schaust zu").into(),
+        When::AnyoneTalks | When::SomeoneTalks => talking,
+        when => crate::rules::around(when).unwrap_or_default().into(),
     };
     let what = format!("{} {}", app_label(player), tr("is quieter", "ist leiser"));
     let mode = if live.party { format!("{} · ", tr("Party Mode", "Party-Modus")) } else { String::new() };

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/FDK45/opengamebar/compare/v0.17.1...v0.18.0) (2026-12-29)
+
+
+### Features
+
+* Rocket League reports its matches, and rules for videos, recording, night and the desktop ([#65](https://github.com/FDK45/opengamebar/issues/65)) ([49bfb77](https://github.com/FDK45/opengamebar/commit/49bfb77a666b2d1c2e09cbf7ec8fb426bd667dc0))
+
 ## [0.17.1](https://github.com/FDK45/opengamebar/compare/v0.17.0...v0.17.1) (2026-12-28)
 
 

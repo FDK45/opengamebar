@@ -311,7 +311,8 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 4] = [Preset::Standard, Preset::Focus, Preset::Relaxed, Preset::Friends];
+    /// The first one is what a new installation starts with: nothing changes just because a game is open
+    pub const ALL: [Preset; 4] = [Preset::Friends, Preset::Standard, Preset::Relaxed, Preset::Focus];
     pub const PARTY: [Preset; 2] = [Preset::MusicFirst, Preset::FiftyFifty];
 
     pub fn name(self) -> &'static str {
@@ -763,12 +764,12 @@ impl Default for Config {
             balance: false,
             chat_mix: 0,
             music_watching: true,
-            pause_without_rounds: 40,
+            pause_without_rounds: 100,
             rocket_league: false,
             music_between_rounds: true,
             music_watching_volume: 1.0,
             restore_seconds: 1.0,
-            rules: Preset::Standard.rules(),
+            rules: Preset::Friends.rules(),
             game_rules: BTreeMap::new(),
             party: false,
             party_rules: Preset::MusicFirst.rules(),
@@ -1536,7 +1537,8 @@ mod tests {
     /// Reported by a user: in Rocket League the music stopped for as long as the game was in front
     #[test]
     fn a_game_without_rounds_never_pauses_the_music_for_good() {
-        let mut c = Config { rules: Preset::Focus.rules(), ..Config::default() };
+        assert_eq!(Config::default().pause_without_rounds, 100, "a new installation leaves the music alone there");
+        let mut c = Config { rules: Preset::Focus.rules(), pause_without_rounds: 40, ..Config::default() };
         let guess = Situation { game: Some("rocketleague".into()), in_game: true, playing: true, guessed: true, ..Situation::default() };
         let told = Situation { guessed: false, ..guess.clone() };
         let music = |c: &Config, now: &Situation| crate::rules::mix(&c.rules_now(Some("rocketleague"), now), now).get(MUSIC).copied();
@@ -1724,8 +1726,8 @@ mod tests {
         let mut c = Config::default();
         c.game_rules.insert("cs2".into(), Preset::Friends.rules());
         assert_eq!(c.rules_for(Some("cs2")), Preset::Friends.rules());
-        assert_eq!(c.rules_for(Some("dota2")), Preset::Standard.rules());
-        assert_eq!(c.rules_for(None), Preset::Standard.rules());
+        assert_eq!(c.rules_for(Some("dota2")), Preset::Friends.rules());
+        assert_eq!(c.rules_for(None), Preset::Friends.rules());
         assert!(c.needs(When::ITalk) && !Config { rules: Preset::Relaxed.rules(), ..Config::default() }.needs(When::ITalk));
         let relaxed = |on| Config { rules: Preset::Relaxed.rules(), music_watching: on, ..Config::default() };
         assert!(relaxed(true).needs(When::SomeoneTalks) && !relaxed(false).needs(When::SomeoneTalks), "full music makes way for the others");
